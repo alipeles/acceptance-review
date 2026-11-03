@@ -572,22 +572,23 @@ _APPROVED_TRANSCRIPTS = {
         "CRUD",
         "shipping addresses",
     ),
-    # _Synthesis, anthropic/claude-sonnet-5-5 — 4 recording(s) (#437).
-    "ffb9d2c74abdce91e798d6311ff437755cb8af046182ba46bfca134593662e13.json": (
+    # _Synthesis, anthropic/claude-sonnet-5-5 — 4 recording(s) (#437; re-recorded
+    # at #449, when the answer gained its `uncited` list).
+    "b9184e5a6fe7f22d327c45067b43e5e0df3ee5e52e97c8874e98ef289fd54268.json": (
         "order list",
         "report writer",
     ),
-    "2235bdcb38b903c71052e4893d8308caf8cff0d2ba13eca42c51f3bea8ac22c1.json": (
+    "43c9695cfc07e6947c79edd10a3c7dc9d3dd784c3d6d5fffc6af488d1524138a.json": (
         "password",
         "sign-in page",
     ),
-    "ca18b80ae93cea480af4dd446fe652b35a36e4ab3c4bb00ce3a4cd2902c29993.json": (
+    "4f02e6b8eda4aad0eb2060ae2ff3be0360a8ea905a96cd0881ffe1f9d393c33f.json": (
         "shipping addresses",
         "account page",
     ),
     # `tests/fixtures/claims/unrecognised-headings.md`, standing in for #432's
     # issue body as filed.
-    "8e2bcd50d050110be69d260cde7012ab2cd941ed57740749235c7426899c92fa.json": (
+    "7320f741662fdf9a9f6b707537393791ba7d09b14ad6861d01adfba340a959b4.json": (
         "renderer",
         "ledger",
     ),

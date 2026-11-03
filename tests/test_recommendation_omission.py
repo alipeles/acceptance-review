@@ -22,7 +22,8 @@ from acceptance.change.diff import extract_change_set
 from acceptance.pipeline import run_review
 from acceptance.recommendation import lookup, render_json, render_text
 from acceptance.report import render_report
-from acceptance.review_state import Review, UnobtainedRecommendation
+from acceptance.requirement.synthesis import _EVIDENCE
+from acceptance.review_state import ObligationType, Review, UnobtainedRecommendation
 from tests.support import FakeJev, client_dispatching
 
 _TASK = (
@@ -270,8 +271,9 @@ def test_the_report_renders_that_differently_from_a_criterion_owed_no_test(parti
     not_required = [line for line in blocks if "not required" in line]
     assert not_obtained and not_required
     assert not_obtained != not_required
-    # And the no-test-owed line still carries the reason that justifies it.
-    assert _PIN_REASON in report
+    # And the no-test-owed line still carries the reason that justifies it: since
+    # #449 the rule for the obligation's synthesized type (DR-437).
+    assert _EVIDENCE[ObligationType.CONSTRAINT][1] in report
 
 
 def test_the_not_obtained_record_survives_persistence(partial_review):

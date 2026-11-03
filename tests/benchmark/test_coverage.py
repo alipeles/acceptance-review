@@ -747,7 +747,7 @@ def test_the_benchmark_judges_pairs_through_jev(tmp_path):
         spec = kwargs["response_format"]["json_schema"]
         if spec["name"] == "_Fails":
             pair_calls.append(kwargs["messages"])
-        if spec["name"] == "_Decomposition":
+        if spec["name"] in ("_Decomposition", "_Synthesis"):
             # Real criteria, because pairs are (defect, test) and defects hang
             # off criteria: the default double decomposes to nothing, so there
             # would be nothing to partition and the test would pass on zero.

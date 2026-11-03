@@ -455,6 +455,107 @@ def _summary_text(**kwargs) -> str:
     return ""
 
 
+_CLAIM_LINE = re.compile(r"^\[(claim-\d+)\] line \d+, under: ")
+
+
+def _claims_from_prompt(**kwargs) -> list[tuple[str, str]]:
+    """The (id, text) of each claim a synthesis call was shown, off its prompt.
+
+    `synthesis.py::_user_prompt` writes `[claim-NN] line L, under: H` and then
+    the claim's text, indented, on the next line.
+    """
+    found: list[tuple[str, str]] = []
+    for message in kwargs.get("messages") or []:
+        lines = message_text(message).splitlines()
+        for index, line in enumerate(lines):
+            match = _CLAIM_LINE.match(line)
+            if match and index + 1 < len(lines):
+                found.append((match.group(1), lines[index + 1].strip()))
+    return found
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _synthesized_type(obligation: dict) -> str:
+    """The synthesized type an old-style fixture obligation stands for (#449).
+
+    Read off what the fixture says about evidence, since that is what the four
+    types decide: work not done is a scope exclusion, code-only evidence a
+    constraint, tests-only a test deliverable, and everything else a behaviour.
+    """
+    declared = obligation.get("type")
+    if declared in ("requested_behavior", "constraint", "scope_exclusion", "test_deliverable"):
+        return declared
+    if obligation.get("satisfied_by_absence"):
+        return "scope_exclusion"
+    evidence = obligation.get("required_evidence")
+    if evidence == "code_only":
+        return "constraint"
+    if evidence == "tests_only" or declared == "test_demand":
+        return "test_deliverable"
+    return "requested_behavior"
+
+
+def synthesis_answer(response: dict, **kwargs) -> dict:
+    """A `_Synthesis` answer for a synthesis call, built from a test's fixture.
+
+    Since #449 synthesis is where a review's obligations come from, and most
+    pipeline tests were written as per-requirement decomposition answers. Those
+    fixtures are translated rather than rewritten: each obligation cites the
+    claim its `source_quote` lies in (the first claim when it has none or it
+    lands nowhere), and takes the type `_synthesized_type` reads off it. A
+    fixture already in synthesis shape is passed through.
+
+    Every claim the answer leaves uncited is listed with a reason, so a test
+    about something else does not have its verdict bounded by mandate coverage.
+    A test about uncited claims states `uncited` itself and is left alone.
+    """
+    claims = _claims_from_prompt(**kwargs)
+    claim_ids = [claim_id for claim_id, _ in claims] or _supplied_enum("claim_id", **kwargs)
+    obligations: list[dict] = []
+    for obligation in response.get("obligations") or []:
+        if "claim_id" in obligation:
+            obligations.append(obligation)
+            continue
+        quote = _squash(obligation.get("source_quote") or "")
+        cited = next(
+            (
+                cid
+                for cid, text in claims
+                if quote and (quote in _squash(text) or _squash(text) in quote)
+            ),
+            claim_ids[0] if claim_ids else "",
+        )
+        obligations.append(
+            {
+                "id": obligation["id"],
+                "reason": "test double",
+                "claim_id": cited,
+                "more_claim_ids": [],
+                "type": _synthesized_type(obligation),
+                "description": obligation.get("description", obligation["id"]),
+                "observable_behavior": obligation.get("observable_behavior", "..."),
+                "explicit": obligation.get("explicit", True),
+                "importance": obligation.get("importance", "normal"),
+            }
+        )
+    if "uncited" in response:
+        return {"obligations": obligations, "uncited": response["uncited"]}
+    cited_ids = {o["claim_id"] for o in obligations} | {
+        cid for o in obligations for cid in o.get("more_claim_ids", [])
+    }
+    return {
+        "obligations": obligations,
+        "uncited": [
+            {"claim_id": cid, "reason": "test double: supports no obligation"}
+            for cid in claim_ids
+            if cid not in cited_ids
+        ],
+    }
+
+
 def _completed(response: dict, **kwargs) -> dict:
     """Fill an empty response list from the ids the call supplied.
 
@@ -472,6 +573,8 @@ def _completed(response: dict, **kwargs) -> dict:
     """
     if not isinstance(response, dict):
         return response
+    if _schema_name(**kwargs) == "_Synthesis":
+        return synthesis_answer(response, **kwargs)
     # Unit classification (#436): every unit feeds claims unless a fixture says
     # otherwise. The ids come from the call's own enum, because no fixed dict can
     # name the units of a mandate it never saw.
@@ -630,8 +733,13 @@ def client_returning(
             chosen = summary if summary is not None else {}
         elif _schema_name(**kwargs) == "_UnitDecisions":
             chosen = {}
-        elif _schema_name(**kwargs) == "_Synthesis":
-            chosen = {"obligations": []}
+        elif _schema_name(**kwargs) == "_Verdicts" and "verdicts" not in response:
+            # Linking (#449 runs it wherever synthesis runs). A fixture written
+            # for another stage says nothing about duplicates, so every pair is
+            # answered "not the same requirement".
+            chosen = {"verdicts": []}
+        # `_Synthesis` gets `response` itself: `synthesis_answer` translates a
+        # decomposition-shaped fixture into the obligations synthesis returns.
         return _fake_response(json.dumps(_completed(chosen, **kwargs)))
 
     return ModelClient(
@@ -779,6 +887,11 @@ def client_dispatching(
     # is a maintenance cost with no diagnostic value: a coverage test has no
     # opinion about obligation linking and should not have to state one.
     dispatch = {**_EMPTY_BY_SCHEMA, **responses_by_schema}
+    # A test written against the per-requirement path names `_Decomposition`.
+    # Since #449 synthesis builds the obligations, so that answer is what
+    # synthesis is given, translated by `synthesis_answer`.
+    if "_Synthesis" not in responses_by_schema and "_Decomposition" in responses_by_schema:
+        dispatch["_Synthesis"] = responses_by_schema["_Decomposition"]
 
     def completion_fn(**kwargs):
         schema_name = kwargs["response_format"]["json_schema"]["name"]
@@ -820,8 +933,8 @@ _EMPTY_BY_SCHEMA = {
     # Unit classification (#436). Completed by `_completed` from the call's unit
     # ids, every unit marked `feeds`.
     "_UnitDecisions": {},
-    # Synthesis (#437): no obligations. Recorded beside the per-requirement set
-    # and read by nothing downstream, so an empty answer changes no other stage.
+    # Synthesis (#437, #449): no obligations, every claim listed as uncited with
+    # a reason (filled in by `synthesis_answer`).
     "_Synthesis": {"obligations": []},
     "_Decomposition": {
         "obligations": [],

@@ -20,7 +20,8 @@ import pytest
 from acceptance.change.diff import extract_change_set
 from acceptance.pipeline import run_review
 from acceptance.report import render_report
-from acceptance.review_state import RequiredEvidence, Review
+from acceptance.requirement.synthesis import _EVIDENCE
+from acceptance.review_state import ObligationType, RequiredEvidence, Review
 from tests.support import FakeJev, client_dispatching
 
 _TASK = (
@@ -31,6 +32,10 @@ _TASK = (
 )
 
 _PIN_REASON = "a property of the workflow file's action pin, which no pytest observes"
+# Since #449 the evidence an obligation requires, and the reason, come from its
+# synthesized type (DR-437): a code-only obligation is a constraint, and its
+# reason is the constraint rule's.
+_CONSTRAINT_REASON = _EVIDENCE[ObligationType.CONSTRAINT][1]
 
 
 def _obligation(obligation_id: str, behavior: str, required: str, reason: str) -> dict:
@@ -173,7 +178,7 @@ def test_the_required_evidence_reaches_review_state_with_its_reason(mixed_review
     by_id = {o.id: o for o in mixed_review.obligation_map}
 
     assert by_id["checkout-action"].required_evidence is RequiredEvidence.CODE_ONLY
-    assert by_id["checkout-action"].required_evidence_reason == _PIN_REASON
+    assert by_id["checkout-action"].required_evidence_reason == _CONSTRAINT_REASON
     # The control: an ordinary obligation requires both and states no reason,
     # so "narrowed" stays visibly different from "not narrowed".
     assert by_id["alpha"].required_evidence is RequiredEvidence.CODE_AND_TESTS
@@ -259,6 +264,13 @@ def test_an_addressed_code_only_obligation_is_satisfied_not_unmeasured(tmp_path)
     assert completion.escalation_candidates == []
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "synthesis produces no obligation requiring neither kind of evidence (DR-437); "
+        "whether one needs a type of its own is an open decision at #449"
+    ),
+)
 def test_an_obligation_requiring_neither_kind_needs_review_this_cannot_give(tmp_path):
     """`neither` must never read as a pass. It says the repository cannot settle
     the obligation at all, which is a call for evidence the review has no way to
@@ -295,7 +307,7 @@ def test_the_report_says_test_evidence_is_not_required_and_why(mixed_review):
     report = render_report(mixed_review)
 
     assert "test evidence: not required" in report
-    assert _PIN_REASON in report
+    assert _CONSTRAINT_REASON in report
 
 
 def test_the_report_renders_that_differently_from_a_missing_test(mixed_review):

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from acceptance.change.diff import extract_change_set
 from acceptance.coverage.open_questions import derived_obligation_id
 from acceptance.pipeline import run_review
@@ -124,21 +126,22 @@ def _review(tmp_path):
     )
 
 
-def test_the_verdict_is_derived_with_each_requirements_disposition_in_hand(tmp_path):
-    """Acceptance: by the same path a review run takes.
+def test_the_verdict_is_derived_with_the_claims_in_hand(tmp_path):
+    """Acceptance: by the same path a review run takes, over claims since #449.
 
-    `derive_verdict` took three arguments and none of them carried the
-    requirement map, so mandate coverage could not reach it. Passing the map is
-    the fix; this asserts the pipeline does it, not merely that it can be done.
+    `derive_verdict` once took three arguments and none of them carried the
+    mandate, so mandate coverage could not reach it. This asserts the pipeline
+    passes the claims and synthesis's uncited claims, not merely that it can.
     """
     review = _review(tmp_path)
 
     coverage = review.completion.mandate_coverage
-    assert coverage is not None, "the pipeline derived the verdict without the requirement map"
-    assert coverage.total_requirements == 3
-    # The `task` paragraph was declined with a reason, and is taken at face
-    # value rather than counted against coverage.
-    assert coverage.declined_requirements == ["task-01"]
+    assert coverage is not None, "the pipeline derived the verdict without the claims"
+    assert coverage.total_claims == 3
+    # The obligation cites claim-02; the test double gives a reason for the
+    # other two, which are taken at face value rather than counted against it.
+    assert coverage.declined_claims == ["claim-01", "claim-03"]
+    assert coverage.uncited_claims == []
 
 
 def test_two_runs_over_identical_task_text_produce_byte_identical_review_state(tmp_path):
@@ -169,6 +172,7 @@ def test_two_runs_over_identical_task_text_produce_byte_identical_review_state(t
     assert once() == once()
 
 
+@pytest.mark.xfail(strict=True, reason="synthesis raises no open questions until #439")
 def test_a_resolved_questions_obligation_reaches_the_obligation_map(tmp_path):
     """The derived obligation must be a first-class member of the review, not a
     thing `derive_obligations` can produce in isolation. If the pipeline drops
@@ -187,5 +191,5 @@ def test_a_resolved_questions_obligation_reaches_the_obligation_map(tmp_path):
     # the citation points at the change rather than at a prompt-local index.
     assert derived.coverage_status == "addressed"
     assert derived.coverage_refs == ["money.py#@@ -1,2 +1,2 @@"]
-    # And the requirement that raised the question now counts as judged.
-    assert review.completion.mandate_coverage.unjudged_requirements == []
+    # And the claim that raised the question now counts as judged.
+    assert review.completion.mandate_coverage.uncited_claims == []

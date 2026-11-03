@@ -236,5 +236,5 @@ def test_the_cli_reports_a_call_that_keeps_failing_as_one_line(tmp_path, monkeyp
     assert status == 1
     assert len(error_lines) == 1
     assert error_lines[0].startswith("acceptance: model error:")
-    assert "decompose" in error_lines[0]
+    assert "unit classification" in error_lines[0]
     assert "502" in error_lines[0]

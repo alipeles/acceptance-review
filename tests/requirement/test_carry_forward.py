@@ -812,44 +812,37 @@ def test_every_run_reports_an_identifier_for_itself(tmp_path, monkeypatch, capsy
     assert ids[0] != ids[1]
 
 
-def test_carry_forward_reads_only_the_run_it_was_told_to_continue(tmp_path, monkeypatch):
-    """`constraint-13`. A decoy entry holding the SAME requirements sits in the
-    store alongside the named one, so a store that scanned for a match — or took
-    the latest — would find it and carry from the wrong run.
+def test_continue_records_its_parent_but_no_longer_carries_obligations(tmp_path, monkeypatch):
+    """#449 retires the per-requirement carry; #443 rebuilds carry over claims.
 
-    Without the decoy this would pass on an implementation that ignored the run
-    id entirely and read whatever it found.
+    `decompose --continue` still writes a ledger entry naming the run it
+    continues, and only that run, but the entry holds no per-requirement
+    derivations and the obligation set is synthesized again on every run.
     """
     from acceptance import cli
+    from tests.support import client_dispatching
 
     task = tmp_path / "task.md"
     task.write_text(_TASK)
     ledger = LedgerStore(tmp_path / "ledger")
-    counting = _CountingClient(_TASK)
-    monkeypatch.setattr(cli.RunConfig, "build_client", lambda self: counting.client)
-
-    _, _, decoy = cli.run_decompose(str(task), cli.RunConfig(), ledger=ledger)
-    assert ledger.read(decoy).derived_count() > 0
-
-    # Naming nothing carries nothing, even though the decoy is right there and
-    # matches this task file exactly.
-    _, _, fresh = cli.run_decompose(str(task), cli.RunConfig(), ledger=ledger)
-
-    # Asserted on the LEDGER, not on a call count: this client is shared across
-    # both runs, so an identical request replays from its transcript store and
-    # issues no completion either way. What distinguishes the two is what each
-    # run recorded it did.
-    assert ledger.read(fresh).carried_count() == 0
-    assert ledger.read(fresh).derived_count() == len(ledger.read(decoy).derivations)
-    assert ledger.read(fresh).parent_run_id is None
-
-    # Named explicitly, the same store now carries — so the decoy was reachable
-    # all along and was ignored because it was not named.
-    _, _, continued = cli.run_decompose(
-        str(task), cli.RunConfig(), continue_from=decoy, ledger=ledger
+    capture: list = []
+    monkeypatch.setattr(
+        cli.RunConfig, "build_client", lambda self: client_dispatching({}, capture=capture)
     )
-    assert ledger.read(continued).carried_count() == len(ledger.read(decoy).derivations)
-    assert ledger.read(continued).parent_run_id == decoy
+
+    _, _, first = cli.run_decompose(str(task), cli.RunConfig(), ledger=ledger)
+    _, _, fresh = cli.run_decompose(str(task), cli.RunConfig(), ledger=ledger)
+    _, _, continued = cli.run_decompose(
+        str(task), cli.RunConfig(), continue_from=first, ledger=ledger
+    )
+
+    assert ledger.read(fresh).parent_run_id is None
+    assert ledger.read(continued).parent_run_id == first
+    for run in (first, fresh, continued):
+        assert ledger.read(run).derivations == []
+    asked = [call["schema"] for call in capture]
+    assert asked.count("_Synthesis") == 3
+    assert "_Decomposition" not in asked
 
 
 def test_a_new_requirement_is_derived_without_consulting_any_prior_obligation():
@@ -1130,71 +1123,35 @@ def test_a_merge_decision_is_keyed_by_content_not_by_pair_position():
     assert changed.key != forwards.key
 
 
-def test_the_decompose_command_writes_a_ledger_entry_and_a_second_run_carries(
-    tmp_path, monkeypatch
-):
-    """The wiring, not the helper.
-
-    Defect injection has repeatedly found the same shape of hole in this
-    repository: a helper with a good unit test that the pipeline never calls. This
-    drives the real CLI entry point twice — the second naming the first — and
-    asserts that the second issued no decompose call.
-    """
-    from acceptance import cli
-
-    task = tmp_path / "task.md"
-    task.write_text(_TASK)
-    ledger = LedgerStore(tmp_path / "ledger")
-    counting = _CountingClient(_TASK)
-    monkeypatch.setattr(cli.RunConfig, "build_client", lambda self: counting.client)
-
-    _, _, first_run = cli.run_decompose(str(task), cli.RunConfig(), ledger=ledger)
-
-    assert ledger.path_for(first_run).exists()
-    assert ledger.read(first_run).derived_count() > 0
-    calls_after_first = counting.decompose_calls
-    assert calls_after_first > 0
-
-    _, _, second_run = cli.run_decompose(
-        str(task), cli.RunConfig(), continue_from=first_run, ledger=ledger
-    )
-
-    assert counting.decompose_calls == calls_after_first
-    assert ledger.read(second_run).parent_run_id == first_run
-    assert ledger.read(second_run).carried_count() == len(ledger.read(first_run).derivations)
-
-
-def test_the_review_pipeline_carries_forward_and_hands_back_what_it_derived(tmp_path):
-    """`check` decomposes too, through `run_review`, so the same carry-forward has
-    to reach it — otherwise only one of the two entry points could be continued
-    and the ledger would describe half the runs.
-
-    Driven through `run_review` itself rather than through `decompose`, because
-    the defect this guards against is precisely a pipeline that never calls the
-    thing its unit tests cover.
-    """
+def test_the_review_pipeline_hands_back_its_merge_decisions_and_never_decomposes(tmp_path):
+    """`check` goes through `run_review`, which since #449 synthesizes rather than
+    decomposing per requirement, even when given a ledger to continue. What it
+    hands back for the ledger is the merge decisions, defect sets and pair
+    verdicts, each keyed on content."""
     from acceptance.pipeline import run_review
     from acceptance.review_state import ChangeSet
+    from tests.support import client_dispatching
 
     first, _ = _run(_TASK)
     prior = _ledger_from(first, run_id="seed-run")
-    counting = _CountingClient(_TASK)
+    capture: list = []
     sink: list = []
 
     run_review(
         task_text=_TASK,
         change_set=ChangeSet(base_revision="a", head_revision="b", files=[]),
         repo=tmp_path,
-        client=counting.client,
+        client=client_dispatching({}, capture=capture),
         reviewed_revision="b",
         ledger_prior=prior,
         ledger_sink=sink,
     )
 
-    assert counting.decompose_calls == 0
+    asked = {call["schema"] for call in capture}
+    assert "_Synthesis" in asked and "_Decomposition" not in asked
     assert len(sink) == 1
-    derived, _linked, _defect_sets, _pair_verdicts = sink[0]
-    assert {d.derivation for d in derived.derivations} == {Derivation.CARRIED}
+    merge_decisions, _defect_sets, _pair_verdicts = sink[0]
+    assert isinstance(merge_decisions, list)
 
 
 def test_the_review_pipeline_leaves_no_ledger_behind_when_given_no_sink(tmp_path):

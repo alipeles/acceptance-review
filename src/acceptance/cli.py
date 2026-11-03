@@ -21,6 +21,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+from pydantic import Field
+
 from acceptance.change.diff import extract_change_set, extract_working_tree_change_set
 from acceptance.config import (
     DEFAULT_EMBEDDING_MODEL,
@@ -47,6 +49,7 @@ from acceptance.execution.user_command import (
     save_test_command,
 )
 from acceptance.llm import LLMError, Mode, ModelClient
+from acceptance.model_base import PersistableModel
 from acceptance.mutation.agent import AGENT_STAGE
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
 from acceptance.mutation.settings import ExecutionSettings
@@ -55,18 +58,16 @@ from acceptance.recommendation import lookup as lookup_recommendation
 from acceptance.recommendation import render as render_recommendation
 from acceptance.report import render_report
 from acceptance.requirement.claims import build_claims
-from acceptance.requirement.ledger import LedgerStore, new_run_id
-from acceptance.requirement.linking import link_duplicate_obligations
+from acceptance.requirement.ledger import LedgerEntry, LedgerStore, MergeDecision, new_run_id
+from acceptance.requirement.linking import link_synthesized_obligations
 from acceptance.requirement.obligations import (
     Decomposition,
     Obligation,
-    build_ledger_entry,
-    decompose,
 )
 from acceptance.requirement.synthesis import synthesize
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.rerun import find_prior_review, task_digest
-from acceptance.review_state import ChangeSet, OpenQuestion, Review
+from acceptance.review_state import ChangeSet, ClaimSet, OpenQuestion, Review, UncitedClaim
 from acceptance.review_store import ReviewStore
 from acceptance.supplied_ids import UnusableAnswerLog
 from acceptance.usage import render as render_usage
@@ -255,16 +256,17 @@ def run_check(
     )
     store.write(review)
     if ledger is not None and sink:
-        derived, linked, defect_sets, pair_verdicts = sink[0]
+        merge_decisions, defect_sets, pair_verdicts = sink[0]
+        # No per-requirement derivations since #449: synthesis is not carried
+        # (#443 rebuilds carry over claims). What carries is keyed on content.
         ledger.write(
-            build_ledger_entry(
-                derived,
+            LedgerEntry(
                 run_id=run_id,
                 parent_run_id=continue_from,
                 task_digest=task_digest(task_text),
-                linked=linked,
-                defect_sets=defect_sets,
-                pair_verdicts=pair_verdicts,
+                merge_decisions=list(merge_decisions),
+                defect_sets=list(defect_sets),
+                pair_verdicts=list(pair_verdicts),
             )
         )
     return review
@@ -295,22 +297,37 @@ def remove_legacy_instruction_file(repo: Path) -> Path | None:
     return _LEGACY_INSTRUCTION_PATH
 
 
+class DecomposeResult(PersistableModel):
+    """What `decompose` produces since #449: claims, synthesis, then linking.
+
+    `obligations` is the set `check` reviews, after linking. `synthesized` is
+    synthesis's answer before linking, kept so a merge is visible.
+    """
+
+    claim_set: ClaimSet
+    synthesized: list[Obligation] = Field(default_factory=list)
+    obligations: list[Obligation] = Field(default_factory=list)
+    uncited_claims: list[UncitedClaim] = Field(default_factory=list)
+    merge_decisions: list[MergeDecision] = Field(default_factory=list)
+
+
 def run_decompose(
     task: str,
     config: RunConfig,
     continue_from: str | None = None,
     ledger: LedgerStore | None = None,
     client: ModelClient | None = None,
-) -> tuple[Decomposition, UnusableAnswerLog, str]:
-    """Parse a task file and decompose it into obligations + open questions.
+) -> tuple[DecomposeResult, UnusableAnswerLog, str]:
+    """Parse a task file and build its obligations: claims, synthesis, linking.
 
-    Uses a live model call (in RECORD mode) — the dogfooding path for M1.2/M1.3.
+    The same three steps `check` takes (#449), so the breakdown a reader
+    confirms is the set every later stage judges.
 
     Returns this run's identifier alongside the result. Every run mints one and
-    records what it derived, so a later run can name it with `--continue` and keep
-    the obligations of every requirement it did not change (#269). `continue_from`
-    naming an unknown run is not an error: carry-forward defaults to fresh, and
-    the failure mode of that default is lost work rather than imported work.
+    records its merge decisions, so a later run can name it with `--continue`.
+    Since #449 that carries merge decisions only, keyed on obligation content;
+    the obligation set itself is re-synthesized every run until #443. Naming an
+    unknown run is not an error: carry defaults to fresh.
     """
     text = _read_task(task)
     parsed = parse_task_file(text)
@@ -323,45 +340,34 @@ def run_decompose(
     # The log is created HERE and rendered below. Linking can reject a whole
     # group of obligations as self-contradictory, and that rejection is the
     # difference between "nothing looked like a duplicate" and "the answers
-    # could not be reconciled, so nothing was merged" (#144). Dropping the log
-    # would make a decompose silently report the former while the latter
-    # happened — the exact silence this project exists to remove.
+    # could not be reconciled, so nothing was merged" (#144).
     unusable = UnusableAnswerLog()
-    derived = decompose(parsed, client, unusable, prior=prior)
-    # De-duplication runs here too, not only in `check` (#144). Obligation
-    # determination is two stages, and `decompose` reports the OUTPUT of that
-    # determination — a decompose that skipped linking would show a different
-    # obligation set from the one `check` reviews, so the Gate 1 breakdown a
-    # reader confirms would not be the set every later stage judges.
-    linked = link_duplicate_obligations(
-        derived,
+    claim_set = build_claims(parsed, client, unusable)
+    synthesis = synthesize(claim_set, client, unusable)
+    linked = link_synthesized_obligations(
+        synthesis.obligations,
         client,
         unusable,
         pair_batch_size=config.link_pair_batch_size,
         distance_threshold=config.link_distance_threshold,
         prior=prior,
     )
-    # Written from the DERIVED decomposition, not the linked one. What a later
-    # run carries forward is what this stage derived per requirement; linking is
-    # a separate decision over that set, and laundering a post-merge obligation
-    # back into the ledger would let one run's merge become the next run's
-    # premise (DR-204: derivation performs no linking).
     store.write(
-        build_ledger_entry(
-            derived,
+        LedgerEntry(
             run_id=run_id,
             parent_run_id=continue_from,
             task_digest=task_digest(text),
-            linked=linked,
+            merge_decisions=list(linked.merge_decisions),
         )
     )
-    # Claims and synthesis (#436, #437), the same two calls `check` makes, so the
-    # obligation set the redesign builds is visible here before the pipeline
-    # switches over to it. Not carried by `--continue`: that is #443's.
-    claim_set = build_claims(parsed, client, unusable)
-    synthesized = synthesize(claim_set, client, unusable)
     return (
-        linked.model_copy(update={"claim_set": claim_set, "synthesized_obligations": synthesized}),
+        DecomposeResult(
+            claim_set=claim_set,
+            synthesized=synthesis.obligations,
+            obligations=linked.obligations,
+            uncited_claims=synthesis.uncited,
+            merge_decisions=linked.merge_decisions,
+        ),
         unusable,
         run_id,
     )
@@ -385,96 +391,43 @@ def _report_usage(client: ModelClient) -> None:
         print(by_defect, file=sys.stderr)
 
 
-def _report_run(run_id: str, continued_from: str | None, result: Decomposition) -> None:
-    """What this run was, on stderr — its id, what it carried, what disappeared.
-
-    The removals are the part that must not be silent. A requirement that vanished
-    between two task files took its obligations with it, and a review that simply
-    stops mentioning them is indistinguishable from one where they were never
-    written.
-    """
-    carried = sum(1 for entry in result.derivations if entry.derivation.value == "carried")
-    revised = sum(1 for entry in result.derivations if entry.derivation.value == "revised")
-    derived = sum(1 for entry in result.derivations if entry.derivation.value == "derived")
+def _report_run(run_id: str, continued_from: str | None, result: DecomposeResult) -> None:
+    """What this run was, on stderr: its id and what it merged."""
     print(f"run {run_id}", file=sys.stderr)
     if continued_from:
         print(f"  continuing {continued_from}", file=sys.stderr)
     print(
-        f"  requirements: {derived} derived, {carried} carried, {revised} revised; "
-        f"{result.calls_issued} decompose call(s)",
+        f"  obligations: {len(result.synthesized)} synthesized, "
+        f"{len(result.obligations)} after linking",
         file=sys.stderr,
     )
-    for removal in result.removed_requirements:
-        print(
-            f"  REMOVED {removal.requirement_id}: {removal.text.strip()} "
-            f"({len(removal.obligations)} obligation(s) dropped)",
-            file=sys.stderr,
-        )
     print(f"  continue this run with: --continue {run_id}", file=sys.stderr)
 
 
 _WIDTH = 88
 
 
-def render_decomposition(result: Decomposition) -> str:
-    """Render the decomposition requirement-major — as the mapping it is.
+def render_synthesis(result: DecomposeResult) -> str:
+    """The obligation set `check` reviews, each with the claims it cites (#449).
 
-    Organised by requirement rather than by obligation because that is the
-    question a reader has at Gate 1: *did my mandate survive?* An
-    obligation-major list answers "what did the tool produce", which a reader can
-    only turn into the first question by reconciling it against the task file by
-    hand — which is exactly the manual step #202 exists to remove.
-
-    Every requirement appears, including the ones that produced nothing.
-
-    When the run built claims, the obligations synthesized from them come first
-    (#437), then the per-requirement decomposition `check` still reviews.
-    """
-    synthesized = _render_synthesized(result)
-    requirement_map = result.requirement_map
-    obligations = {o.id: o for o in result.obligations}
-    questions = {q.id: q for q in result.open_questions}
-
-    total = len(requirement_map.requirements)
-    if not total:
-        return synthesized + _render_flat(result)
-
-    lines = [_summary(requirement_map, total), ""]
-
-    for requirement in requirement_map.requirements:
-        entry = requirement_map.disposition_for(requirement.id)
-        lines.extend(
-            _requirement_block(requirement, entry, obligations, questions, requirement_map)
-        )
-        lines.append("")
-
-    lines.extend(_orphan_obligations(result, requirement_map))
-    lines.extend(_unraised_questions(result, requirement_map))
-    lines.extend(_unread_source(requirement_map))
-    return synthesized + "\n".join(lines).rstrip() + "\n"
-
-
-def _render_synthesized(result: Decomposition) -> str:
-    """The obligations synthesized from claims, each with the claims it cites.
-
-    Empty when the run built no claims, so a caller that never ran synthesis
-    renders exactly as before. Claims no obligation cites are listed after the
-    obligations: such a claim is either an aside or a requirement synthesis
-    missed, and only a reader can tell which.
+    Then the claims no obligation cites: those synthesis gave a reason for, with
+    the reason, and those it did not, which bound a `check` verdict. Every claim
+    appears somewhere on this page, so a reader can answer *did my mandate
+    survive?* without reconciling it against the task file by hand (#202).
     """
     claim_set = result.claim_set
-    if claim_set is None:
-        return ""
     by_id = {claim.id: claim for claim in claim_set.claims}
     background = sum(1 for unit in claim_set.units if not unit.feeds)
+    merged = len(result.synthesized) - len(result.obligations)
     lines = [
         (
-            f"Obligations synthesized from claims: {len(result.synthesized_obligations)} "
-            f"from {len(claim_set.claims)} claim(s); {background} unit(s) set aside as background"
+            f"Obligations: {len(result.obligations)} from {len(claim_set.claims)} claim(s)"
+            + (f" ({merged} merged as duplicates)" if merged else "")
+            + f"; {background} unit(s) set aside as background"
         ),
         "",
     ]
-    for obligation in result.synthesized_obligations:
+    for obligation in result.obligations:
         lines.append(f"  {obligation.id}  {_obligation_bracket(obligation)}")
         lines.extend(_wrap(obligation.description, indent="     ", hang="     "))
         lines.extend(
@@ -491,13 +444,28 @@ def _render_synthesized(result: Decomposition) -> str:
                     )
                 )
         lines.append("")
-    if not result.synthesized_obligations:
+    if not result.obligations:
         lines.extend(["  (none)", ""])
-    cited = {ref.id for o in result.synthesized_obligations for ref in o.claims}
-    uncited = [claim for claim in claim_set.claims if claim.id not in cited]
-    if uncited:
-        lines.append("Claims no obligation cites:")
-        for claim in uncited:
+
+    cited = {ref.id for o in result.obligations for ref in o.claims}
+    reasons = {entry.claim_id: entry.reason for entry in result.uncited_claims}
+    declined = [c for c in claim_set.claims if c.id not in cited and c.id in reasons]
+    silent = [c for c in claim_set.claims if c.id not in cited and c.id not in reasons]
+    if declined:
+        lines.append("Claims no obligation cites, with a reason:")
+        for claim in declined:
+            lines.extend(
+                _wrap(
+                    f"{claim.id} (line {claim.line}): {_flatten(claim.text)}",
+                    indent="  - ",
+                    hang="    ",
+                )
+            )
+            lines.extend(_wrap(f"reason: {reasons[claim.id]}", indent="    ", hang="    "))
+        lines.append("")
+    if silent:
+        lines.append("!! Claims no obligation cites, with no reason (these bound a review):")
+        for claim in silent:
             lines.extend(
                 _wrap(
                     f"{claim.id} (line {claim.line}): {_flatten(claim.text)}",
@@ -506,8 +474,44 @@ def _render_synthesized(result: Decomposition) -> str:
                 )
             )
         lines.append("")
-    lines.extend(["Per-requirement decomposition (what `check` reviews today):", ""])
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_decomposition(result: Decomposition) -> str:
+    """Render the decomposition requirement-major — as the mapping it is.
+
+    Organised by requirement rather than by obligation because that is the
+    question a reader has at Gate 1: *did my mandate survive?* An
+    obligation-major list answers "what did the tool produce", which a reader can
+    only turn into the first question by reconciling it against the task file by
+    hand — which is exactly the manual step #202 exists to remove.
+
+    Every requirement appears, including the ones that produced nothing.
+
+    The per-requirement path's renderer. Nothing in the CLI calls it since #449
+    (`render_synthesis` replaced it); removed with that path.
+    """
+    requirement_map = result.requirement_map
+    obligations = {o.id: o for o in result.obligations}
+    questions = {q.id: q for q in result.open_questions}
+
+    total = len(requirement_map.requirements)
+    if not total:
+        return _render_flat(result)
+
+    lines = [_summary(requirement_map, total), ""]
+
+    for requirement in requirement_map.requirements:
+        entry = requirement_map.disposition_for(requirement.id)
+        lines.extend(
+            _requirement_block(requirement, entry, obligations, questions, requirement_map)
+        )
+        lines.append("")
+
+    lines.extend(_orphan_obligations(result, requirement_map))
+    lines.extend(_unraised_questions(result, requirement_map))
+    lines.extend(_unread_source(requirement_map))
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _unread_source(requirement_map) -> list[str]:
@@ -756,19 +760,20 @@ def run_classify(
     the diff, flag unrequested changes and classify their dispositions — a live
     end-to-end dogfood of M1 + M2 + M3.1 + M3.2 + M3.5.3.
 
-    Open questions from decomposition are carried through (not dropped at
-    `.obligations`) so a reviewer sees them here too, not only when running
-    `decompose` standalone (#113)."""
+    Obligations come from claims, synthesis and linking, as in `check` (#449).
+    Open questions about the mandate are carried through so a reviewer sees them
+    here too (#113); none are raised until #439."""
     repo_path = Path(repo)
     parsed = parse_task_file(_read_task(task))
     client = config.build_client()
-    decomposition = link_duplicate_obligations(
-        decompose(parsed, client),
+    synthesis = synthesize(build_claims(parsed, client), client)
+    obligations = link_synthesized_obligations(
+        synthesis.obligations,
         client,
         pair_batch_size=config.link_pair_batch_size,
         distance_threshold=config.link_distance_threshold,
-    )
-    obligations = decomposition.obligations
+    ).obligations
+    mandate_questions: list[OpenQuestion] = []
 
     task_ignore = _task_ignore_pattern(task, repo_path)
     extra_patterns = [task_ignore] if task_ignore else []
@@ -794,10 +799,8 @@ def run_classify(
         config.scope_expansion_policy,
         config.build_client(),
     )
-    resolutions = resolve_open_questions(
-        decomposition.open_questions, change_set, config.build_client()
-    )
-    open_questions = apply_open_question_resolutions(decomposition.open_questions, resolutions)
+    resolutions = resolve_open_questions(mandate_questions, change_set, config.build_client())
+    open_questions = apply_open_question_resolutions(mandate_questions, resolutions)
     return obligations, open_questions, coverages, dispositioned
 
 
@@ -1281,9 +1284,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(result.to_dict(), indent=2))
         else:
-            print(render_decomposition(result))
+            print(render_synthesis(result))
             for answer in unusable.answers:
-                print(f"\nUnreconciled linking answers: {answer.reason}")
+                print(f"\nUnusable answer ({answer.stage}): {answer.reason}")
                 print(f"  affected: {answer.returned_id}")
         # The run id and what it carried go to STDERR, never stdout. Two runs
         # over the same input must produce byte-identical output, and a run id is

@@ -109,6 +109,23 @@ SHAPE_DIFFERENCE_RUNS = {"189-gate1-run4", "189-gate1-run6"}
 CONTESTED_READING_RUNS = {"189-gate1-run4", "189-gate1-run6"}
 
 
+# Since #449 obligations come from synthesis, which raises no open question until
+# #439 and types with the four DR-437 types. These cases' open-question labels
+# and their five `invariant` type labels therefore cannot be met yet. Strict, so
+# each test fails loudly the moment it starts passing and the mark is removed.
+_WAITS_FOR_QUESTIONS = pytest.mark.xfail(
+    strict=True,
+    reason="synthesis raises no open questions until #439",
+)
+_WAITS_FOR_QUESTIONS_AND_TYPES = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "synthesis raises no open questions until #439, and the five `invariant` "
+        "type labels await the owner's decision at #449"
+    ),
+)
+
+
 def _labels(case_dir: Path) -> dict:
     return json.loads((case_dir / "labels.json").read_text())
 
@@ -264,6 +281,7 @@ def _report(behaviour: str):
     return score_case_set([_scored(d, behaviour) for d in CASE_DIRS])
 
 
+@_WAITS_FOR_QUESTIONS_AND_TYPES
 def test_a_faithful_decomposer_scores_perfectly():
     """The guard that makes the two failure tests mean anything.
 
@@ -287,6 +305,7 @@ def test_a_decomposer_that_drops_content_fails_the_suite():
     assert report.open_question_recall < 1.0
 
 
+@_WAITS_FOR_QUESTIONS
 def test_a_decomposer_that_raises_everything_and_splits_everything_fails_the_suite():
     report = _report("permissive")
     # It loses nothing, so recall cannot see it — which is the whole point.
@@ -297,6 +316,7 @@ def test_a_decomposer_that_raises_everything_and_splits_everything_fails_the_sui
     assert report.decomposition_precision < 1.0
 
 
+@_WAITS_FOR_QUESTIONS
 def test_the_two_degenerate_decomposers_fail_on_different_metrics():
     """Guards the suite rather than the decomposer.
 
@@ -361,6 +381,7 @@ def test_scoring_goes_through_the_shared_benchmark_path(monkeypatch):
     assert calls == [CASE_DIRS[0].name]
 
 
+@_WAITS_FOR_QUESTIONS
 def test_open_questions_reach_the_scored_review():
     """`decompose_case` used to build its Review without them, so every
     open-question metric would have read an empty list and agreed with a

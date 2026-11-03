@@ -308,7 +308,7 @@ def test_no_case_issues_a_live_model_call(corpus_worktrees, monkeypatch):
 
     # The pair judgement goes to Jev (#385), whose stub is the only thing
     # between it and the service; the conftest guard fails any live Jev call.
-    assert "_Decomposition" in seen and jev.states
+    assert "_Synthesis" in seen and "_Decomposition" not in seen and jev.states
     assert "_Discrimination" in seen or "_Coverage" in seen
 
 

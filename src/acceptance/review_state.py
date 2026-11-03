@@ -881,6 +881,19 @@ class ClaimSet(_Model):
         return None
 
 
+class UncitedClaim(_Model):
+    """A claim synthesis cited in no obligation, and its reason for that (#449).
+
+    The claim-level counterpart of a requirement declined with a reason: taken at
+    face value and disclosed, never penalised. A claim that no obligation cites
+    and that has no entry here is the silence that bounds the verdict
+    (`MandateCoverage.uncited_claims`).
+    """
+
+    claim_id: str
+    reason: str
+
+
 class Reference(_Model):
     """A citation of one claim or one obligation, by id.
 
@@ -1268,27 +1281,28 @@ class MandateCoverage(_Model):
     figure and its evidence cannot disagree.
     """
 
-    total_requirements: int = 0
-    # Requirements deliberately declined with a reason. Disclosed rather than
-    # penalised: trusting the decline is a decision, and a reader is entitled to
-    # see how many were trusted before believing a clean verdict.
-    declined_requirements: list[str] = Field(default_factory=list)
-    # Requirements the review could not judge: their open questions produced no
-    # obligation, so nothing downstream can ever bear on them.
-    unjudged_requirements: list[str] = Field(default_factory=list)
-    # Task-file text that became no requirement at all. Not a disposition — the
-    # loss happens one hop earlier, at the parse — but the same unambiguous
-    # silence, so it bounds the verdict the same way.
-    unread_source_blocks: int = 0
+    # Measured over claims since #449 (`docs/DR-449-uncited-claims.md`).
+    total_claims: int = 0
+    # Claims synthesis cited in no obligation and gave a reason for. Disclosed
+    # rather than penalised, as a requirement declined with a reason was: trusting
+    # the reason is a decision, and a reader is entitled to see how many were
+    # trusted before believing a clean verdict.
+    declined_claims: list[str] = Field(default_factory=list)
+    # Claims no obligation cites and synthesis gave no reason for. Nothing
+    # downstream can bear on them and nothing says why, so they bound the verdict.
+    uncited_claims: list[str] = Field(default_factory=list)
+    # Units the claims stage set aside as background, each with its reason.
+    # Disclosed, never penalised: the decision was made and stated.
+    background_units: int = 0
 
     @property
-    def judged_requirements(self) -> int:
-        return self.total_requirements - len(self.unjudged_requirements)
+    def judged_claims(self) -> int:
+        return self.total_claims - len(self.uncited_claims)
 
     @property
     def complete(self) -> bool:
         """Whether the review spoke to the whole mandate."""
-        return not self.unjudged_requirements and self.unread_source_blocks == 0
+        return not self.uncited_claims
 
 
 class CompletionResult(_Model):
@@ -1522,11 +1536,11 @@ class Review(_Model):
     # which text fed the obligation set and which text was set aside as
     # background, with the model's reason for each.
     claim_set: ClaimSet | None = None
-    # The obligations synthesis built from the claims (#437). Recorded beside
-    # `obligation_map`, not in place of it: nothing downstream reads these until
-    # the pipeline is switched over, so a movement in any rating or verdict while
-    # they are only recorded has some other cause (DR-312 decision 5's staging).
+    # The obligations synthesis built from the claims (#437), before linking
+    # merged any. Since #449 these are what `obligation_map` is built from.
     synthesized_obligations: list[Obligation] = Field(default_factory=list)
+    # The claims synthesis cited in no obligation, each with its reason (#449).
+    uncited_claims: list[UncitedClaim] = Field(default_factory=list)
     open_questions: list[OpenQuestion] = Field(default_factory=list)
     # One entry per obligation the enumeration stage was asked about (#313).
     # Advisory: nothing here reaches `completion` or any obligation's rating,

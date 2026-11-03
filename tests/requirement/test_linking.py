@@ -336,10 +336,12 @@ def test_the_same_derived_obligations_produce_the_same_links():
 def test_the_prompt_shows_typed_fields_and_never_the_task_files_markdown():
     """The interchange invariant: the parse has already computed this structure,
     so the model is handed identified fields, not source to re-derive."""
-    from acceptance.requirement.linking import _user_prompt
+    from acceptance.requirement.linking import _requirement_sources, _user_prompt
 
     decomposition = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
-    prompt = _user_prompt(decomposition, _pairs(_IDS))
+    prompt = _user_prompt(
+        decomposition.obligations, _requirement_sources(decomposition), _pairs(_IDS)
+    )
 
     assert "[pair-0000]" in prompt
     assert "[alpha] from requirement constraint-01" in prompt
@@ -477,13 +479,15 @@ def test_the_two_stages_are_separately_readable_from_the_stored_review(tmp_path)
     assert len(review.obligation_map) == 1
 
 
-def test_both_requirements_name_the_surviving_obligation_in_the_stored_map(tmp_path):
+def test_the_surviving_obligation_cites_the_claims_of_both_it_absorbed(tmp_path):
+    """Since #449 a merge is recorded on the survivor's claims rather than in a
+    requirement map: the survivor cites every claim the cluster cited."""
     review = _reviewed(tmp_path)
 
-    assert review.requirement_map is not None
-    named = {d.requirement_id: d.obligation_ids for d in review.requirement_map.dispositions}
-    assert named["constraint-01"] == ["tier-on-every-line"]
-    assert named["completion-01"] == ["tier-on-every-line"]
+    derived = {o.id: {r.id for r in o.claims} for o in review.derived_obligation_map}
+    [survivor] = review.obligation_map
+    assert {r.id for r in survivor.claims} == set().union(*derived.values())
+    assert len({r.id for r in survivor.claims}) >= 1
 
 
 def test_a_review_whose_pair_comes_back_false_keeps_both_obligations(tmp_path):
@@ -526,13 +530,13 @@ def test_the_decompose_command_runs_the_linking_pass(tmp_path, monkeypatch):
     from acceptance import cli
 
     called: list[int] = []
-    real = cli.link_duplicate_obligations
+    real = cli.link_synthesized_obligations
 
-    def spy(decomposition, client, *args, **kwargs):
-        called.append(len(decomposition.obligations))
-        return real(decomposition, client, *args, **kwargs)
+    def spy(obligations, client, *args, **kwargs):
+        called.append(len(obligations))
+        return real(obligations, client, *args, **kwargs)
 
-    monkeypatch.setattr(cli, "link_duplicate_obligations", spy)
+    monkeypatch.setattr(cli, "link_synthesized_obligations", spy)
     task = tmp_path / "task.md"
     task.write_text(_TASK)
     monkeypatch.setattr(
@@ -543,7 +547,7 @@ def test_the_decompose_command_runs_the_linking_pass(tmp_path, monkeypatch):
         str(task), cli.RunConfig(), ledger=LedgerStore(tmp_path / "ledger")
     )
 
-    assert called == [2], "decompose must hand its derived obligations to the linking pass"
+    assert called == [2], "decompose must hand its synthesized obligations to the linking pass"
     assert len(result.obligations) <= 2
 
 

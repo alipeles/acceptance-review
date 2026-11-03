@@ -38,7 +38,6 @@ from acceptance.llm import Mode, ModelClient, TranscriptStore
 from acceptance.pipeline import run_review
 from acceptance.report import render_report
 from acceptance.requirement.ledger import LedgerEntry
-from acceptance.requirement.obligations import build_ledger_entry
 from acceptance.review_state import (
     ChangeSet,
     Defect,
@@ -956,17 +955,17 @@ def test_a_continued_run_carries_verdicts_through_the_ledger(tmp_path):
         ledger_sink=sink,
         jev=_killing(True).jev,
     )
-    derived, linked, defect_sets, pair_verdicts = sink[0]
+    merge_decisions, defect_sets, pair_verdicts = sink[0]
     assert pair_verdicts, "the first run judged no pairs, so there is nothing to carry"
 
-    entry = build_ledger_entry(
-        derived,
+    # Built the way `cli.py::run_check` builds it since #449.
+    entry = LedgerEntry(
         run_id="first",
         parent_run_id=None,
         task_digest="digest",
-        linked=linked,
-        defect_sets=defect_sets,
-        pair_verdicts=pair_verdicts,
+        merge_decisions=list(merge_decisions),
+        defect_sets=list(defect_sets),
+        pair_verdicts=list(pair_verdicts),
     )
     # The round trip that matters: through the persisted form, not the object.
     entry = LedgerEntry.model_validate_json(entry.model_dump_json())

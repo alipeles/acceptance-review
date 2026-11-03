@@ -19,15 +19,18 @@ settled by reading the change (design §3), a test deliverable by the test, and 
 requested behaviour by code and a test. That is a rule, so the code applies it and
 the model is not asked.
 
-**Recorded, not yet consumed.** The pipeline persists these beside the
-per-requirement obligations; nothing downstream reads them until the switch-over
-issue. That keeps any movement in a rating or verdict attributable while
-synthesis is only being recorded.
+**Every claim is accounted for.** A claim no obligation cites is listed with a
+reason, and those are disclosed rather than penalised; a claim neither cited nor
+listed bounds the verdict (`docs/DR-449-uncited-claims.md`).
+
+**The obligation set.** Since #449 these are the review's obligations: linking
+removes residual duplicates and every later stage reads the result.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Literal
 
 from acceptance.llm import ModelClient, StrictResponseModel
@@ -39,10 +42,11 @@ from acceptance.review_state import (
     ObligationType,
     Reference,
     RequiredEvidence,
+    UncitedClaim,
 )
 from acceptance.supplied_ids import UnusableAnswer, UnusableAnswerLog, constrain, scan
 
-__all__ = ["SYNTHESIS_STAGE", "synthesize"]
+__all__ = ["SYNTHESIS_STAGE", "Synthesis", "synthesize"]
 
 SYNTHESIS_STAGE = "synthesis"
 _STAGE = SYNTHESIS_STAGE
@@ -69,6 +73,9 @@ supports it, and only those.
   claim. "Implement X using subsystem Y" is a requested behaviour, X, and a
   constraint, that X uses Y.
 - A claim may support no obligation at all: an aside, a heading, a reference.
+  List every such claim under `uncited`, by id, with a one-sentence reason it
+  supports no obligation. Every claim is either cited by an obligation or
+  listed there, never both.
 
 WHAT THE CLAIMS PLAINLY ENTAIL
 
@@ -142,8 +149,25 @@ class _SynthesizedObligation(StrictResponseModel):
     importance: Literal["critical", "normal"]
 
 
+class _Uncited(StrictResponseModel):
+    """A claim cited by no obligation, and why."""
+
+    claim_id: str
+    reason: str
+
+
 class _Synthesis(StrictResponseModel):
     obligations: list[_SynthesizedObligation]
+    uncited: list[_Uncited]
+
+
+@dataclass(frozen=True)
+class Synthesis:
+    """What synthesis returns: the obligations, and the claims none of them cite
+    that the answer gave a reason for (#449)."""
+
+    obligations: list[Obligation] = field(default_factory=list)
+    uncited: list[UncitedClaim] = field(default_factory=list)
 
 
 # The evidence each type requires, and why. A rule, so it is the code's, and the
@@ -176,15 +200,17 @@ def synthesize(
     claim_set: ClaimSet | None,
     client: ModelClient,
     unusable_answers: UnusableAnswerLog | None = None,
-) -> list[Obligation]:
+) -> Synthesis:
     """The obligation set built from `claim_set`'s claims, in the model's order.
 
     One call for the whole mandate. No claims, no call.
     """
     if claim_set is None or not claim_set.claims:
-        return []
+        return Synthesis()
 
     claim_ids = [claim.id for claim in claim_set.claims]
+    # `claim_id` is the field name in both `_SynthesizedObligation` and
+    # `_Uncited`, so one entry constrains both.
     allowed = {"claim_id": claim_ids, "more_claim_ids": claim_ids}
     messages = assemble(
         [
@@ -200,7 +226,61 @@ def synthesize(
     )
     if unusable_answers is not None:
         unusable_answers.record(scan(result, allowed, SYNTHESIS_STAGE))
-    return _obligations(claim_set, result, unusable_answers)
+    obligations = _obligations(claim_set, result, unusable_answers)
+    return Synthesis(
+        obligations=obligations,
+        uncited=_uncited(claim_set, result, obligations, unusable_answers),
+    )
+
+
+def _uncited(
+    claim_set: ClaimSet,
+    result: _Synthesis,
+    obligations: list[Obligation],
+    unusable_answers: UnusableAnswerLog | None,
+) -> list[UncitedClaim]:
+    """The answer's uncited claims, in mandate order, one entry per claim.
+
+    An entry naming a claim that some obligation cites is dropped and recorded:
+    the citation is the stronger statement, and keeping both would let one claim
+    count as covered and as declined at once. A second entry for the same claim
+    is dropped the same way; the first reason stands.
+    """
+    cited = {ref.id for obligation in obligations for ref in obligation.claims}
+    known = {claim.id for claim in claim_set.claims}
+    reasons: dict[str, str] = {}
+    problems: list[UnusableAnswer] = []
+    for entry in result.uncited:
+        if entry.claim_id not in known:
+            continue  # already recorded by `scan`
+        if entry.claim_id in cited:
+            problems.append(
+                UnusableAnswer(
+                    stage=SYNTHESIS_STAGE,
+                    field="uncited",
+                    returned_id=entry.claim_id,
+                    reason="listed as uncited but an obligation cites it, so the citation stands",
+                )
+            )
+            continue
+        if entry.claim_id in reasons:
+            problems.append(
+                UnusableAnswer(
+                    stage=SYNTHESIS_STAGE,
+                    field="uncited",
+                    returned_id=entry.claim_id,
+                    reason="listed as uncited more than once; the first reason stands",
+                )
+            )
+            continue
+        reasons[entry.claim_id] = entry.reason.strip()
+    if unusable_answers is not None:
+        unusable_answers.record(problems)
+    return [
+        UncitedClaim(claim_id=claim.id, reason=reasons[claim.id])
+        for claim in claim_set.claims
+        if claim.id in reasons
+    ]
 
 
 def _obligations(
