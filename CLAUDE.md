@@ -484,9 +484,11 @@ rebuild is the one the gates run on, so gating its rebuild behind its own
 output is circular. Run `decompose` on each task's issue text anyway, as
 data for the milestone's evaluation task (#440), and save the output under
 `dogfood-logs/` as usual. All other milestones are paused until M11 closes,
-except #452 (every run writes a record of itself) and #453 (every pipeline
-step is named and timed), which run now because #440's evaluation of the
-redesign needs them and, like M11's tasks, take neither gate. This block is deleted by #444, the milestone's `CLAUDE.md` task.
+except M12 (run record and run viewer, umbrella #451), which runs alongside
+M11 and, like M11's tasks, takes neither gate. Decided 2026-12-09: being
+able to see what each stage of a run was given and produced is expected to
+help get decomposition right, and the gates would run on the stage M11 is
+still rebuilding. This block is deleted by #444, the milestone's `CLAUDE.md` task.
 
 ### Rules that apply at both gates
 
