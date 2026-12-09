@@ -38,6 +38,7 @@ the edit by its outcome.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 from acceptance.call_subjects import CallSubjects
@@ -51,6 +52,7 @@ from acceptance.mutation.validity import apply_span, comparable
 from acceptance.partition import partition
 from acceptance.request_blocks import Block, BlockKind, assemble
 from acceptance.review_state import Defect
+from acceptance.serialization import canonical_json
 
 __all__ = ["CONTEXT_LINES", "EditVerdict", "verify_attempts", "verify_edits"]
 
@@ -122,12 +124,41 @@ def verify_edits(
 
     Edits are checked concurrently and returned in input order, so two runs over
     the same input record the same thing (`concurrency.py`, rule 2).
+
+    **Each distinct request is sent once**, as pair mapping does
+    (`defects/pair_mapping.py::_decide_all`). Two items can put the same
+    request: two defects with the same description and expected and defective
+    behaviour, given the same edit to the same file — the defect's id is not in
+    the request. Sent side by side, both would miss the store and both would
+    call, so the recording run would use two answers where its replay uses one.
+    Asking once and sharing the answer keeps the two agreeing, and every item
+    that put the request gets the same verdict.
     """
-    return map_calls(
-        list(items),
-        lambda item: _ask(item[0], item[1], item[2], client, surrounding),
-        max_in_flight=client.calls_in_flight,
-    )
+    items = list(items)
+    prepared = [_prepare(defect, d, source, surrounding) for defect, d, source in items]
+    first_by_request: dict[str, int] = {}
+    for index, request in enumerate(prepared):
+        if isinstance(request, _Request):
+            first_by_request.setdefault(request.identity, index)
+    order = sorted(first_by_request.values())
+
+    def ask(index: int) -> EditVerdict:
+        request = prepared[index]
+        assert isinstance(request, _Request)
+        sharing = [
+            items[i][0].id
+            for i, other in enumerate(prepared)
+            if isinstance(other, _Request) and other.identity == request.identity
+        ]
+        return _ask_model(request, sharing, client)
+
+    answered = dict(zip(order, map_calls(order, ask, max_in_flight=client.calls_in_flight)))
+    return [
+        request
+        if isinstance(request, EditVerdict)
+        else answered[first_by_request[request.identity]]
+        for request in prepared
+    ]
 
 
 def verify_attempts(
@@ -173,13 +204,26 @@ def verify_attempts(
     ]
 
 
-def _ask(
+@dataclass(frozen=True)
+class _Request:
+    """One verification call, built but not yet sent."""
+
+    messages: list[dict]
+    partition_key: dict
+
+    @property
+    def identity(self) -> str:
+        """Equal for two requests exactly when they would share a recording key."""
+        return canonical_json({"messages": self.messages, "partition": self.partition_key})
+
+
+def _prepare(
     defect: Defect,
     descriptor: MutationDescriptor,
     source: str,
-    client: ModelClient,
     surrounding: RetrievalResult | None = None,
-) -> EditVerdict:
+) -> EditVerdict | _Request:
+    """The request to send for one edit, or its verdict when no call is needed."""
     after = apply_span(source, descriptor)
     if comparable(descriptor.path, source) == comparable(descriptor.path, after):
         return EditVerdict(
@@ -191,18 +235,25 @@ def _ask(
     # Shows the code BEFORE the edit, like the edit-building call saw it.
     context = render_contexts(contexts_for(spans, surrounding))
     partition_key = partition([defect], 1, key=lambda d: d.id)[0].request_partition()
-
-    match = client.complete(
+    return _Request(
         _messages(
             _MATCH_PROMPT,
             f"{_defect_block(defect)}\n\n{_code(descriptor, source, after)}",
             context,
         ),
-        _Verification,
         partition_key,
+    )
+
+
+def _ask_model(request: _Request, defect_ids: list[str], client: ModelClient) -> EditVerdict:
+    """Send one prepared request; `defect_ids` are every defect it answers for (#454)."""
+    match = client.complete(
+        request.messages,
+        _Verification,
+        request.partition_key,
         parse_as=_Verification,
         stage=_MATCH_STAGE,
-        subjects=CallSubjects.of(defects=[defect.id]),
+        subjects=CallSubjects.of(defects=defect_ids),
     )
     verified = match.before_does == "expected" and match.after_does == "defective"
     return EditVerdict(

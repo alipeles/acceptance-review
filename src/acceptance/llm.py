@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import threading
 import time
@@ -46,6 +47,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, TypeVar
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -191,6 +193,28 @@ def request_key(request: dict) -> str:
     return hashlib.sha256(canonical_json(request).encode("utf-8")).hexdigest()
 
 
+def _replace_atomically(path: Path, text: str) -> None:
+    """Write `text` to `path` so no reader ever sees a partial file.
+
+    The text goes to a temporary file in the same directory, then `os.replace`
+    moves it into place in one step. Written in place instead, a reader on
+    another thread could open the file while it was still being written and
+    fail to parse it: two identical requests sent side by side both miss the
+    store, both call, and the second one's read can land in the first one's
+    write. The temporary name is unique per call, starts with a dot and does
+    not end in `.json`, so nothing that lists transcripts mistakes one for a
+    recording. The bytes written are exactly the ones a direct write produced.
+    """
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        with open(temporary, "x", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 class TranscriptStore:
     """Content-addressed prompt/response records on disk."""
 
@@ -209,7 +233,7 @@ class TranscriptStore:
     def write(self, key: str, record: dict) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         # Canonical form: identical records serialize byte-identically (M0.5).
-        self.path_for(key).write_text(canonical_json(record) + "\n")
+        _replace_atomically(self.path_for(key), canonical_json(record) + "\n")
 
     def seconds_path_for(self, key: str) -> Path:
         """The sidecar holding how long the recorded call took (#453).
@@ -223,7 +247,9 @@ class TranscriptStore:
 
     def write_seconds(self, key: str, seconds: float) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
-        self.seconds_path_for(key).write_text(canonical_json({"recorded_seconds": seconds}) + "\n")
+        _replace_atomically(
+            self.seconds_path_for(key), canonical_json({"recorded_seconds": seconds}) + "\n"
+        )
 
     def read_seconds(self, key: str) -> float | None:
         """How long the call took when it was recorded, or None if unknown.
