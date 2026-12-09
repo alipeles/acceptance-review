@@ -1080,6 +1080,9 @@ def build_parser() -> argparse.ArgumentParser:
         f"told its number, 1 to N, in {WORKER_VAR}.",
     )
 
+    ui = subparsers.add_parser("ui", help="Open the local, read-only run viewer (127.0.0.1).")
+    ui.add_argument("--port", type=int, default=8765, help="Port to listen on (default: 8765).")
+
     return parser
 
 
@@ -1167,6 +1170,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     load_env_file(Path.cwd())
+
+    if args.command == "ui":
+        # Imported here, never at module level, so `check` and `decompose`
+        # neither import nor need the viewer (#457).
+        from acceptance.viewer.server import serve
+
+        return serve(port=args.port)
 
     if args.command == "set-test-command":
         return run_set_test_command(

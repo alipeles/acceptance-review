@@ -1,0 +1,166 @@
+/* The run viewer's shared styles. Plain CSS, no build step.
+ *
+ * Typefaces: IBM Plex Sans and IBM Plex Mono are named first and used when
+ * installed on this machine. They are not bundled yet (see
+ * docs/DR-457-run-viewer-stack.md), so the stack falls back to the system
+ * faces. Nothing is fetched from another host. */
+
+:root {
+  --ink: #15181E;
+  --ink-2: #3A404C;
+  --ink-3: #545B69;
+  --ink-4: #A9B0BE;
+  --rule: #DFE2E8;
+  --rule-2: #ECEEF2;
+  --line: #C9CED8;
+  --ground: #F4F5F7;
+  --paper: #FFFFFF;
+  --hover: #F2F5FC;
+  --link: #2449B8;
+  --link-hover: #15317F;
+  --accent: #7C9BFF;
+
+  /* The four kinds of work. Each has a colour AND a pattern, so the kinds stay
+   * distinct in greyscale, printed, or to a reader who cannot tell the colours
+   * apart. Every use also carries a text label (kinds.js). */
+  --kind-live: #2F5BD0;
+  --kind-replayed: repeating-linear-gradient(135deg, #9AA1AE 0 2px, #E4E7EC 2px 5px);
+  --kind-sandboxed: radial-gradient(circle, #C2570C 0 1.3px, #F6D9C4 1.6px) 0 0 / 4px 4px;
+  --kind-local: repeating-linear-gradient(90deg, #15181E 0 3px, #5E6573 3px 4px);
+
+  --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--sans);
+  color: var(--ink);
+  background: var(--ground);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--link-hover); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.mono { font-family: var(--mono); }
+.muted { color: var(--ink-3); }
+
+.shell { min-height: 100vh; display: flex; flex-direction: column; }
+
+/* Top bar */
+.topbar {
+  background: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 28px;
+  min-height: 48px;
+  flex-wrap: wrap;
+}
+.topbar-brand { color: #FFFFFF; font-weight: 500; font-size: 14px; letter-spacing: 0.02em; }
+.topbar-brand:hover { color: #FFFFFF; }
+.topbar-repo { color: var(--ink-4); font-size: 13px; }
+.topbar-nav { display: flex; gap: 20px; }
+.topbar-nav a {
+  color: var(--ink-4);
+  font-size: 13px;
+  padding: 14px 2px 12px;
+  border-bottom: 2px solid transparent;
+}
+.topbar-nav a:hover { color: #FFFFFF; }
+.topbar-nav a[aria-current="page"] {
+  color: #FFFFFF;
+  font-weight: 500;
+  border-bottom-color: var(--accent);
+}
+.topbar-status { margin-left: auto; color: var(--ink-4); font-size: 12px; }
+
+/* Screen */
+.screen {
+  padding: 28px 28px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1500px;
+  width: 100%;
+  margin: 0 auto;
+}
+.screen:focus { outline: none; }
+.screen-head { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+.screen-title { display: flex; flex-direction: column; gap: 2px; }
+.screen-title h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+.screen-title p { margin: 0; color: var(--ink-3); }
+
+/* Table component (table.js) */
+.table-frame {
+  overflow-x: auto;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.table-row {
+  display: grid;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--rule-2);
+  color: var(--ink);
+  align-items: center;
+}
+.table-row:last-child { border-bottom: none; }
+a.table-row:hover { background: var(--hover); color: var(--ink); }
+.table-head {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.align-right { text-align: right; }
+.table-empty { padding: 28px 20px; }
+
+/* Empty state */
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 720px;
+}
+.empty h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.empty p { margin: 0; color: var(--ink-2); }
+.empty pre {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-x: auto;
+}
+
+/* Kinds of work (kinds.js) */
+.kind-swatch { display: inline-block; width: 18px; height: 8px; flex: none; }
+.kind-live { background: var(--kind-live); }
+.kind-replayed { background: var(--kind-replayed); }
+.kind-sandboxed { background: var(--kind-sandboxed); }
+.kind-local { background: var(--kind-local); }
+.legend { display: flex; gap: 24px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-3); }
+.legend-item { display: flex; align-items: center; gap: 8px; }
+
+/* Notices */
+.notice {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 4px;
+  color: var(--ink-2);
+}
+.noscript { padding: 28px; }
