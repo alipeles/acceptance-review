@@ -115,7 +115,7 @@ def degenerate_client(obligations: list[dict], *, always_strong: bool) -> ModelC
         spec = kwargs["response_format"]["json_schema"]
         name, schema = spec["name"], spec["schema"]
 
-        if name == "_Decomposition":
+        if name in ("_Decomposition", "_Synthesis"):
             # Dispositions are completed by the shared helper, which attaches
             # the seeded obligations to the first requirement the call was
             # given and declines the rest. Since #204 an obligation is carried

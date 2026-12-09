@@ -672,3 +672,18 @@ def test_two_runs_over_the_same_input_agree_byte_for_byte(tmp_path):
 
     assert first.to_canonical_json() == second.to_canonical_json()
     assert render_report(first) == render_report(second)
+
+
+def test_a_requested_behavior_is_walked_through_the_four_general_modes_only():
+    """#449: a synthesized behaviour says only that it is a behaviour, so no
+    type-specific failure mode applies; the other three synthesized types are
+    not enumerated at all (a constraint and a scope exclusion are owed no test,
+    and a test deliverable is about a test the enumerator may not see)."""
+    assert checklist_for(ObligationType.REQUESTED_BEHAVIOR) == CORE
+    assert len(CORE) == 4
+    for obligation_type in (
+        ObligationType.CONSTRAINT,
+        ObligationType.SCOPE_EXCLUSION,
+        ObligationType.TEST_DELIVERABLE,
+    ):
+        assert not enumerable(obligation_type), obligation_type

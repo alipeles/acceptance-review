@@ -34,6 +34,12 @@ CORE: tuple[DefectType, ...] = (
 # Added to CORE for the obligation type that names them. An obligation type
 # absent from this mapping is one `enumerable` rejects.
 _BY_TYPE: dict[ObligationType, tuple[DefectType, ...]] = {
+    # The four general failure modes and nothing else (#449). A synthesized
+    # obligation's type says only that it is a behaviour, not which kind, so no
+    # type-specific entry applies. The other three synthesized types are absent,
+    # so `enumerable` rejects them: a constraint and a scope exclusion are owed
+    # no test, and a test deliverable is about a test the enumerator may not see.
+    ObligationType.REQUESTED_BEHAVIOR: (),
     ObligationType.FUNCTIONAL: (
         DefectType.WRONG_OUTPUT_SHAPE,
         DefectType.MISSING_CASE,

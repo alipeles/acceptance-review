@@ -147,7 +147,7 @@ def decomposer(labels: GroundTruthLabels, *, behaviour: str) -> ModelClient:
     # what these cases score, and it is the ground truth exactly once.
     def completion_fn(**kwargs):
         name = kwargs["response_format"]["json_schema"]["name"]
-        if name == "_Decomposition":
+        if name in ("_Decomposition", "_Synthesis"):
             # Handed over with `requirement_dispositions` left empty, so the
             # shared adapter splits the label-seeded set across the per-requirement
             # calls (#317). Seeded from a case's LABELS, which name obligations and
@@ -165,7 +165,7 @@ def decomposer(labels: GroundTruthLabels, *, behaviour: str) -> ModelClient:
             # paragraph yields nothing and issues no further call — keeping the
             # scored set exactly the labels.
             return _fake_response(json.dumps(covered_summary(**kwargs)))
-        return _fake_response(json.dumps(_EMPTY_BY_SCHEMA[name]))
+        return _fake_response(json.dumps(_completed(_EMPTY_BY_SCHEMA[name], **kwargs)))
 
     return ModelClient(
         model=DEFAULT_MODEL,

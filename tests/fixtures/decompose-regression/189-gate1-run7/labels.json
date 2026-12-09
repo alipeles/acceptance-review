@@ -6,7 +6,7 @@
       "explicit": true,
       "evidence_class": "unsupported",
       "evidence_rationale": "Decompose-stage case: the hook parses the task file and stops, so no test was ever examined for this obligation. `unsupported` is the accurate class for that and no evidence assertion is made on these cases. Typed human_review by run 7. Wrong: you can test that the harness emits no acceptability decision without a human looking at anything. The likely cause is surface vocabulary \u2014 a prohibition on exercising judgement read as a requirement for judgement.",
-      "expected_type": "invariant"
+      "expected_type": "scope_exclusion"
     },
     {
       "id": "no-threshold-or-rating",
@@ -14,15 +14,15 @@
       "explicit": true,
       "evidence_class": "unsupported",
       "evidence_rationale": "Decompose-stage case: the hook parses the task file and stops, so no test was ever examined for this obligation. `unsupported` is the accurate class for that and no evidence assertion is made on these cases. Typed human_review by run 7 and statically checkable: a test can assert the harness emits no threshold.",
-      "expected_type": "invariant"
+      "expected_type": "scope_exclusion"
     },
     {
       "id": "no-variance-reduction",
-      "description": "Preserve the measured variance without attempting to reduce it.",
+      "description": "Do not try to reduce the variance the harness measures.",
       "explicit": true,
       "evidence_class": "unsupported",
       "evidence_rationale": "Decompose-stage case: the hook parses the task file and stops, so no test was ever examined for this obligation. `unsupported` is the accurate class for that and no evidence assertion is made on these cases. Typed human_review by run 7 and statically checkable: a test can assert the measured variance is passed through unreduced.",
-      "expected_type": "invariant"
+      "expected_type": "scope_exclusion"
     },
     {
       "id": "use-existing-disclose-variance-path",

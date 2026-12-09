@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from acceptance.concurrency import map_calls
 from acceptance.config import DEFAULT_LINK_PAIR_BATCH_SIZE
@@ -304,23 +305,44 @@ def _embed(obligations: Sequence[Obligation], client: ModelClient) -> dict[str, 
     return {obligation.id: vector for obligation, vector in zip(obligations, vectors)}
 
 
-def _user_prompt(decomposition: Decomposition, batch: Sequence[tuple[str, str, str]]) -> str:
+def _requirement_sources(decomposition: Decomposition) -> dict[str, str]:
+    """Each obligation's source label on the per-requirement path."""
+    owner: dict[str, str] = {}
+    for disposition in decomposition.requirement_map.dispositions:
+        for obligation_id in disposition.obligation_ids:
+            owner.setdefault(obligation_id, disposition.requirement_id)
+    return {
+        obligation.id: f"requirement {owner.get(obligation.id, 'unknown')}"
+        for obligation in decomposition.obligations
+    }
+
+
+def _claim_sources(obligations: Sequence[Obligation]) -> dict[str, str]:
+    """Each synthesized obligation's source label: the claims it cites (#449)."""
+    return {
+        obligation.id: ("claim " if len(obligation.claims) == 1 else "claims ")
+        + ", ".join(ref.id for ref in obligation.claims)
+        for obligation in obligations
+    }
+
+
+def _user_prompt(
+    obligations: Sequence[Obligation],
+    sources: dict[str, str],
+    batch: Sequence[tuple[str, str, str]],
+) -> str:
     """One batch of pairs, as typed identified fields.
 
     Never the task file's markdown. The parse has already computed this
     structure, and handing the model raw source to re-derive is the shape the
     project's interchange invariant exists to forbid.
     """
-    owner: dict[str, str] = {}
-    for disposition in decomposition.requirement_map.dispositions:
-        for obligation_id in disposition.obligation_ids:
-            owner.setdefault(obligation_id, disposition.requirement_id)
-    by_id = {obligation.id: obligation for obligation in decomposition.obligations}
+    by_id = {obligation.id: obligation for obligation in obligations}
 
     def describe(obligation_id: str, label: str) -> list[str]:
         obligation = by_id[obligation_id]
         return [
-            f"  {label}: [{obligation.id}] from requirement {owner.get(obligation.id, 'unknown')}",
+            f"  {label}: [{obligation.id}] from {sources.get(obligation.id, 'unknown')}",
             f"    description: {obligation.description}",
             f"    observable behavior: {obligation.observable_behavior}",
         ]
@@ -399,29 +421,41 @@ def _confirmed_clusters(
 def _merged_obligations(
     obligations: list[Obligation], survivor_of: dict[str, str]
 ) -> list[Obligation]:
-    """The surviving obligations, each carrying the union of its cluster's spans."""
-    absorbed_spans: dict[str, list] = {}
+    """The surviving obligations, each carrying the union of its cluster's spans
+    and, for synthesized obligations, of the claims they cite (#449)."""
+    absorbed: dict[str, list[Obligation]] = {}
     for obligation in obligations:
         survivor = survivor_of[obligation.id]
         if survivor != obligation.id:
-            absorbed_spans.setdefault(survivor, []).extend(obligation.source_spans)
+            absorbed.setdefault(survivor, []).append(obligation)
+
+    def union(first: list, more: list) -> list:
+        out = list(first)
+        seen = {item.model_dump_json() for item in out}
+        for item in more:
+            key = item.model_dump_json()
+            if key not in seen:
+                seen.add(key)
+                out.append(item)
+        return out
 
     merged: list[Obligation] = []
     for obligation in obligations:
         if survivor_of[obligation.id] != obligation.id:
             continue
-        extra = absorbed_spans.get(obligation.id, [])
-        if not extra:
+        others = absorbed.get(obligation.id, [])
+        if not others:
             merged.append(obligation)
             continue
-        spans = list(obligation.source_spans)
-        seen = {span.model_dump_json() for span in spans}
-        for span in extra:
-            key = span.model_dump_json()
-            if key not in seen:
-                seen.add(key)
-                spans.append(span)
-        merged.append(obligation.model_copy(update={"source_spans": spans}))
+        update: dict[str, list] = {
+            "source_spans": union(
+                obligation.source_spans, [s for o in others for s in o.source_spans]
+            )
+        }
+        claims = union(obligation.claims, [c for o in others for c in o.claims])
+        if claims != obligation.claims:
+            update["claims"] = claims
+        merged.append(obligation.model_copy(update=update))
     return merged
 
 
@@ -463,9 +497,82 @@ def link_duplicate_obligations(
     `RunConfig.link_distance_threshold` and reaches here through the pipeline,
     the same way the batch sizes do.
     """
-    obligations = decomposition.obligations
-    if len(obligations) < 2:
+    linked = _link(
+        decomposition.obligations,
+        _requirement_sources(decomposition),
+        client,
+        unusable_answers,
+        pair_batch_size,
+        distance_threshold,
+        prior,
+    )
+    if linked is None:
         return decomposition
+    obligations, survivor_of, decisions = linked
+    return decomposition.model_copy(
+        update={
+            "obligations": obligations,
+            "requirement_map": _relinked_map(decomposition.requirement_map, survivor_of),
+            "merge_decisions": decisions,
+        }
+    )
+
+
+@dataclass(frozen=True)
+class Linked:
+    """Synthesized obligations after linking, and the merge decisions behind them."""
+
+    obligations: list[Obligation]
+    merge_decisions: list[MergeDecision] = field(default_factory=list)
+
+
+def link_synthesized_obligations(
+    obligations: list[Obligation],
+    client: ModelClient,
+    unusable_answers: UnusableAnswerLog | None = None,
+    pair_batch_size: int = DEFAULT_LINK_PAIR_BATCH_SIZE,
+    distance_threshold: float | None = None,
+    prior: LedgerEntry | None = None,
+) -> Linked:
+    """Link synthesized obligations that state the same requirement (#449).
+
+    The residual de-duplication of `docs/decomposition-redesign.md` §5 step 8.
+    The same sweep as the per-requirement path, with each obligation labelled by
+    the claims it cites rather than by a requirement. A merge keeps the union of
+    the cluster's claims, so a claim cited only by an absorbed obligation is
+    still cited afterwards.
+
+    `prior` carries merge decisions only. They are keyed on the two obligations'
+    content, so a decision carried over a re-synthesized set applies only where
+    the obligations are unchanged.
+    """
+    linked = _link(
+        obligations,
+        _claim_sources(obligations),
+        client,
+        unusable_answers,
+        pair_batch_size,
+        distance_threshold,
+        prior,
+    )
+    if linked is None:
+        return Linked(obligations=list(obligations))
+    merged, _, decisions = linked
+    return Linked(obligations=merged, merge_decisions=decisions)
+
+
+def _link(
+    obligations: list[Obligation],
+    sources: dict[str, str],
+    client: ModelClient,
+    unusable_answers: UnusableAnswerLog | None,
+    pair_batch_size: int,
+    distance_threshold: float | None,
+    prior: LedgerEntry | None,
+) -> tuple[list[Obligation], dict[str, str], list[MergeDecision]] | None:
+    """The sweep both paths share. `None` when there is nothing to change."""
+    if len(obligations) < 2:
+        return None
 
     ordered_ids = [obligation.id for obligation in obligations]
     by_id = {obligation.id: obligation for obligation in obligations}
@@ -520,7 +627,7 @@ def link_duplicate_obligations(
     # original early exit. With carried decisions in hand the tail below still has
     # to run, because those decisions are what the clusters are built from.
     if not askable and not carried_decisions:
-        return decomposition
+        return None
 
     def _ask(batch):
         """One batch of pairs. Records nothing — see `concurrency.py`, rule 2."""
@@ -529,7 +636,7 @@ def link_duplicate_obligations(
             assemble(
                 [
                     Block(BlockKind.INSTRUCTIONS, _SYSTEM_PROMPT),
-                    Block(BlockKind.SUBJECT, _user_prompt(decomposition, batch.items)),
+                    Block(BlockKind.SUBJECT, _user_prompt(obligations, sources, batch.items)),
                 ]
             ),
             constrain(_Verdicts, allowed),
@@ -619,10 +726,4 @@ def link_duplicate_obligations(
     ] + fresh_decisions
     decisions.sort(key=lambda decision: decision.key)
 
-    return decomposition.model_copy(
-        update={
-            "obligations": _merged_obligations(obligations, survivor_of),
-            "requirement_map": _relinked_map(decomposition.requirement_map, survivor_of),
-            "merge_decisions": decisions,
-        }
-    )
+    return _merged_obligations(obligations, survivor_of), survivor_of, decisions

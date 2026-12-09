@@ -4,8 +4,6 @@ import pytest
 
 from acceptance.cli import main, run_check
 from acceptance.config import DEFAULT_SEED, RunConfig
-from acceptance.requirement.obligations import ONE_REQUIREMENT_PER_CALL
-from acceptance.review_state import Disposition
 from acceptance.review_store import ReviewStore
 from tests.support import client_finding_nothing
 
@@ -174,20 +172,16 @@ def test_check_records_determinism_flags_in_provenance(
         "model": "openai/gpt-5",
         "controls_requested": {"temperature": 0.4, "seed": 7},
         "controls_in_force": {"temperature": 0.4, "seed": 7},
-        # This fixture's diff surfaces no candidate tests, so the mapping
-        # stage makes no call — but derivation partitions every run, so it
-        # reports its own size. Per stage because the two are different work
-        # at different scale (#204); an EMPTY mapping is the "unpartitioned
-        # run" claim, not a null. Decompose reports 1 because it now issues one
-        # call per requirement (#317).
-        "request_partition_sizes": {"decompose": ONE_REQUIREMENT_PER_CALL},
+        # No stage partitioned anything: this stub finds no obligations, so no
+        # partitioned stage is reached. Synthesis is one call for the whole
+        # mandate and reports no partition size (#449). An EMPTY mapping is the
+        # "unpartitioned run" claim, not a null.
+        "request_partition_sizes": {},
         # Every stage that issued a call, and the model it ran on (#317). All
         # on the run's model here: the stage-model table is a `RunConfig`
         # setting, and this test injects its own client.
         "stage_models": {
             "coverage classification": "openai/gpt-5",
-            "decompose": "openai/gpt-5",
-            "decompose-summary": "openai/gpt-5",
             "synthesis": "openai/gpt-5",
             "unit classification": "openai/gpt-5",
             "unrequested-change detection": "openai/gpt-5",
@@ -199,8 +193,6 @@ def test_check_records_determinism_flags_in_provenance(
             stage: {"temperature": 0.4, "seed": 7, "reasoning_effort": None}
             for stage in (
                 "coverage classification",
-                "decompose",
-                "decompose-summary",
                 "synthesis",
                 "unit classification",
                 "unrequested-change detection",
@@ -492,7 +484,8 @@ def test_run_classify_auto_ignores_the_task_file(git_repo, monkeypatch):
     since their real behavior is tested elsewhere and would otherwise need
     a live model call."""
     import acceptance.cli as cli_module
-    from acceptance.requirement.obligations import Decomposition
+    from acceptance.requirement.synthesis import Synthesis
+    from acceptance.review_state import ClaimSet
 
     task_path = git_repo["path"] / "current-task.md"
     task_path.write_text("# Task\nDo the thing.\n")
@@ -508,11 +501,8 @@ def test_run_classify_auto_ignores_the_task_file(git_repo, monkeypatch):
     monkeypatch.setattr(
         cli_module, "extract_working_tree_change_set", fake_extract_working_tree_change_set
     )
-    monkeypatch.setattr(
-        cli_module,
-        "decompose",
-        lambda parsed, client, **kwargs: Decomposition(obligations=[]),
-    )
+    monkeypatch.setattr(cli_module, "build_claims", lambda parsed, client, *a, **k: ClaimSet())
+    monkeypatch.setattr(cli_module, "synthesize", lambda claim_set, client, *a, **k: Synthesis())
     monkeypatch.setattr(cli_module, "classify_coverage", lambda obligations, cs, client: [])
     monkeypatch.setattr(
         cli_module, "detect_unrequested_changes", lambda obligations, cs, client: []
@@ -1253,18 +1243,14 @@ def test_the_spec_does_not_frame_the_recommendation_as_a_written_artifact():
     assert "never pushed to a file that outlives the run that wrote it" in spec
 
 
-def test_the_pipeline_persists_the_requirement_map(git_repo, tmp_path, stub_model):
-    """Wiring, not the function (CLAUDE.md).
+def test_the_pipeline_persists_the_claims_and_the_uncited_claims(git_repo, tmp_path, stub_model):
+    """Wiring, not the function (CLAUDE.md), measured over claims since #449.
 
-    `decompose` building a mapping is worth nothing if `run_review` drops it on
-    the floor — the shape of hole defect injection keeps finding here. A review
-    that persisted an empty or absent map would be indistinguishable from one
-    whose decomposer read the whole mandate, which is the exact defect M1.2.r1
-    exists to close.
-
-    The stub declines every requirement, which since M1.2.r2 is the only way a
-    decomposer can produce nothing and still answer: a response that accounts
-    for no requirement at all no longer parses.
+    Synthesis accounting for every claim is worth nothing if `run_review` drops
+    the record on the floor: a review that persisted no claims would be
+    indistinguishable from one that read the whole mandate. The stub cites no
+    claim and gives a reason for each, which is how a synthesis that finds
+    nothing still answers (DR-449).
     """
     task = tmp_path / "task.md"
     task.write_text(
@@ -1279,27 +1265,22 @@ def test_the_pipeline_persists_the_requirement_map(git_repo, tmp_path, stub_mode
     )
 
     stored = ReviewStore().read(git_repo["head"])
-    assert stored.requirement_map is not None
-    assert [r.id for r in stored.requirement_map.requirements] == [
-        "task-01",
-        "constraint-01",
-        "constraint-02",
-        "exclusion-01",
+    assert stored.requirement_map is None
+    assert [c.text for c in stored.claim_set.claims] == [
+        "Render each invoice line.",
+        "Format money as USD.",
+        "Keep the CSV export unchanged.",
+        "Changing the PDF renderer.",
     ]
-    assert len(stored.requirement_map.unyielding()) == 4
-    for entry in stored.requirement_map.dispositions:
-        assert entry.disposition is Disposition.NO_OBLIGATION
-        assert entry.reason
+    assert [u.claim_id for u in stored.uncited_claims] == [c.id for c in stored.claim_set.claims]
+    assert all(u.reason for u in stored.uncited_claims)
 
 
-def test_a_requirement_that_yielded_nothing_is_visible_in_the_report(
+def test_a_claim_no_obligation_cites_is_visible_in_the_report(
     git_repo, tmp_path, capsys, stub_model
 ):
-    """DR-202's "present in the mapping with a reason, and visible in the
-    rendered report — not absent from it". Rendering the empty case IS the
-    deliverable: previously a requirement that produced no obligation simply did
-    not appear, so the reader was told nothing was missing because there was
-    nothing there to say it."""
+    """DR-202's "present with a reason, and visible in the rendered report — not
+    absent from it", over claims (#449)."""
     task = tmp_path / "task.md"
     task.write_text("# Task\nRender each invoice line.\n\n## Constraints\n- Format money as USD.\n")
 
@@ -1309,6 +1290,6 @@ def test_a_requirement_that_yielded_nothing_is_visible_in_the_report(
     )
 
     report = capsys.readouterr().out
-    assert "Mandate coverage: 0 of 2 requirements yielded obligations" in report
-    assert "constraint-01" in report
+    assert "Mandate coverage: 0 of 2 claims cited by an obligation" in report
+    assert "claim-02" in report
     assert "Format money as USD." in report

@@ -20,13 +20,14 @@ from acceptance.evidence_tier import EvidenceTier
 from acceptance.mutation.attempt import MutationOutcomeKind, RepairCorroboration
 from acceptance.review_state import (
     UNREQUESTED_CHANGE,
+    ClaimSet,
     CompletionVerdict,
     DefectSet,
     MandateCoverage,
     Obligation,
-    RequirementMap,
     Review,
     TestRecommendation,
+    UncitedClaim,
     UnjudgedCause,
     UnjudgedPair,
     UnobtainedRecommendation,
@@ -88,7 +89,7 @@ def render_report(review: Review) -> str:
                 _obligation_block(
                     index,
                     obligation,
-                    review.requirement_map,
+                    review.claim_set,
                     by_obligation.get(obligation.id),
                     unobtained.get(obligation.id),
                 )
@@ -97,13 +98,17 @@ def render_report(review: Review) -> str:
         lines.append(_EMPTY)
     lines.append("")
 
-    if review.requirement_map is not None:
-        lines.extend(
-            _mandate_coverage_block(
-                review.requirement_map,
-                completion.mandate_coverage if completion is not None else None,
-            )
+    coverage_lines = (
+        _mandate_coverage_block(
+            review.claim_set,
+            completion.mandate_coverage if completion is not None else None,
+            review.uncited_claims,
         )
+        if review.claim_set is not None
+        else []
+    )
+    if coverage_lines:
+        lines.extend(coverage_lines)
         lines.append("")
 
     lines.append("Unrequested changes:")
@@ -662,101 +667,62 @@ def _delta_block(delta) -> list[str]:
     return lines
 
 
-def _coverage_verdict_line(coverage: MandateCoverage | None) -> list[str]:
-    """What the coverage figure meant for the verdict (#214).
+def _mandate_coverage_block(
+    claim_set: ClaimSet,
+    coverage: MandateCoverage | None,
+    uncited_claims: list[UncitedClaim],
+) -> list[str]:
+    """Which claims of the mandate no obligation cites (#449, DR-449).
 
-    The count above says how many requirements yielded obligations; it does not
-    say whether that was enough to judge the mandate, and those are different
-    questions once a decline is trusted. Stated here rather than left for the
-    reader to infer, because the whole defect was a review being confident about
-    a shrinking fraction of the mandate without saying the fraction shrank.
+    This section exists because its absence was the defect (M1.2.r1): text that
+    produced nothing used simply not to appear anywhere in the review, so a
+    breakdown covering part of the mandate read exactly like one covering all of
+    it. Rendering the empty case is the point: an uncited claim is a statement
+    about the REVIEW, not about the code.
+
+    Measured over claims since #449. A claim synthesis left uncited with a
+    reason is listed with that reason and does not bound the verdict; one it
+    left uncited with no reason does.
     """
-    if coverage is None:
+    if coverage is None or not coverage.total_claims:
         return []
-    lines = []
-    if coverage.declined_requirements:
+
+    by_id = {claim.id: claim for claim in claim_set.claims}
+    reasons = {entry.claim_id: entry.reason for entry in uncited_claims}
+    cited = coverage.total_claims - len(coverage.declined_claims) - len(coverage.uncited_claims)
+    lines = [f"Mandate coverage: {cited} of {coverage.total_claims} claims cited by an obligation"]
+    if coverage.declined_claims:
         lines.append(
-            f"  {len(coverage.declined_requirements)} deliberately declined, taken at "
+            f"  {len(coverage.declined_claims)} cited by none, with a reason; taken at "
             "face value and not counted against coverage"
         )
-    if coverage.unjudged_requirements:
+    if coverage.uncited_claims:
         lines.append(
-            f"  {len(coverage.unjudged_requirements)} could not be judged "
-            f"({', '.join(coverage.unjudged_requirements)}) — this bounds the verdict"
+            f"  {len(coverage.uncited_claims)} cited by none, with no reason "
+            f"({', '.join(coverage.uncited_claims)}) — this bounds the verdict"
         )
-    return lines
-
-
-def _mandate_coverage_block(
-    requirement_map: RequirementMap, coverage: MandateCoverage | None = None
-) -> list[str]:
-    """Which requirements of the mandate produced nothing (M1.2.r1, DR-202).
-
-    This section exists because its absence was the defect. A requirement that
-    yielded no obligation used simply not to appear anywhere in the review, so a
-    breakdown covering 20 of 29 requirements read exactly like one covering all
-    29 — the reader was told nothing was missing because nothing was there to
-    say it. Rendering the empty case is the whole point: a requirement that
-    produced nothing is a claim about the REVIEW, not about the code, and it
-    belongs in front of the person who can act on it.
-
-    Every entry here is now a decision the decomposer *made* — declined with a
-    reason, or turned into an open question. A requirement it simply failed to
-    address cannot appear, because that response no longer parses (M1.2.r2).
-    """
-    total = len(requirement_map.requirements)
-    if not total:
-        return []
-
-    unyielding = requirement_map.unyielding()
-    lines = [
-        f"Mandate coverage: {total - len(unyielding)} of {total} requirements yielded obligations"
-    ]
-    lines.extend(_coverage_verdict_line(coverage))
-    if not unyielding:
+    if coverage.background_units:
+        lines.append(
+            f"  {coverage.background_units} unit(s) of the mandate set aside as background"
+        )
+    listed = [*coverage.declined_claims, *coverage.uncited_claims]
+    if not listed:
         lines.append(_EMPTY)
         return lines
 
-    for index, entry in enumerate(unyielding, start=1):
-        requirement = requirement_map.requirement_for(entry.requirement_id)
-        text = requirement.text if requirement is not None else ""
-        lines.append(f"  {index}. [{entry.disposition.value}] {entry.requirement_id}: {text}")
-        if entry.reason:
-            lines.append(f"       reason: {entry.reason}")
-        if entry.open_question_ids:
-            lines.append(f"       raised: {', '.join(entry.open_question_ids)}")
-    lines.extend(_unread_block(requirement_map))
-    return lines
-
-
-def _unread_block(requirement_map: RequirementMap) -> list[str]:
-    """Task-file text no requirement was derived from.
-
-    Reported alongside mandate coverage because it is the same question one step
-    earlier — a review can only speak to text that reached the decomposer, and
-    text the parse dropped is a limit on the review, not a property of the code.
-    """
-    if not requirement_map.unread_source:
-        return []
-    lines = [
-        "",
-        (
-            f"  Not read as any requirement: {len(requirement_map.unread_source)} block(s)"
-            " — outside every recognised section, so no obligation could derive from them."
-        ),
-    ]
-    for span in requirement_map.unread_source:
-        excerpt = " ".join(span.text.split())
-        if len(excerpt) > 100:
-            excerpt = excerpt[:97] + "..."
-        lines.append(f"       - {excerpt}")
+    order = {claim.id: index for index, claim in enumerate(claim_set.claims)}
+    for index, claim_id in enumerate(sorted(listed, key=order.__getitem__), start=1):
+        claim = by_id[claim_id]
+        text = " ".join(claim.text.split())
+        lines.append(f"  {index}. {claim_id} (line {claim.line}): {text}")
+        lines.append(f"       reason: {reasons.get(claim_id, '(none given)')}")
     return lines
 
 
 def _obligation_block(
     index: int,
     obligation: Obligation,
-    requirement_map: RequirementMap | None = None,
+    claim_set: ClaimSet | None = None,
     recommendation: TestRecommendation | None = None,
     unobtained: UnobtainedRecommendation | None = None,
 ) -> list[str]:
@@ -768,13 +734,16 @@ def _obligation_block(
     lines = [f"  {index}. {obligation.description}"]
     item = 0
 
-    # Which requirements this obligation serves. Before M1.2.r1 the trace ran
+    # Which claims this obligation rests on (#449). Before M1.2.r1 the trace ran
     # one way and only to a character offset, so auditing a breakdown meant
     # reconciling obligations against the task file by hand.
-    if requirement_map is not None:
-        served = requirement_map.requirements_for_obligation(obligation.id)
-        if served:
-            lines.append(f"       requirements: {', '.join(served)}")
+    if obligation.claims:
+        by_id = {claim.id: claim for claim in claim_set.claims} if claim_set else {}
+        cited = [
+            f"{ref.id} (line {by_id[ref.id].line})" if ref.id in by_id else ref.id
+            for ref in obligation.claims
+        ]
+        lines.append(f"       claims: {', '.join(cited)}")
 
     # A carried-forward judgment is evidence about an OLDER head. Saying so on
     # the obligation itself, not only in the delta section, is what stops a

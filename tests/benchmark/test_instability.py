@@ -512,8 +512,8 @@ def test_run_once_drives_the_real_pipeline_and_snapshots_its_output(tmp_path):
     )
 
     assert isinstance(snapshot, RunSnapshot)
-    assert "_Decomposition" in {name for _, name in calls}, (
-        "decompose must be inside the measured surface"
+    assert "_Synthesis" in {name for _, name in calls}, (
+        "synthesis must be inside the measured surface"
     )
     assert all(seed == 7 for seed, _ in calls), "the run's seed must reach the client"
 
@@ -1115,7 +1115,7 @@ def test_the_default_construction_runs_the_pipeline_end_to_end(tmp_path, monkeyp
 
     from acceptance import llm
 
-    dispatch = {**EMPTY, "_Decomposition": _TWO_OBLIGATIONS}
+    dispatch = {**EMPTY, "_Synthesis": _TWO_OBLIGATIONS}
     schemas: list = []
     embedded: list = []
 

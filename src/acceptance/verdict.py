@@ -29,17 +29,18 @@ is `no_material_gaps` even alongside an advisory declaration overclaim.
 
 from __future__ import annotations
 
-from acceptance.coverage.open_questions import derived_obligation_id
+from collections.abc import Sequence
+
 from acceptance.review_state import (
+    ClaimSet,
     CompletionResult,
     CompletionVerdict,
-    Disposition,
     Finding,
     MandateCoverage,
     Obligation,
     OpenQuestion,
     RequiredEvidence,
-    RequirementMap,
+    UncitedClaim,
 )
 
 # §9.3 classes that are a real evidence gap short of strong support (decision A).
@@ -56,55 +57,43 @@ _STATIC_CAVEAT = (
 
 
 def assess_mandate_coverage(
-    requirement_map: RequirementMap | None,
+    claim_set: ClaimSet | None,
     obligations: list[Obligation],
+    uncited_claims: Sequence[UncitedClaim] = (),
 ) -> MandateCoverage | None:
-    """How much of the mandate this review was able to judge (#214).
+    """How much of the mandate this review was able to judge (#214, #449).
 
-    Decided from each requirement's `Disposition`, never from reading its text.
-    That is what makes this a rule rather than a judgment call, and it is only
-    possible because the disposition is enforced rather than trusted: a
-    `yielded` disposition naming no obligation and a `no_obligation` disposition
-    with no reason are both rejected at parse, so the three cases below are
-    exhaustive and each means exactly what it says.
+    Measured over claims (`docs/DR-449-uncited-claims.md`), and decided from
+    citations and stated reasons, never from reading a claim's text:
 
-    - `yielded` — obligations exist. Judged.
-    - `no_obligation` — a decision the decomposer made and stated a reason for.
-      **Taken at face value**, so a bare section marker costs nothing. Whether
-      the decline was CORRECT is decomposition quality (#193, #211); re-judging
-      it here would put a second, weaker decomposer inside the verdict.
-    - `open_question` — judged only if the question produced a derived
-      obligation, which happens when the diff resolved it. A question the diff
-      left open produces nothing that any later stage can bear on, so the review
-      genuinely cannot speak to that requirement.
+    - cited by an obligation in the final set: judged.
+    - cited by none, with a reason synthesis gave: **taken at face value** and
+      disclosed, as a requirement declined with a reason was. Whether the reason
+      was CORRECT is decomposition quality; re-judging it here would put a
+      second, weaker synthesizer inside the verdict.
+    - cited by none and given no reason: the review cannot speak to it and
+      nothing says why. This bounds the verdict.
+
+    Read over the FINAL obligations, after linking: a merge keeps the union of
+    the cluster's claims, so linking can never make a claim look uncited.
     """
-    if requirement_map is None or not requirement_map.requirements:
+    if claim_set is None or not claim_set.claims:
         return None
 
-    obligation_ids = {obligation.id for obligation in obligations}
+    cited = {ref.id for obligation in obligations for ref in obligation.claims}
+    with_reason = {entry.claim_id for entry in uncited_claims}
     declined: list[str] = []
-    unjudged: list[str] = []
-    for entry in requirement_map.dispositions:
-        if entry.obligation_ids:
+    silent: list[str] = []
+    for claim in claim_set.claims:
+        if claim.id in cited:
             continue
-        if entry.disposition is Disposition.NO_OBLIGATION:
-            declined.append(entry.requirement_id)
-            continue
-        # An `open_question` disposition. Judged only via what the resolution
-        # derived; `unyielding()` cannot answer this, since it predates derived
-        # obligations and reports the requirement as producing nothing either way.
-        if any(
-            derived_obligation_id(question_id) in obligation_ids
-            for question_id in entry.open_question_ids
-        ):
-            continue
-        unjudged.append(entry.requirement_id)
+        (declined if claim.id in with_reason else silent).append(claim.id)
 
     return MandateCoverage(
-        total_requirements=len(requirement_map.requirements),
-        declined_requirements=declined,
-        unjudged_requirements=unjudged,
-        unread_source_blocks=len(requirement_map.unread_source),
+        total_claims=len(claim_set.claims),
+        declined_claims=declined,
+        uncited_claims=silent,
+        background_units=sum(1 for unit in claim_set.units if not unit.feeds),
     )
 
 
@@ -112,10 +101,11 @@ def derive_verdict(
     obligations: list[Obligation],
     findings: list[Finding],
     open_questions: list[OpenQuestion],
-    requirement_map: RequirementMap | None = None,
+    claim_set: ClaimSet | None = None,
+    uncited_claims: Sequence[UncitedClaim] = (),
 ) -> CompletionResult:
     """Deterministically roll the review up into one completion verdict."""
-    coverage = assess_mandate_coverage(requirement_map, obligations)
+    coverage = assess_mandate_coverage(claim_set, obligations, uncited_claims)
     if not obligations:
         return _bounded(
             CompletionResult(
@@ -299,19 +289,11 @@ def _bounded(result: CompletionResult, coverage: MandateCoverage | None) -> Comp
 
 
 def _shortfall(coverage: MandateCoverage) -> str:
-    parts = []
-    if coverage.unjudged_requirements:
-        parts.append(
-            f"{len(coverage.unjudged_requirements)} of {coverage.total_requirements} "
-            "requirement(s) produced no obligation this review could judge "
-            f"({', '.join(coverage.unjudged_requirements)})"
-        )
-    if coverage.unread_source_blocks:
-        parts.append(
-            f"{coverage.unread_source_blocks} block(s) of the task file were read as no "
-            "requirement at all"
-        )
-    return "; ".join(parts)
+    return (
+        f"{len(coverage.uncited_claims)} of {coverage.total_claims} claim(s) of the "
+        "mandate are cited by no obligation and no reason was given "
+        f"({', '.join(coverage.uncited_claims)})"
+    )
 
 
 def _incomplete_rationale(material_gaps: list[str], weak_evidence: list[str]) -> str:

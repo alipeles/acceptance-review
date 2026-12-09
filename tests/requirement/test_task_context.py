@@ -25,7 +25,6 @@ from acceptance.requirement.obligations import _context_text, decompose
 from acceptance.requirement.registry import build_registry
 from acceptance.requirement.task_file import ParsedTaskFile, parse_task_file
 from acceptance.supplied_ids import UnusableAnswerLog
-from acceptance.verdict import assess_mandate_coverage
 from tests.support import (
     _completed,
     _fake_response,
@@ -388,29 +387,3 @@ def test_no_context_means_no_background_block():
     assert _context_text([]) == ""
     for prompt in _decompose_prompts(sent):
         assert "TASK CONTEXT" not in prompt
-
-
-# --- mandate coverage ---------------------------------------------------------
-
-
-def test_adding_context_does_not_move_mandate_coverage():
-    with_context, _ = _decompose(_WITH_CONTEXT)
-    without, _ = _decompose(_MANDATE)
-
-    covered = assess_mandate_coverage(with_context.requirement_map, with_context.obligations)
-    baseline = assess_mandate_coverage(without.requirement_map, without.obligations)
-
-    assert covered == baseline
-    assert covered.complete
-
-
-def test_the_same_text_under_an_unrecognised_heading_still_bounds_coverage():
-    """The contrast that makes the test above discriminating. Before #212 a
-    Context heading was an unrecognised one, so its text was unread source and
-    the mandate could not be complete. Any other unknown heading still is."""
-    decomposition, _ = _decompose(_UNRECOGNISED)
-
-    coverage = assess_mandate_coverage(decomposition.requirement_map, decomposition.obligations)
-
-    assert coverage.unread_source_blocks == 1
-    assert not coverage.complete

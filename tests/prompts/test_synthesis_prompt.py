@@ -31,7 +31,8 @@ def _synthesize(path: str):
     text = (_FIXTURES / path).read_text(encoding="utf-8")
     client = recorded_client()
     claim_set = build_claims(parse_task_file(text), client)
-    return text, claim_set, synthesize(claim_set, client)
+    result = synthesize(claim_set, client)
+    return text, claim_set, result.obligations, result.uncited
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +64,7 @@ def _claim_with(claim_set, fragment: str):
 
 
 def test_a_claim_saying_two_things_yields_a_behaviour_and_a_constraint(one_claim_two_things):
-    _, claim_set, obligations = one_claim_two_things
+    _, claim_set, obligations, _ = one_claim_two_things
     claim = _claim_with(claim_set, "report writer")
     citing = [o for o in obligations if claim.id in _cited(o)]
     types = {o.type for o in citing}
@@ -77,7 +78,7 @@ def test_a_claim_saying_two_things_yields_a_behaviour_and_a_constraint(one_claim
 def test_two_claims_about_one_behaviour_yield_one_obligation_citing_both(
     two_claims_one_behaviour,
 ):
-    _, claim_set, obligations = two_claims_one_behaviour
+    _, claim_set, obligations, _ = two_claims_one_behaviour
     task = _claim_with(claim_set, "reset a forgotten password")
     acceptance = _claim_with(claim_set, "can reset it")
 
@@ -88,7 +89,7 @@ def test_two_claims_about_one_behaviour_yield_one_obligation_citing_both(
 
 
 def test_a_crud_interface_entails_delete_stated_with_no_question(crud):
-    _, claim_set, obligations = crud
+    _, claim_set, obligations, _ = crud
     claim = _claim_with(claim_set, "CRUD")
     deletes = [o for o in obligations if "delet" in o.description.lower()]
 
@@ -114,7 +115,7 @@ def _acceptance_bullets(text: str) -> list[tuple[int, int]]:
 def test_every_acceptance_bullet_under_an_unrecognised_heading_yields_an_obligation(
     unrecognised_headings,
 ):
-    text, claim_set, obligations = unrecognised_headings
+    text, claim_set, obligations, _ = unrecognised_headings
     cited = set().union(*(_cited(o) for o in obligations)) if obligations else set()
     bullets = _acceptance_bullets(text)
 
@@ -127,7 +128,7 @@ def test_every_acceptance_bullet_under_an_unrecognised_heading_yields_an_obligat
 def test_every_obligation_cites_a_claim_of_its_own_mandate(
     one_claim_two_things, two_claims_one_behaviour, crud, unrecognised_headings
 ):
-    for _, claim_set, obligations in (
+    for _, claim_set, obligations, _ in (
         one_claim_two_things,
         two_claims_one_behaviour,
         crud,
@@ -137,3 +138,21 @@ def test_every_obligation_cites_a_claim_of_its_own_mandate(
         assert obligations
         for obligation in obligations:
             assert obligation.claims and _cited(obligation) <= ids
+
+
+def test_every_claim_is_cited_or_given_a_reason(
+    one_claim_two_things, two_claims_one_behaviour, crud, unrecognised_headings
+):
+    """DR-449: synthesis accounts for every claim, so none bounds the verdict
+    silently on these mandates."""
+    for _, claim_set, obligations, uncited in (
+        one_claim_two_things,
+        two_claims_one_behaviour,
+        crud,
+        unrecognised_headings,
+    ):
+        cited = set().union(*(_cited(o) for o in obligations))
+        explained = {entry.claim_id for entry in uncited}
+        silent = [c.id for c in claim_set.claims if c.id not in cited | explained]
+        assert not silent, silent
+        assert all(entry.reason for entry in uncited)

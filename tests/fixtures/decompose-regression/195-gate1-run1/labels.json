@@ -69,15 +69,15 @@
       "explicit": true,
       "evidence_class": "unsupported",
       "evidence_rationale": "Decompose-stage case: the hook parses the task file and stops, so no test was ever examined for this obligation. `unsupported` is the accurate class for that and no evidence assertion is made on these cases. Produced, but typed human_review. Statically checkable, and the same defect run 7 of the corpus records \u2014 reproduced on a task file that lists that finding as ground truth.",
-      "expected_type": "invariant"
+      "expected_type": "scope_exclusion"
     },
     {
       "id": "preserve-no-variance-reduction",
-      "description": "Preserve the measured variance without attempting to reduce it.",
+      "description": "Do not try to reduce the variance the harness measures.",
       "explicit": true,
       "evidence_class": "unsupported",
       "evidence_rationale": "Decompose-stage case: the hook parses the task file and stops, so no test was ever examined for this obligation. `unsupported` is the accurate class for that and no evidence assertion is made on these cases. Produced, but typed human_review, and statically checkable.",
-      "expected_type": "invariant"
+      "expected_type": "scope_exclusion"
     }
   ],
   "gaps": [],

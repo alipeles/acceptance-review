@@ -73,8 +73,7 @@ from acceptance.mutation.verification import verify_attempts
 from acceptance.requirement.claims import build_claims
 from acceptance.requirement.declaration import declaration_absent_finding, parse_declaration
 from acceptance.requirement.ledger import LedgerEntry
-from acceptance.requirement.linking import link_duplicate_obligations
-from acceptance.requirement.obligations import decompose
+from acceptance.requirement.linking import link_synthesized_obligations
 from acceptance.requirement.synthesis import synthesize
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.rerun import (
@@ -91,6 +90,7 @@ from acceptance.review_state import (
     Finding,
     Link,
     Obligation,
+    OpenQuestion,
     PairVerdict,
     Review,
     UnrequestedChangeDisposition,
@@ -429,28 +429,27 @@ def run_review(
     # Claims (#436): every unit of the mandate, decided as background or not,
     # and a verbatim claim from each one that is not.
     claim_set = build_claims(parsed, client, unusable)
-    # Synthesis (#437): the obligation set built from those claims. Recorded
-    # beside the per-requirement obligations below and read by nothing
-    # downstream yet, so no other stage's request moves until the switch-over.
-    synthesized = synthesize(claim_set, client, unusable)
-    # `ledger_prior` is a DIFFERENT kind of prior from `prior` above, and the two
-    # are deliberately not merged. `prior` is a stored Review, selected by git
-    # ancestry, and it carries JUDGEMENTS forward — the ratings over an obligation
-    # set. `ledger_prior` is a decompose ledger entry, named explicitly by the
-    # operator, and it carries the OBLIGATION SET itself. #269 exists because the
-    # second was missing: a changed task invalidated the whole decomposition, so
-    # judgements were being carried over a set that had been re-derived and
-    # re-identified underneath them.
-    derived = decompose(parsed, client, unusable, prior=ledger_prior)
-    # Obligation determination is two stages (#144). Derivation accounts for each
-    # requirement alone and cannot link (#204), so a requirement stated twice
-    # yields two obligations; linking resolves them into one obligation named by
-    # both requirements. `derived` is kept, not discarded — it is persisted as
-    # provenance so a movement in the final set can be attributed to the stage
-    # that caused it.
-    decomposition = link_duplicate_obligations(
-        derived, client, unusable, link_pair_batch_size, link_distance_threshold, ledger_prior
+    # Synthesis (#437): the obligation set built from those claims. Since #449
+    # it is THE obligation set; nothing derives obligations per requirement.
+    synthesis = synthesize(claim_set, client, unusable)
+    # Linking stays as residual de-duplication (design §5 step 8), labelled by
+    # claim. `ledger_prior` is a DIFFERENT kind of prior from `prior` above, and
+    # the two are deliberately not merged: `prior` is a stored Review, selected by
+    # git ancestry, carrying JUDGEMENTS; `ledger_prior` is a ledger entry named by
+    # the operator. Since #449 it carries merge decisions, defect sets and pair
+    # verdicts, each keyed on content, and no longer the obligation set (#443
+    # rebuilds that carry over claims).
+    linked = link_synthesized_obligations(
+        synthesis.obligations,
+        client,
+        unusable,
+        link_pair_batch_size,
+        link_distance_threshold,
+        ledger_prior,
     )
+    # No stage raises a question about the mandate until #439, so this is empty;
+    # resolution below still runs, so the path is in place when one does.
+    decomposition_questions: list[OpenQuestion] = []
 
     # Open-question resolution runs HERE, ahead of every judging stage, because
     # a question the diff resolves yields an obligation (#214) and that
@@ -459,11 +458,11 @@ def run_review(
     # obligation nothing had judged, which is the silence the change exists to
     # remove. It depends only on the questions and the diff, so it is free to
     # move.
-    resolutions = resolve_open_questions(decomposition.open_questions, change_set, client, unusable)
-    open_questions = apply_open_question_resolutions(decomposition.open_questions, resolutions)
+    resolutions = resolve_open_questions(decomposition_questions, change_set, client, unusable)
+    open_questions = apply_open_question_resolutions(decomposition_questions, resolutions)
     question_obligations = derive_obligations(open_questions, resolutions)
     derived_ids = {obligation.id for obligation in question_obligations}
-    obligations = decomposition.obligations + question_obligations
+    obligations = linked.obligations + question_obligations
 
     # Only obligations that REQUIRE test evidence reach the stages that gather
     # it (#266). Previously every obligation did, and the ones no test could
@@ -588,7 +587,7 @@ def run_review(
     # entry holding half of what the run produced — the same reason it moved off
     # linking when #313 added the defect sets.
     if ledger_sink is not None:
-        ledger_sink.append((derived, decomposition, defect_sets, verdicts))
+        ledger_sink.append((linked.merge_decisions, defect_sets, verdicts))
 
     # The rating, derived rather than judged (#316). Three stages used to stand
     # here — map tests to criteria, judge whether they discriminate, classify the
@@ -708,9 +707,7 @@ def run_review(
         declaration = None
         findings.append(declaration_absent_finding())
 
-    completion = derive_verdict(
-        obligations, findings, open_questions, decomposition.requirement_map
-    )
+    completion = derive_verdict(obligations, findings, open_questions, claim_set, synthesis.uncited)
     if prior is not None:
         delta = compute_delta(prior, obligations, completion.verdict.value)
 
@@ -724,16 +721,13 @@ def run_review(
         # controls the provider honoured (#160).
         provenance=provenance_for(client),
         obligation_map=obligations,
-        # Stage 1's output, kept as provenance (#144). No reader sees it; it is
-        # what makes a movement in `obligation_map` attributable to derivation or
-        # to linking rather than ambiguous between them.
-        derived_obligation_map=derived.obligations,
-        # Persisted, not re-derived: which requirements produced nothing is a
-        # property of review state that every later stage and the report read
-        # from one place (M1.2.r1).
-        requirement_map=decomposition.requirement_map,
+        # Synthesis's output before linking, kept as provenance (#144). No reader
+        # sees it; it is what makes a movement in `obligation_map` attributable
+        # to synthesis or to linking rather than ambiguous between them.
+        derived_obligation_map=synthesis.obligations,
         claim_set=claim_set,
-        synthesized_obligations=synthesized,
+        synthesized_obligations=synthesis.obligations,
+        uncited_claims=synthesis.uncited,
         open_questions=open_questions,
         defect_sets=defect_sets,
         # Both provenances, in one list, distinguished by `PairVerdict.tier`.
