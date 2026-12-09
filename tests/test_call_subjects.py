@@ -40,7 +40,8 @@ from acceptance.mutation.settings import ExecutionSettings
 from acceptance.mutation.verification import _MATCH_STAGE as VERIFICATION_STAGE
 from acceptance.review_state import OpenQuestion
 from acceptance.review_store import ReviewStore
-from acceptance.run_record import RunRecord, RunStore, calls_about, read_calls, record_run
+from acceptance.run_record import RunRecord, RunStore, record_run
+from acceptance.runs import calls_about, read_calls
 from acceptance.stages import OFF_PIPELINE_CALL_LABELS, call_label_order
 from tests.support import FakeJev, _fake_response, _supplied_enum, client_dispatching
 from tests.test_stage_attribution import _benchmark_imports, _product_modules

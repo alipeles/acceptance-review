@@ -25,10 +25,8 @@ from acceptance.run_record import (
     DEFAULT_RUNS_ROOT,
     FORMAT_VERSION,
     RunStore,
-    read_calls,
-    read_run,
-    render_footer,
 )
+from acceptance.runs import read_calls, read_run, render_footer
 from acceptance.usage import render as render_usage
 from acceptance.usage import render_per_label
 from acceptance.usage import summarize as summarize_usage
