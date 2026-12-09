@@ -40,6 +40,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from acceptance.llm import ANTHROPIC, SERVED_FROM_PROVIDER
+from acceptance.stages import call_label_order
 
 # The order `pipeline.py::run_review` actually calls the stages in (§10.1), which
 # is the order the footer reports them in. Alphabetical was the first cut and it
@@ -51,21 +52,10 @@ from acceptance.llm import ANTHROPIC, SERVED_FROM_PROVIDER
 # themselves, so a new stage is reported rather than dropped. It is a
 # presentation order, not a whitelist. `tests/test_usage.py` fails when a stage
 # the pipeline can issue is missing from this tuple.
-_PIPELINE_ORDER = (
-    "unit classification",
-    "synthesis",
-    "decompose",
-    "decompose-summary",
-    "obligation linking",
-    "open-question judgment",
-    "defect enumeration",
-    "defect-to-test pair mapping",
-    "coverage classification",
-    "unrequested-change detection",
-    "disposition judgment",
-    "test recommendation",
-    "declaration comparison",
-)
+#
+# Derived from `stages.STAGES`, the one ordered list of a run's steps (#453),
+# rather than maintained beside it: each step names the call labels it issues.
+_PIPELINE_ORDER = call_label_order()
 
 # Every token field an aggregate sums. Cache-creation and cache-write counts are
 # summed but not shown per stage — they explain a cost figure when one is being

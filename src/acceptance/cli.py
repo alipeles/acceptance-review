@@ -51,7 +51,7 @@ from acceptance.execution.user_command import (
 from acceptance.llm import LLMError, Mode, ModelClient
 from acceptance.model_base import PersistableModel
 from acceptance.mutation.settings import ExecutionSettings
-from acceptance.pipeline import run_review
+from acceptance.pipeline import parsed_block_count, run_review
 from acceptance.recommendation import lookup as lookup_recommendation
 from acceptance.recommendation import render as render_recommendation
 from acceptance.report import render_report
@@ -254,45 +254,62 @@ def _check(
     ledger: LedgerStore | None,
     execution: ExecutionSettings | None,
 ) -> Review:
-    """`run_check`'s work, inside the run record `run_check` opened."""
+    """`run_check`'s work, inside the run record `run_check` opened.
+
+    Each step runs inside `recorder.stages.stage(...)` (#453); `run_review`'s
+    steps run inside the same log, between this function's.
+    """
+    log = recorder.stages
     repo_path = repo if repo is not None else Path(".")
-    task_text = _read_task(task, repo=repo)
-    recorder.note(task_digest=task_digest(task_text))
-    base_sha = _resolve_revision(base, repo=repo)
-    recorder.note(base=base_sha)
+    with log.stage("input reading") as step:
+        task_text = _read_task(task, repo=repo)
+        recorder.note(task_digest=task_digest(task_text))
+        declaration_text = _read_declaration(declaration, repo=repo)
+        step.produced(1 if declaration_text is None else 2)
 
-    # The task file is the specification, not part of the reviewed deliverable —
-    # it must never appear in its own diff (same rule as run_classify).
-    task_ignore = _task_ignore_pattern(task, repo_path)
-    extra_patterns = [task_ignore] if task_ignore else []
+    with log.stage("diff resolution") as step:
+        base_sha = _resolve_revision(base, repo=repo)
+        recorder.note(base=base_sha)
 
-    if head is None:
-        change_set = extract_working_tree_change_set(
-            repo_path, base_sha, extra_ignore_patterns=extra_patterns
-        )
-        reviewed_revision = "<working-tree>"
-    else:
-        reviewed_revision = _resolve_revision(head, repo=repo)
-        change_set = extract_change_set(
-            repo_path, base_sha, reviewed_revision, extra_ignore_patterns=extra_patterns
-        )
-    recorder.note(head=reviewed_revision)
+        # The task file is the specification, not part of the reviewed
+        # deliverable — it must never appear in its own diff (same rule as
+        # run_classify).
+        task_ignore = _task_ignore_pattern(task, repo_path)
+        extra_patterns = [task_ignore] if task_ignore else []
 
-    declaration_text = _read_declaration(declaration, repo=repo)
-    # M7.5: build on the nearest prior review of an ancestor of this head, so the
-    # revision cycle (§13.5 #9) re-derives only what the new work could affect.
-    # `since` names one explicitly; otherwise git ancestry finds it.
-    if since is not None:
-        prior = store.read(_resolve_revision(since, repo=repo))
-        if prior is None:
-            raise CliError(f"no stored review for --since revision: {since!r}")
-    else:
-        # A working-tree review has no revision git can resolve, so ancestry is
-        # measured against HEAD, which it descends from (§5.1).
-        anchor = None if head is not None else _resolve_revision("HEAD", repo=repo)
-        prior = find_prior_review(
-            store, reviewed_revision, repo_path, task_text, ancestry_ref=anchor
-        )
+        if head is None:
+            change_set = extract_working_tree_change_set(
+                repo_path, base_sha, extra_ignore_patterns=extra_patterns
+            )
+            reviewed_revision = "<working-tree>"
+        else:
+            reviewed_revision = _resolve_revision(head, repo=repo)
+            change_set = extract_change_set(
+                repo_path, base_sha, reviewed_revision, extra_ignore_patterns=extra_patterns
+            )
+        recorder.note(head=reviewed_revision)
+        step.produced(len(change_set.files))
+
+    with log.stage("prior run lookup") as step:
+        # M7.5: build on the nearest prior review of an ancestor of this head, so
+        # the revision cycle (§13.5 #9) re-derives only what the new work could
+        # affect. `since` names one explicitly; otherwise git ancestry finds it.
+        if since is not None:
+            prior = store.read(_resolve_revision(since, repo=repo))
+            if prior is None:
+                raise CliError(f"no stored review for --since revision: {since!r}")
+        else:
+            # A working-tree review has no revision git can resolve, so ancestry
+            # is measured against HEAD, which it descends from (§5.1).
+            anchor = None if head is not None else _resolve_revision("HEAD", repo=repo)
+            prior = find_prior_review(
+                store, reviewed_revision, repo_path, task_text, ancestry_ref=anchor
+            )
+        ledger_prior = ledger.read_if_present(continue_from) if ledger is not None else None
+        found = (prior is not None) + (ledger_prior is not None)
+        if not found:
+            step.skipped("no prior review and no continued run were found")
+        step.produced(found)
 
     sink: list = []
 
@@ -310,25 +327,30 @@ def _check(
         link_distance_threshold=config.link_distance_threshold,
         task_identifier=task,
         prior=prior,
-        ledger_prior=ledger.read_if_present(continue_from) if ledger is not None else None,
+        ledger_prior=ledger_prior,
         ledger_sink=sink,
         execution=execution,
+        stages=log,
     )
-    store.write(review)
-    if ledger is not None and sink:
-        merge_decisions, defect_sets, pair_verdicts = sink[0]
-        # No per-requirement derivations since #449: synthesis is not carried
-        # (#443 rebuilds carry over claims). What carries is keyed on content.
-        ledger.write(
-            LedgerEntry(
-                run_id=run_id,
-                parent_run_id=continue_from,
-                task_digest=task_digest(task_text),
-                merge_decisions=list(merge_decisions),
-                defect_sets=list(defect_sets),
-                pair_verdicts=list(pair_verdicts),
+    with log.stage("result storage") as step:
+        store.write(review)
+        written = 1
+        if ledger is not None and sink:
+            merge_decisions, defect_sets, pair_verdicts = sink[0]
+            # No per-requirement derivations since #449: synthesis is not carried
+            # (#443 rebuilds carry over claims). What carries is keyed on content.
+            ledger.write(
+                LedgerEntry(
+                    run_id=run_id,
+                    parent_run_id=continue_from,
+                    task_digest=task_digest(task_text),
+                    merge_decisions=list(merge_decisions),
+                    defect_sets=list(defect_sets),
+                    pair_verdicts=list(pair_verdicts),
+                )
             )
-        )
+            written += 1
+        step.produced(written)
     return review
 
 
@@ -423,35 +445,59 @@ def _decompose(
     ledger: LedgerStore | None,
     client: ModelClient,
 ) -> tuple[DecomposeResult, UnusableAnswerLog]:
-    """`run_decompose`'s work, inside the run record `run_decompose` opened."""
-    text = _read_task(task)
-    recorder.note(task_digest=task_digest(text))
-    parsed = parse_task_file(text)
+    """`run_decompose`'s work, inside the run record `run_decompose` opened.
+
+    Each step runs inside `recorder.stages.stage(...)` (#453), named as the
+    same step is in `check`.
+    """
+    log = recorder.stages
+    with log.stage("input reading") as step:
+        text = _read_task(task)
+        recorder.note(task_digest=task_digest(text))
+        step.produced(1)
     store = ledger if ledger is not None else LedgerStore()
-    prior = store.read_if_present(continue_from)
+    with log.stage("prior run lookup") as step:
+        prior = store.read_if_present(continue_from)
+        if prior is None:
+            step.skipped("no continued run was found")
+        step.produced(0 if prior is None else 1)
+    with log.stage("task file parsing") as step:
+        parsed = parse_task_file(text)
+        step.produced(parsed_block_count(parsed))
     # The log is created HERE and rendered below. Linking can reject a whole
     # group of obligations as self-contradictory, and that rejection is the
     # difference between "nothing looked like a duplicate" and "the answers
     # could not be reconciled, so nothing was merged" (#144).
     unusable = UnusableAnswerLog()
-    claim_set = build_claims(parsed, client, unusable)
-    synthesis = synthesize(claim_set, client, unusable)
-    linked = link_synthesized_obligations(
-        synthesis.obligations,
-        client,
-        unusable,
-        pair_batch_size=config.link_pair_batch_size,
-        distance_threshold=config.link_distance_threshold,
-        prior=prior,
-    )
-    store.write(
-        LedgerEntry(
-            run_id=run_id,
-            parent_run_id=continue_from,
-            task_digest=task_digest(text),
-            merge_decisions=list(linked.merge_decisions),
+    with log.stage("unit classification") as step:
+        claim_set = build_claims(parsed, client, unusable)
+        step.given(len(claim_set.units))
+        step.produced(len(claim_set.claims))
+    with log.stage("synthesis") as step:
+        step.given(len(claim_set.claims))
+        synthesis = synthesize(claim_set, client, unusable)
+        step.produced(len(synthesis.obligations))
+    with log.stage("obligation linking") as step:
+        step.given(len(synthesis.obligations))
+        linked = link_synthesized_obligations(
+            synthesis.obligations,
+            client,
+            unusable,
+            pair_batch_size=config.link_pair_batch_size,
+            distance_threshold=config.link_distance_threshold,
+            prior=prior,
         )
-    )
+        step.produced(len(linked.obligations))
+    with log.stage("result storage") as step:
+        store.write(
+            LedgerEntry(
+                run_id=run_id,
+                parent_run_id=continue_from,
+                task_digest=task_digest(text),
+                merge_decisions=list(linked.merge_decisions),
+            )
+        )
+        step.produced(1)
     return (
         DecomposeResult(
             claim_set=claim_set,
