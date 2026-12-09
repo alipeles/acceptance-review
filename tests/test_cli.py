@@ -389,7 +389,9 @@ def test_decompose_replay_without_transcript_fails_cleanly(tmp_path, monkeypatch
     assert "model error" in capsys.readouterr().err
 
 
-def test_decompose_missing_task_fails_cleanly(capsys):
+def test_decompose_missing_task_fails_cleanly(capsys, tmp_path, monkeypatch):
+    # In an empty directory, because the failed run still writes its record.
+    monkeypatch.chdir(tmp_path)
     exit_code = main(["decompose", "--task", "does-not-exist.md", "--mode", "replay"])
     assert exit_code == 1
     assert "task file not found" in capsys.readouterr().err

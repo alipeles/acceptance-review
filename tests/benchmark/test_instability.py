@@ -1041,7 +1041,9 @@ def test_the_default_client_is_configured_as_run_config_builds_it(tmp_path, monk
     harness = built[0]
 
     def configuration(client):
-        state = {k: v for k, v in vars(client).items() if k not in {"store", "observed"}}
+        # A lock is per-instance runtime state, never configuration (#452).
+        runtime = {"store", "observed", "_observe_lock"}
+        state = {k: v for k, v in vars(client).items() if k not in runtime}
         state["store_root"] = client.store.root
         return state
 

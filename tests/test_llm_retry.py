@@ -232,8 +232,11 @@ def test_the_cli_reports_a_call_that_keeps_failing_as_one_line(tmp_path, monkeyp
     status = cli.main(["decompose", "--task", str(task)])
 
     err = capsys.readouterr().err
-    error_lines = [line for line in err.splitlines() if line.strip()]
+    # The error is one line. What follows it is the failed run's id and usage
+    # footer, printed from its run record since #452.
+    error_lines = [line for line in err.splitlines() if line.startswith("acceptance:")]
     assert status == 1
+    assert err.startswith("acceptance: model error:")
     assert len(error_lines) == 1
     assert error_lines[0].startswith("acceptance: model error:")
     assert "unit classification" in error_lines[0]

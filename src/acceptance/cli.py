@@ -50,8 +50,6 @@ from acceptance.execution.user_command import (
 )
 from acceptance.llm import LLMError, Mode, ModelClient
 from acceptance.model_base import PersistableModel
-from acceptance.mutation.agent import AGENT_STAGE
-from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
 from acceptance.mutation.settings import ExecutionSettings
 from acceptance.pipeline import run_review
 from acceptance.recommendation import lookup as lookup_recommendation
@@ -69,10 +67,8 @@ from acceptance.requirement.task_file import parse_task_file
 from acceptance.rerun import find_prior_review, task_digest
 from acceptance.review_state import ChangeSet, ClaimSet, OpenQuestion, Review, UncitedClaim
 from acceptance.review_store import ReviewStore
+from acceptance.run_record import RunRecord, RunRecorder, RunStore, record_run, render_footer
 from acceptance.supplied_ids import UnusableAnswerLog
-from acceptance.usage import render as render_usage
-from acceptance.usage import render_per_label
-from acceptance.usage import summarize as summarize_usage
 
 
 class CliError(Exception):
@@ -179,6 +175,7 @@ def run_check(
     ledger: LedgerStore | None = None,
     run_id: str | None = None,
     execution: ExecutionSettings | None = None,
+    runs: RunStore | None = None,
 ) -> Review:
     """Walking-skeleton pipeline: ingest → build empty Review → persist.
 
@@ -193,10 +190,76 @@ def run_check(
     obligation coverage, test evidence with tiers, unrequested changes, and
     the computed verdict. `head=None` reviews the working tree (§5.1), so a
     check can run before a commit exists.
+
+    With `runs`, the run writes its record there as it goes (#452): what was
+    run, each model call as it completes, and how it ended, failure included.
+    Without it nothing is written, which is what the benchmark wants.
     """
+    # A `check` decomposes too, so it mints a run id and records what it derived
+    # on the same terms `decompose` does — otherwise the two entry points would
+    # disagree about what a run is, and only one of them could be continued.
+    run_id = run_id or new_run_id()
+    client = client if client is not None else config.build_client()
+    record = RunRecord(
+        run_id=run_id,
+        command="check",
+        arguments={
+            "task": task,
+            "base": base,
+            "head": head,
+            "declaration": declaration,
+            "since": since,
+            "continue_from": continue_from,
+        },
+        task_path=task,
+        mode=config.mode.value,
+        run_config=config.model_dump(mode="json"),
+        continues=continue_from,
+    )
+    with record_run(runs, client, record) as recorder:
+        review = _check(
+            recorder,
+            run_id,
+            task,
+            base,
+            head,
+            config,
+            store,
+            repo,
+            declaration,
+            client,
+            since,
+            continue_from,
+            ledger,
+            execution,
+        )
+        verdict = review.completion.verdict.value if review.completion is not None else None
+        recorder.succeed({"verdict": verdict})
+    return review
+
+
+def _check(
+    recorder: RunRecorder,
+    run_id: str,
+    task: str,
+    base: str,
+    head: str | None,
+    config: RunConfig,
+    store: ReviewStore,
+    repo: Path | None,
+    declaration: str | None,
+    client: ModelClient,
+    since: str | None,
+    continue_from: str | None,
+    ledger: LedgerStore | None,
+    execution: ExecutionSettings | None,
+) -> Review:
+    """`run_check`'s work, inside the run record `run_check` opened."""
     repo_path = repo if repo is not None else Path(".")
     task_text = _read_task(task, repo=repo)
+    recorder.note(task_digest=task_digest(task_text))
     base_sha = _resolve_revision(base, repo=repo)
+    recorder.note(base=base_sha)
 
     # The task file is the specification, not part of the reviewed deliverable —
     # it must never appear in its own diff (same rule as run_classify).
@@ -213,6 +276,7 @@ def run_check(
         change_set = extract_change_set(
             repo_path, base_sha, reviewed_revision, extra_ignore_patterns=extra_patterns
         )
+    recorder.note(head=reviewed_revision)
 
     declaration_text = _read_declaration(declaration, repo=repo)
     # M7.5: build on the nearest prior review of an ancestor of this head, so the
@@ -230,17 +294,13 @@ def run_check(
             store, reviewed_revision, repo_path, task_text, ancestry_ref=anchor
         )
 
-    # A `check` decomposes too, so it mints a run id and records what it derived
-    # on the same terms `decompose` does — otherwise the two entry points would
-    # disagree about what a run is, and only one of them could be continued.
-    run_id = run_id or new_run_id()
     sink: list = []
 
     review = run_review(
         task_text=task_text,
         change_set=change_set,
         repo=repo_path,
-        client=client if client is not None else config.build_client(),
+        client=client,
         reviewed_revision=reviewed_revision,
         declaration_text=declaration_text,
         policy=config.scope_expansion_policy,
@@ -317,6 +377,8 @@ def run_decompose(
     continue_from: str | None = None,
     ledger: LedgerStore | None = None,
     client: ModelClient | None = None,
+    runs: RunStore | None = None,
+    run_id: str | None = None,
 ) -> tuple[DecomposeResult, UnusableAnswerLog, str]:
     """Parse a task file and build its obligations: claims, synthesis, linking.
 
@@ -328,15 +390,45 @@ def run_decompose(
     Since #449 that carries merge decisions only, keyed on obligation content;
     the obligation set itself is re-synthesized every run until #443. Naming an
     unknown run is not an error: carry defaults to fresh.
+
+    With `runs`, the run writes its record there as it goes, as `run_check`'s
+    does (#452). `run_id` is accepted so the caller can find that record when
+    the run fails and returns nothing.
     """
-    text = _read_task(task)
-    parsed = parse_task_file(text)
+    run_id = run_id or new_run_id()
     # Accepted rather than always built here so the caller can read back what the
-    # run cost — `main` prints the per-stage footer off this client (#264).
+    # run cost — `main` prints the per-stage footer off this run's record (#264).
     client = client if client is not None else config.build_client()
+    record = RunRecord(
+        run_id=run_id,
+        command="decompose",
+        arguments={"task": task, "continue_from": continue_from},
+        task_path=task,
+        mode=config.mode.value,
+        run_config=config.model_dump(mode="json"),
+        continues=continue_from,
+    )
+    with record_run(runs, client, record) as recorder:
+        result, unusable = _decompose(recorder, run_id, task, config, continue_from, ledger, client)
+        recorder.succeed({"obligation_count": len(result.obligations)})
+    return result, unusable, run_id
+
+
+def _decompose(
+    recorder: RunRecorder,
+    run_id: str,
+    task: str,
+    config: RunConfig,
+    continue_from: str | None,
+    ledger: LedgerStore | None,
+    client: ModelClient,
+) -> tuple[DecomposeResult, UnusableAnswerLog]:
+    """`run_decompose`'s work, inside the run record `run_decompose` opened."""
+    text = _read_task(task)
+    recorder.note(task_digest=task_digest(text))
+    parsed = parse_task_file(text)
     store = ledger if ledger is not None else LedgerStore()
     prior = store.read_if_present(continue_from)
-    run_id = new_run_id()
     # The log is created HERE and rendered below. Linking can reject a whole
     # group of obligations as self-contradictory, and that rejection is the
     # difference between "nothing looked like a duplicate" and "the answers
@@ -369,26 +461,33 @@ def run_decompose(
             merge_decisions=linked.merge_decisions,
         ),
         unusable,
-        run_id,
     )
 
 
-def _report_usage(client: ModelClient) -> None:
-    """Print what the run cost, by stage, on STDERR.
+def _report_usage(runs: RunStore, run_id: str) -> None:
+    """Print what the run cost, by stage, on STDERR, from the run's record.
+
+    Rendered from `calls.jsonl` rather than from the client, so the footer and
+    the record cannot disagree (#452).
 
     stderr for the same reason the run id is on stderr: two runs over the same
     input must produce byte-identical STDOUT, and cost is not reproducible — a
     replayed run spends nothing where the run that recorded it spent money. The
     §16 report and the persisted review never see this (#264).
     """
-    print(render_usage(summarize_usage(client.observed_calls)), file=sys.stderr)
-    # Per defect, beside the one-call builder's, only when a defect reached the
-    # coding agent (#338): what the fallback costs is the question it answers.
-    by_defect = render_per_label(
-        client.observed_calls, (DESCRIPTOR_STAGE, AGENT_STAGE), only_with=AGENT_STAGE
-    )
-    if by_defect:
-        print(by_defect, file=sys.stderr)
+    print(render_footer(runs.path_for(run_id)), file=sys.stderr)
+
+
+def _report_failed_run(runs: RunStore, run_id: str) -> None:
+    """On stderr after a failure: which run failed, and what it spent before it did.
+
+    A failed run used to print no usage at all, though the calls it completed
+    before failing cost the same as a successful run's (#452).
+    """
+    if not runs.path_for(run_id).is_dir():
+        return
+    print(f"run {run_id} (failed; its record is in {runs.path_for(run_id)})", file=sys.stderr)
+    _report_usage(runs, run_id)
 
 
 def _report_run(run_id: str, continued_from: str | None, result: DecomposeResult) -> None:
@@ -1193,12 +1292,13 @@ def main(argv: list[str] | None = None) -> int:
             embedding_model=args.embedding_model,
             link_distance_threshold=args.link_distance_threshold,
         )
-        # Built here, not inside run_check, so the per-stage cost footer can be
-        # read back off the client that issued the calls (#264).
+        # Built here, not inside run_check, so the missing-key warning is about
+        # the client that will issue the calls (#398).
         client = config.build_client()
         warn_missing_keys(client)
+        runs = RunStore()
+        run_id = new_run_id()
         try:
-            run_id = new_run_id()
             review = run_check(
                 args.task,
                 args.base,
@@ -1212,12 +1312,15 @@ def main(argv: list[str] | None = None) -> int:
                 ledger=LedgerStore(),
                 run_id=run_id,
                 execution=ExecutionSettings(sandbox=sandbox),
+                runs=runs,
             )
         except CliError as exc:
             print(f"acceptance: error: {exc}", file=sys.stderr)
+            _report_failed_run(runs, run_id)
             return 1
         except LLMError as exc:
             print(f"acceptance: model error: {exc}", file=sys.stderr)
+            _report_failed_run(runs, run_id)
             return 1
         # The CLI's §16 invocation has no --repo flag and always means "here".
         removed = remove_legacy_instruction_file(Path("."))
@@ -1243,7 +1346,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.continue_from:
             print(f"  continuing {args.continue_from}", file=sys.stderr)
         print(f"  continue this run with: --continue {run_id}", file=sys.stderr)
-        _report_usage(client)
+        _report_usage(runs, run_id)
         return 0
 
     if args.command == "recommendation":
@@ -1271,15 +1374,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         client = config.build_client()
         warn_missing_keys(client)
+        runs = RunStore()
+        run_id = new_run_id()
         try:
             result, unusable, run_id = run_decompose(
-                args.task, config, args.continue_from, client=client
+                args.task, config, args.continue_from, client=client, runs=runs, run_id=run_id
             )
         except CliError as exc:
             print(f"acceptance: error: {exc}", file=sys.stderr)
+            _report_failed_run(runs, run_id)
             return 1
         except LLMError as exc:
             print(f"acceptance: model error: {exc}", file=sys.stderr)
+            _report_failed_run(runs, run_id)
             return 1
         if args.json:
             print(json.dumps(result.to_dict(), indent=2))
@@ -1295,7 +1402,7 @@ def main(argv: list[str] | None = None) -> int:
         # made. stderr is where the CLI already puts everything that is about the
         # run rather than about the review.
         _report_run(run_id, args.continue_from, result)
-        _report_usage(client)
+        _report_usage(runs, run_id)
         return 0
 
     if args.command == "diff":
