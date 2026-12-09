@@ -110,19 +110,11 @@ CONTESTED_READING_RUNS = {"189-gate1-run4", "189-gate1-run6"}
 
 
 # Since #449 obligations come from synthesis, which raises no open question until
-# #439 and types with the four DR-437 types. These cases' open-question labels
-# and their five `invariant` type labels therefore cannot be met yet. Strict, so
+# #439. These cases' open-question labels therefore cannot be met yet. Strict, so
 # each test fails loudly the moment it starts passing and the mark is removed.
 _WAITS_FOR_QUESTIONS = pytest.mark.xfail(
     strict=True,
     reason="synthesis raises no open questions until #439",
-)
-_WAITS_FOR_QUESTIONS_AND_TYPES = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "synthesis raises no open questions until #439, and the five `invariant` "
-        "type labels await the owner's decision at #449"
-    ),
 )
 
 
@@ -281,7 +273,7 @@ def _report(behaviour: str):
     return score_case_set([_scored(d, behaviour) for d in CASE_DIRS])
 
 
-@_WAITS_FOR_QUESTIONS_AND_TYPES
+@_WAITS_FOR_QUESTIONS
 def test_a_faithful_decomposer_scores_perfectly():
     """The guard that makes the two failure tests mean anything.
 
