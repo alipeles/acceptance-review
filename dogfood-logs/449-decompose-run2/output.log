@@ -1,0 +1,183 @@
+Obligations: 18 from 15 claim(s); 3 unit(s) set aside as background
+
+  pipeline-over-synthesized-obligations  [requested_behavior/explicit, code_and_tests]
+     Mapping, defect enumeration, coverage, recommendations and the verdict operate over
+     synthesized obligations.
+     look for: Each of these pipeline stages takes synthesized obligations as input, and
+     a review run produces outputs from them.
+     < claim-04 (line 5): Mapping, defect enumeration, coverage, recommendations and the
+       verdict run over synthesized obligations.
+
+  remove-per-requirement-derivation  [requested_behavior/explicit, code_and_tests]
+     The per-requirement derivation (decompose in requirement/obligations.py, the
+     summary pass, the requirement registry's role in decomposition) and the ten old
+     obligation types are removed.
+     look for: The decompose function, summary pass, registry decomposition role and the
+     ten old types no longer exist in the codebase.
+     < claim-05 (line 5): The per-requirement derivation
+       (`requirement/obligations.py::decompose`, the summary pass, the requirement
+       registry's role in decomposition) is removed, along with the ten old obligation
+       types.
+
+  linking-residual-dedup-over-claims  [requested_behavior/explicit, code_and_tests]
+     Linking is retained as the residual de-duplication step (section 5 step 8)
+     operating over synthesized obligations and labelled by claim rather than by
+     requirement.
+     look for: Linking output de-duplicates synthesized obligations and its labels refer
+     to claims, not requirements.
+     < claim-06 (line 5): Linking stays as the residual de-duplication of section 5 step
+       8, over synthesized obligations, labelled by claim instead of by requirement.
+
+  rebuild-or-retire-per-requirement-consumers  [requested_behavior/explicit, code_and_tests]
+     The requirement map (verdict coverage bound, report coverage block, decompose
+     output), cli.py::run_classify, benchmark/decomposition.py::decompose_case and the
+     open questions decomposition raised are rebuilt or retired so nothing depends on
+     per-requirement output.
+     look for: No code reads per-requirement obligation output; the listed consumers are
+     rebuilt over synthesis or removed, and decomposition raises no open questions.
+     < claim-07 (line 7): What reads the per-requirement output today and has to be
+       rebuilt or retired: the requirement map (the verdict's mandate-coverage bound,
+       the report's coverage block, the `decompose` output), the `--continue` carry of
+       obligations per requirement (retired here; #443 rebuilds carry over claims),
+       `cli.py::run_classify`, `benchmark/decomposition.py::decompose_case`, and the
+       open questions decomposition raised (none are raised until #439).
+
+  retire-continue-carry  [requested_behavior/explicit, code_and_tests]
+     The --continue carry of obligations per requirement is retired in this change.
+     look for: The --continue path no longer carries obligations per requirement.
+     < claim-07 (line 7): What reads the per-requirement output today and has to be
+       rebuilt or retired: the requirement map (the verdict's mandate-coverage bound,
+       the report's coverage block, the `decompose` output), the `--continue` carry of
+       obligations per requirement (retired here; #443 rebuilds carry over claims),
+       `cli.py::run_classify`, `benchmark/decomposition.py::decompose_case`, and the
+       open questions decomposition raised (none are raised until #439).
+
+  no-carry-rebuild-here  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not rebuild the --continue carry over claims.
+     look for: Claim-based carry-over logic for --continue appearing in the diff.
+     < claim-07 (line 7): What reads the per-requirement output today and has to be
+       rebuilt or retired: the requirement map (the verdict's mandate-coverage bound,
+       the report's coverage block, the `decompose` output), the `--continue` carry of
+       obligations per requirement (retired here; #443 rebuilds carry over claims),
+       `cli.py::run_classify`, `benchmark/decomposition.py::decompose_case`, and the
+       open questions decomposition raised (none are raised until #439).
+
+  enumerate-only-requested-behavior  [requested_behavior/explicit, code_and_tests]
+     Defect enumeration asks about its four general failure modes for each
+     requested_behavior obligation and does not enumerate obligations of the other three
+     types.
+     look for: Enumeration requests are made only for requested_behavior obligations,
+     covering four failure modes; none for constraint, scope_exclusion or
+     test_deliverable obligations.
+     < claim-08 (line 9): Defect enumeration asks about its four general failure modes
+       for a `requested_behavior` obligation and does not enumerate the other three
+       types.
+
+  rerecord-enumeration-recordings  [requested_behavior/explicit, code_and_tests]
+     The defect enumeration recordings are re-recorded to match the changed requests.
+     look for: Updated enumeration recording files in the diff, with tests replaying
+     them passing.
+     < claim-09 (line 9): This changes enumeration's requests, so its recordings re-
+       record here.
+
+  map-mechanical-archetype-labels  [requested_behavior/explicit, code_and_tests]
+     Archetype ground-truth labels that map mechanically are converted, with every old
+     behaviour type becoming requested_behavior.
+     look for: Archetype label files show behaviour-type labels changed to
+     requested_behavior.
+     < claim-10 (line 11): Archetype ground-truth labels carry the old types.
+     < claim-11 (line 11): Map the mechanical ones (every behaviour type to
+       `requested_behavior`); for the rest, give the owner one document with each
+       label's evidence, a plain-English explanation and a recommended label, and change
+       none until the owner decides.
+
+  owner-label-decision-document  [requested_behavior/explicit, code_and_tests]
+     A single document is produced for the owner containing, for each non-mechanical
+     archetype label, its evidence, a plain-English explanation and a recommended label.
+     look for: One document listing each non-mechanical label with evidence, explanation
+     and recommendation.
+     < claim-10 (line 11): Archetype ground-truth labels carry the old types.
+     < claim-11 (line 11): Map the mechanical ones (every behaviour type to
+       `requested_behavior`); for the rest, give the owner one document with each
+       label's evidence, a plain-English explanation and a recommended label, and change
+       none until the owner decides.
+
+  no-nonmechanical-label-change-before-decision  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter any non-mechanical archetype label before the owner has
+     decided it.
+     look for: Non-mechanical archetype labels changed in the diff without a recorded
+     owner decision.
+     < claim-11 (line 11): Map the mechanical ones (every behaviour type to
+       `requested_behavior`); for the rest, give the owner one document with each
+       label's evidence, a plain-English explanation and a recommended label, and change
+       none until the owner decides.
+
+  all-entry-points-use-synthesis  [requested_behavior/explicit, code_and_tests]
+     run_review, the decompose command, classify and the benchmark all obtain their
+     obligations from synthesis, and no code path produces obligations directly from
+     requirements or lines.
+     look for: Each entry point calls synthesis for obligations; no other obligation-
+     producing code path exists.
+     < claim-12 (line 14): `run_review`, the `decompose` command, `classify` and the
+       benchmark all obtain obligations from synthesis; no code path produces
+       obligations directly from requirements or lines.
+
+  test-pins-synthesis-routing  [requested_behavior/explicit, code_and_tests]
+     The test pinning the CLI and the benchmark to run_review also asserts that both go
+     through synthesis.
+     look for: The pinning test contains an assertion that CLI and benchmark paths use
+     synthesis, and it passes.
+     < claim-13 (line 14): The test pinning the CLI and the benchmark to `run_review`
+       also pins that both go through synthesis.
+
+  obligation-type-four-values  [requested_behavior/explicit, code_and_tests]
+     ObligationType holds exactly the four types of DR-437: requested_behavior,
+     constraint, scope_exclusion and test_deliverable.
+     look for: The ObligationType definition has exactly four members.
+     < claim-14 (line 15): `ObligationType` holds exactly the four types of DR-437.
+
+  mandate-coverage-over-claims  [requested_behavior/explicit, code_and_tests]
+     Mandate coverage is measured over claims, and any claim that no obligation cites is
+     reported.
+     look for: The coverage output lists uncited claims, computed against the mandate's
+     claims.
+     < claim-15 (line 16): Mandate coverage is measured over claims: a claim no
+       obligation cites is reported.
+
+  decide-uncited-verdict-bound  [requested_behavior/explicit, code_and_tests]
+     The question of whether an uncited claim bounds the verdict is decided in this
+     change and raised as a decision for the owner, given that many uncited claims are
+     legitimate asides.
+     look for: A recorded decision on whether uncited claims bound the verdict, raised
+     as a decision, and the verdict logic reflecting it.
+     < claim-16 (line 16): Whether an uncited claim bounds the verdict is decided here
+       and raised as a decision, since many uncited claims are legitimate asides.
+
+  owner-decided-all-labels  [requested_behavior/explicit, code_and_tests]
+     The owner has decided every archetype label that did not map mechanically, based on
+     the evidence document, and those decisions are reflected in the labels.
+     look for: Every non-mechanical archetype label carries an owner decision, with no
+     undecided labels remaining.
+     < claim-17 (line 17): The owner has decided every archetype label that did not map
+       mechanically, from a document as described above.
+
+  spec-7-3-describes-synthesis  [requested_behavior/explicit, code_and_tests]
+     Spec section 7.3's as-built paragraph describes synthesis rather than per-
+     requirement derivation.
+     look for: The section 7.3 as-built paragraph in the spec text refers to synthesis
+     and not per-requirement derivation.
+     < claim-18 (line 18): Spec §7.3's "as built" paragraph describes synthesis, not
+       per-requirement derivation.
+run 71b7cce4f5e19e64
+  obligations: 18 synthesized, 18 after linking
+  continue this run with: --continue 71b7cce4f5e19e64
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (0 live / 1 replayed)   2,305   1,045    0.0%   $0.0000   $0.0151              —
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,717   3,430    0.0%   $0.0430   $0.0430          25.2s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     789       0       —   $0.0000   $0.0000           9.2s
+  this run spent $0.0430 on 2 live call(s); the evidence cost $0.0581 to record (1 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0430 this run, $0.0581 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+
