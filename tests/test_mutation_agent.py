@@ -509,10 +509,6 @@ class TestTheCliReportsCostPerDefect:
     """Through the CLI's own reporting function, not only the formatter: a
     formatter nothing calls would pass the tests above."""
 
-    class _Client:
-        def __init__(self, calls):
-            self.observed_calls = calls
-
     _ORDINARY: ClassVar[dict] = {
         "stage": "decompose",
         "served_from": "provider",
@@ -533,21 +529,27 @@ class TestTheCliReportsCostPerDefect:
         "seconds": 60.0,
     }
 
-    def _stderr(self, capsys, calls):
+    def _stderr(self, capsys, tmp_path, calls):
+        """What the CLI prints for a run whose record holds `calls` (#452)."""
         from acceptance.cli import _report_usage
+        from acceptance.run_record import RunRecord, RunRecorder, RunStore
 
-        _report_usage(self._Client(calls))
+        runs = RunStore(tmp_path / "runs")
+        recorder = RunRecorder(runs, RunRecord(run_id="r", command="check", mode="replay"))
+        for call in calls:
+            recorder.record_call(call)
+        _report_usage(runs, "r")
         return capsys.readouterr().err
 
-    def test_an_unconfigured_review_prints_only_the_usage_summary(self, capsys):
+    def test_an_unconfigured_review_prints_only_the_usage_summary(self, capsys, tmp_path):
         """The one-call builder's calls are labelled on every review now; with no
         agent call the output must be what it was before."""
-        err = self._stderr(capsys, [self._ORDINARY, self._ONE_CALL])
+        err = self._stderr(capsys, tmp_path, [self._ORDINARY, self._ONE_CALL])
         assert "Model usage by stage:" in err
         assert "Edit-building cost by defect" not in err
 
-    def test_a_defect_that_reached_the_agent_shows_both_builders(self, capsys):
-        err = self._stderr(capsys, [self._ORDINARY, self._ONE_CALL, self._AGENT])
+    def test_a_defect_that_reached_the_agent_shows_both_builders(self, capsys, tmp_path):
+        err = self._stderr(capsys, tmp_path, [self._ORDINARY, self._ONE_CALL, self._AGENT])
         table = err.split("Edit-building cost by defect:", 1)[1]
         (row,) = [line for line in table.splitlines() if line.strip().startswith("d1")]
         assert "$0.0200" in row and "3.0s" in row

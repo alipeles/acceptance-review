@@ -74,6 +74,10 @@ whether the checker works. GitHub Acceptance Review is Stage 2 — out of scope.
 - **Replay-first + determinism.** Model calls are schema-constrained and recorded
   for replay; capability tests run off recorded transcripts, no live calls
   (M0.4, M0.5). Two recorded runs over the same input must be byte-identical.
+- **Time, cost and run identity live in the run record, never in review
+  state.** Each `check` and `decompose` run writes `.acceptance/runs/<run id>/`
+  (`run_record.py`); nothing in it enters the review, the stored review or the
+  rendered report, which must stay byte-identical across reruns.
 - **Positive results are bounded.** "No material gaps at the achievable tier,"
   never "proven correct" (§3.7).
 - **`current-task.md` is an input to the checker — never a work log, and never
@@ -156,7 +160,8 @@ M3-era chain. Stage order follows §10.1:
 Supporting: `review_state.py` + `review_store.py` (the persisted structured
 review), `llm.py` + `config.py` (schema-constrained calls, determinism controls,
 transcript record/replay), `serialization.py` (canonical form — byte-identical
-reruns depend on it), `evidence_tier.py`, `source_ref.py`.
+reruns depend on it), `evidence_tier.py`, `source_ref.py`, `run_record.py`
+(each run's record of itself under `.acceptance/runs/`).
 
 `benchmark/` is the measurement harness; it is not part of a review run.
 

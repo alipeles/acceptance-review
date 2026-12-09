@@ -36,6 +36,10 @@ htmlcov/
 # does not take it — DR-259 lost two runs that way. Losing it costs re-derivation
 # and nothing else: carry-forward defaults to fresh.
 .acceptance/ledger/
+# Run records (#452): one directory per `check` or `decompose` run, saying what
+# was run, every model call it made and how it ended. Local history, like the
+# ledger, and outside `.acceptance/cache/` for the same reason.
+.acceptance/runs/
 # Mutant kill/survive labels built from BugsInPy (#372), and the project
 # checkouts and environments they are built in. BugsInPy declares no license and
 # this repo is public, so per DR-168 nothing derived from it is ever committed;

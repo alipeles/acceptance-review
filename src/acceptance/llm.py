@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
@@ -735,6 +736,38 @@ class ModelClient:
         # One entry per completed call, completion or embedding, as
         # {stage, key, served_from, usage} — see `observed_calls` (#264).
         self._observed_calls: list[dict[str, Any]] = []
+        # Told of each observed call as it completes, so a run record can be
+        # appended as the run goes and survive a failure part-way (#452). The
+        # lock holds the append and the notification together: stages call from
+        # worker threads, and without it the record's order could differ from
+        # `observed_calls`'.
+        self._call_listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._observe_lock = threading.Lock()
+        # The stage of the most recent call started, so a run that fails can say
+        # where it was. Under concurrency it is the latest start, not
+        # necessarily the call that raised.
+        self._last_stage_started: str | None = None
+
+    def add_call_listener(self, listener: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        """Call `listener` with a copy of each call observed from now on.
+
+        Returns a function that removes it. Provenance only: a listener sees
+        what `observed_calls` holds and can change nothing about a request.
+        """
+        with self._observe_lock:
+            self._call_listeners.append(listener)
+
+        def remove() -> None:
+            with self._observe_lock:
+                if listener in self._call_listeners:
+                    self._call_listeners.remove(listener)
+
+        return remove
+
+    @property
+    def last_stage_started(self) -> str | None:
+        """The stage of the latest call this client started, or None if none."""
+        return self._last_stage_started
 
     @property
     def calls_in_flight(self) -> int | None:
@@ -881,7 +914,10 @@ class ModelClient:
             # here, never in the request: it cannot change an answer, and in
             # the key it would re-key the stage's every recording.
             observed["label"] = label
-        self._observed_calls.append(observed)
+        with self._observe_lock:
+            self._observed_calls.append(observed)
+            for listener in self._call_listeners:
+                listener(dict(observed))
 
     @property
     def observed_calls(self) -> list[dict[str, Any]]:
@@ -976,6 +1012,7 @@ class ModelClient:
         `SchemaValidationError` that discards every judgment in the batch. The
         stage then checks the ids itself — see `supplied_ids`.
         """
+        self._last_stage_started = stage or UNKNOWN_STAGE
         request = self.build_request(messages, response_model, partition, stage_controls, stage)
         key = request_key(request)
         record = self.store.read(key)
@@ -1058,6 +1095,7 @@ class ModelClient:
         if not texts:
             return []
 
+        self._last_stage_started = stage or UNKNOWN_STAGE
         request = self.build_embedding_request(texts)
         key = request_key(request)
         record = self.store.read(key)
@@ -1121,6 +1159,7 @@ class ModelClient:
         Observed exactly as a completion is, so its cost and time reach the same
         usage summary under `stage`.
         """
+        self._last_stage_started = stage
         key = request_key(request)
         record = self.store.read(key)
         served_from = SERVED_FROM_RECORDING if record is not None else SERVED_FROM_PROVIDER
