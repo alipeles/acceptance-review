@@ -17,12 +17,19 @@ seconds of the calls it made (a different figure whenever calls overlap), how
 many items it was given and produced with their nouns, and, when it did
 nothing, why.
 
+A step's code hands over what it produced with `OpenStage.output(model)` (#455).
+When the log has an output sink — the run record's — the finished step's output
+is written to `outputs/<step>.json` in the run directory, and its line names
+that file (`output`) and the earlier steps whose outputs it read (`reads`, from
+`Stage.reads`, keeping only those that produced an output in this run).
+
 **Nothing here enters review state or the report**, for `run_record`'s reason:
 time varies between two runs over the same input.
 """
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -30,6 +37,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+
+from pydantic import BaseModel
 
 from acceptance.coverage.classify import _STAGE as COVERAGE_CALLS
 from acceptance.coverage.declaration_comparison import _STAGE as DECLARATION_CALLS
@@ -70,6 +79,11 @@ class Stage:
     `stage`), so a call in `calls.jsonl` can be placed inside the step that made
     it. A model step's name is its first call label, which keeps a failed run's
     recorded stage reading the way it did when that was a call label.
+
+    `reads` names the earlier steps whose outputs this one reads (#455). It is
+    declared rather than observed: the pipeline passes values between steps as
+    local variables, so this list is the code's dataflow written down, and a
+    test pins that it names only steps that run earlier.
     """
 
     name: str
@@ -78,18 +92,35 @@ class Stage:
     given: str | None = None
     calls: tuple[str, ...] = ()
     commands: frozenset[str] = field(default_factory=lambda: frozenset({CHECK}))
+    reads: tuple[str, ...] = ()
 
 
 _BOTH = frozenset({CHECK, DECOMPOSE})
+
+_INPUT = "input reading"
+_DIFF = "diff resolution"
+_PRIOR = "prior run lookup"
+_PARSE = "task file parsing"
+_DISCOVERY = "test discovery"
+_EXECUTION = "execution tier"
+_SUPPORT = "support derivation"
+_EXTRACTION = "test evidence extraction"
+_VERDICT = "verdict"
 
 # In the order a run executes them. `check` runs every step here except those
 # marked decompose-only (there are none today); `decompose` runs those marked
 # for it, in the same relative order.
 STAGES: tuple[Stage, ...] = (
-    Stage("input reading", StageKind.LOCAL, produces="files", commands=_BOTH),
-    Stage("diff resolution", StageKind.LOCAL, produces="changed files"),
-    Stage("prior run lookup", StageKind.LOCAL, produces="prior records", commands=_BOTH),
-    Stage("task file parsing", StageKind.LOCAL, produces="blocks", commands=_BOTH),
+    Stage(_INPUT, StageKind.LOCAL, produces="files", commands=_BOTH),
+    Stage(_DIFF, StageKind.LOCAL, produces="changed files"),
+    Stage(
+        _PRIOR,
+        StageKind.LOCAL,
+        produces="prior records",
+        commands=_BOTH,
+        reads=(_INPUT, _DIFF),
+    ),
+    Stage(_PARSE, StageKind.LOCAL, produces="blocks", commands=_BOTH, reads=(_INPUT,)),
     Stage(
         UNIT_CALLS,
         StageKind.MODEL,
@@ -97,6 +128,7 @@ STAGES: tuple[Stage, ...] = (
         produces="claims",
         calls=(UNIT_CALLS,),
         commands=_BOTH,
+        reads=(_PARSE,),
     ),
     Stage(
         SYNTHESIS_CALLS,
@@ -105,6 +137,7 @@ STAGES: tuple[Stage, ...] = (
         produces="obligations",
         calls=(SYNTHESIS_CALLS,),
         commands=_BOTH,
+        reads=(UNIT_CALLS,),
     ),
     Stage(
         LINKING_CALLS,
@@ -113,6 +146,7 @@ STAGES: tuple[Stage, ...] = (
         produces="obligations",
         calls=(LINKING_CALLS,),
         commands=_BOTH,
+        reads=(SYNTHESIS_CALLS, _PRIOR),
     ),
     Stage(
         OPEN_QUESTION_CALLS,
@@ -120,6 +154,7 @@ STAGES: tuple[Stage, ...] = (
         given="open questions",
         produces="obligations",
         calls=(OPEN_QUESTION_CALLS,),
+        reads=(_DIFF,),
     ),
     Stage(
         ENUMERATION_CALLS,
@@ -127,16 +162,18 @@ STAGES: tuple[Stage, ...] = (
         given="obligations",
         produces="defects",
         calls=(ENUMERATION_CALLS,),
+        reads=(LINKING_CALLS, OPEN_QUESTION_CALLS, _DIFF, _PRIOR),
     ),
-    Stage("test discovery", StageKind.LOCAL, given="changed files", produces="tests"),
+    Stage(_DISCOVERY, StageKind.LOCAL, given="changed files", produces="tests", reads=(_DIFF,)),
     # Runs the project's tests in the sandbox; its model calls build and check
     # the edits it injects.
     Stage(
-        "execution tier",
+        _EXECUTION,
         StageKind.SANDBOXED_TESTS,
         given="defects",
         produces="mutation attempts",
         calls=(DESCRIPTOR_CALLS, AGENT_CALLS, VERIFICATION_CALLS),
+        reads=(ENUMERATION_CALLS, _DISCOVERY, _DIFF),
     ),
     Stage(
         PAIR_CALLS,
@@ -144,15 +181,29 @@ STAGES: tuple[Stage, ...] = (
         given="defects",
         produces="pair verdicts",
         calls=(PAIR_CALLS, JEV_CALLS),
+        reads=(ENUMERATION_CALLS, _EXECUTION, _DISCOVERY, _DIFF, _PRIOR),
     ),
-    Stage("support derivation", StageKind.LOCAL, given="obligations", produces="obligations"),
-    Stage("test evidence extraction", StageKind.LOCAL, given="tests", produces="evidence records"),
+    Stage(
+        _SUPPORT,
+        StageKind.LOCAL,
+        given="obligations",
+        produces="obligations",
+        reads=(LINKING_CALLS, OPEN_QUESTION_CALLS, ENUMERATION_CALLS, _EXECUTION, PAIR_CALLS),
+    ),
+    Stage(
+        _EXTRACTION,
+        StageKind.LOCAL,
+        given="tests",
+        produces="evidence records",
+        reads=(_DISCOVERY, _SUPPORT, _DIFF),
+    ),
     Stage(
         COVERAGE_CALLS,
         StageKind.MODEL,
         given="obligations",
         produces="coverage judgments",
         calls=(COVERAGE_CALLS,),
+        reads=(_SUPPORT, _DIFF),
     ),
     Stage(
         UNREQUESTED_CALLS,
@@ -160,6 +211,7 @@ STAGES: tuple[Stage, ...] = (
         given="obligations",
         produces="unrequested changes",
         calls=(UNREQUESTED_CALLS,),
+        reads=(COVERAGE_CALLS, _DIFF),
     ),
     Stage(
         DISPOSITION_CALLS,
@@ -167,6 +219,7 @@ STAGES: tuple[Stage, ...] = (
         given="unrequested changes",
         produces="dispositions",
         calls=(DISPOSITION_CALLS,),
+        reads=(UNREQUESTED_CALLS, COVERAGE_CALLS, _DIFF),
     ),
     Stage(
         RECOMMENDATION_CALLS,
@@ -174,6 +227,7 @@ STAGES: tuple[Stage, ...] = (
         given="obligations",
         produces="recommendations",
         calls=(RECOMMENDATION_CALLS,),
+        reads=(COVERAGE_CALLS, ENUMERATION_CALLS, PAIR_CALLS, _DIFF, _PRIOR),
     ),
     Stage(
         DECLARATION_CALLS,
@@ -181,9 +235,37 @@ STAGES: tuple[Stage, ...] = (
         given="obligations",
         produces="mismatches",
         calls=(DECLARATION_CALLS,),
+        reads=(_INPUT, RECOMMENDATION_CALLS, _EXTRACTION, _DIFF),
     ),
-    Stage("verdict", StageKind.LOCAL, given="findings", produces="verdicts"),
-    Stage("result storage", StageKind.LOCAL, produces="records", commands=_BOTH),
+    Stage(
+        _VERDICT,
+        StageKind.LOCAL,
+        given="findings",
+        produces="verdicts",
+        reads=(
+            _INPUT,
+            _DIFF,
+            _PRIOR,
+            UNIT_CALLS,
+            SYNTHESIS_CALLS,
+            OPEN_QUESTION_CALLS,
+            ENUMERATION_CALLS,
+            _EXECUTION,
+            PAIR_CALLS,
+            COVERAGE_CALLS,
+            DISPOSITION_CALLS,
+            RECOMMENDATION_CALLS,
+            DECLARATION_CALLS,
+        ),
+    ),
+    # `check`'s reads; `decompose` names its own at the step (`OpenStage.reading`).
+    Stage(
+        "result storage",
+        StageKind.LOCAL,
+        produces="records",
+        commands=_BOTH,
+        reads=(_INPUT, LINKING_CALLS, ENUMERATION_CALLS, _EXECUTION, PAIR_CALLS, _VERDICT),
+    ),
 )
 
 STAGE_BY_NAME: dict[str, Stage] = {stage.name: stage for stage in STAGES}
@@ -219,6 +301,15 @@ def stage_for_call(label: str) -> Stage | None:
     return None
 
 
+OUTPUTS_DIRECTORY = "outputs"
+
+
+def output_file(name: str) -> str:
+    """Where step `name`'s output is written, relative to the run directory."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return f"{OUTPUTS_DIRECTORY}/{slug}.json"
+
+
 class OpenStage:
     """The step running now. The step's code says what it was given and produced."""
 
@@ -232,6 +323,19 @@ class OpenStage:
         self.calls = 0
         self.call_seconds: float | None = None
         self.recorded_call_seconds: float | None = None
+        self.output_model: BaseModel | None = None
+        self.read_from: tuple[str, ...] = stage.reads
+
+    def output(self, model: BaseModel) -> None:
+        """Hand over what the step produced, as one typed model (#455)."""
+        self.output_model = model
+
+    def reading(self, *names: str) -> None:
+        """Name the earlier steps this step read, where it differs from `Stage.reads`.
+
+        For a step two commands share whose inputs differ between them.
+        """
+        self.read_from = names
 
     def given(self, count: int) -> None:
         self.given_count = count
@@ -252,7 +356,7 @@ class OpenStage:
         if isinstance(recorded, (int, float)) and not isinstance(recorded, bool):
             self.recorded_call_seconds = (self.recorded_call_seconds or 0.0) + recorded
 
-    def _line(self, status: str) -> dict[str, Any]:
+    def _line(self, status: str, output: str | None, reads: list[str]) -> dict[str, Any]:
         seconds = time.perf_counter() - self._clock
         stage = self.stage
 
@@ -279,6 +383,12 @@ class OpenStage:
             "given": counted(self.given_count, stage.given),
             "produced": counted(self.produced_count, stage.produces),
             "skipped_because": self.skipped_because,
+            # The step's output file in the run directory, or None when it
+            # handed over none or the log writes none (#455).
+            "output": output,
+            # The earlier steps whose outputs this step read, among those that
+            # produced one in this run.
+            "reads": reads,
         }
 
 
@@ -289,13 +399,24 @@ class StageLog:
     side by side are all attributed to it. With no sink the lines are only kept
     in `lines`, which is what a caller keeping no run history (the benchmark)
     gets.
+
+    `output_sink` receives each completed step's name and the output it handed
+    over, before the step's line goes to `sink`, so a line never names a file
+    that is not yet written. With none, outputs are not serialized at all.
     """
 
-    def __init__(self, sink: Callable[[dict[str, Any]], None] | None = None) -> None:
+    def __init__(
+        self,
+        sink: Callable[[dict[str, Any]], None] | None = None,
+        output_sink: Callable[[str, BaseModel], None] | None = None,
+    ) -> None:
         self._sink = sink
+        self._output_sink = output_sink
         self._lock = threading.Lock()
         self._open: OpenStage | None = None
         self.lines: list[dict[str, Any]] = []
+        # Steps that handed over an output in this run, in the order they ran.
+        self.with_output: list[str] = []
         # The step that was running when an exception left it, so a failed run
         # can say where it was. The first step the exception leaves wins.
         self.failed_in: str | None = None
@@ -334,7 +455,17 @@ class StageLog:
         finally:
             with self._lock:
                 self._open = None
-                line = open_stage._line(status)
+            reads = [read for read in open_stage.read_from if read in self.with_output]
+            model = open_stage.output_model if status == "completed" else None
+            writes = model is not None and self._output_sink is not None
+            # Timed before the output is written, so a step's seconds are its
+            # own work and not the run record's.
+            line = open_stage._line(status, output_file(name) if writes else None, reads)
+            if model is not None:
+                self.with_output.append(name)
+                if writes:
+                    self._output_sink(name, model)
+            with self._lock:
                 self.lines.append(line)
             if self._sink is not None:
                 self._sink(line)

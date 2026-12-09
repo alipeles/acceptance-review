@@ -259,6 +259,11 @@ Scenarios 10–13 depend on GitHub/CI and are Stage 2.
   Never `git stash`, which reverts the working tree wholesale.
 - **Push a `main` commit immediately.** An unpushed `main` commit reaches origin
   only inside the next branch's squash, attributed to the wrong PR.
+- **Agents running in parallel name their commit-message file by issue**
+  (`$TMPDIR/commit-msg-<issue>.txt`), never a shared name. Subagents share one
+  scratchpad: on 2026-12-09 two of them wrote the same `commit-msg.txt`, and one
+  commit briefly carried the other's message. Check `git log -1 --format=%B`
+  before pushing.
 - **A commit subject starting with `#` is silently destroyed on the editor
   path.** Git strips lines beginning with `core.commentChar`, which defaults to
   `#`, so `#261 Gate 2 — not clean` loses its subject and the second paragraph

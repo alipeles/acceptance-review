@@ -67,7 +67,24 @@ from acceptance.requirement.task_file import parse_task_file
 from acceptance.rerun import find_prior_review, task_digest
 from acceptance.review_state import ChangeSet, ClaimSet, OpenQuestion, Review, UncitedClaim
 from acceptance.review_store import ReviewStore
-from acceptance.run_record import RunRecord, RunRecorder, RunStore, record_run, render_footer
+from acceptance.run_record import (
+    DECOMPOSE_RESULT_FILE,
+    REVIEW_FILE,
+    RunRecord,
+    RunRecorder,
+    RunStore,
+    record_run,
+    render_footer,
+)
+from acceptance.serialization import canonical_json
+from acceptance.stage_outputs import (
+    DiffResolutionOutput,
+    InputReadingOutput,
+    LinkingOutput,
+    PriorRunLookupOutput,
+    ResultStorageOutput,
+    SynthesisOutput,
+)
 from acceptance.supplied_ids import UnusableAnswerLog
 
 
@@ -266,6 +283,7 @@ def _check(
         recorder.note(task_digest=task_digest(task_text))
         declaration_text = _read_declaration(declaration, repo=repo)
         step.produced(1 if declaration_text is None else 2)
+        step.output(InputReadingOutput(task_text=task_text, declaration_text=declaration_text))
 
     with log.stage("diff resolution") as step:
         base_sha = _resolve_revision(base, repo=repo)
@@ -289,6 +307,13 @@ def _check(
             )
         recorder.note(head=reviewed_revision)
         step.produced(len(change_set.files))
+        step.output(
+            DiffResolutionOutput(
+                base_revision=base_sha,
+                reviewed_revision=reviewed_revision,
+                change_set=change_set,
+            )
+        )
 
     with log.stage("prior run lookup") as step:
         # M7.5: build on the nearest prior review of an ancestor of this head, so
@@ -310,6 +335,12 @@ def _check(
         if not found:
             step.skipped("no prior review and no continued run were found")
         step.produced(found)
+        step.output(
+            PriorRunLookupOutput(
+                prior_review_revision=prior.reviewed_revision if prior is not None else None,
+                continued_run_id=ledger_prior.run_id if ledger_prior is not None else None,
+            )
+        )
 
     sink: list = []
 
@@ -333,8 +364,13 @@ def _check(
         stages=log,
     )
     with log.stage("result storage") as step:
-        store.write(review)
+        review_path = store.write(review)
+        # The same text the store wrote, so the run's copy is the stored review
+        # byte for byte. The store keeps one per revision and a rerun overwrites
+        # it; this copy is kept per run (#455).
+        recorder.save(REVIEW_FILE, ReviewStore.serialize(review))
         written = 1
+        ledger_run_id = None
         if ledger is not None and sink:
             merge_decisions, defect_sets, pair_verdicts = sink[0]
             # No per-requirement derivations since #449: synthesis is not carried
@@ -350,7 +386,9 @@ def _check(
                 )
             )
             written += 1
+            ledger_run_id = run_id
         step.produced(written)
+        step.output(ResultStorageOutput(review_path=str(review_path), ledger_run_id=ledger_run_id))
     return review
 
 
@@ -455,15 +493,22 @@ def _decompose(
         text = _read_task(task)
         recorder.note(task_digest=task_digest(text))
         step.produced(1)
+        step.output(InputReadingOutput(task_text=text))
     store = ledger if ledger is not None else LedgerStore()
     with log.stage("prior run lookup") as step:
+        # Named by `--continue`; nothing this run read decides it.
+        step.reading()
         prior = store.read_if_present(continue_from)
         if prior is None:
             step.skipped("no continued run was found")
         step.produced(0 if prior is None else 1)
+        step.output(
+            PriorRunLookupOutput(continued_run_id=prior.run_id if prior is not None else None)
+        )
     with log.stage("task file parsing") as step:
         parsed = parse_task_file(text)
         step.produced(parsed_block_count(parsed))
+        step.output(parsed)
     # The log is created HERE and rendered below. Linking can reject a whole
     # group of obligations as self-contradictory, and that rejection is the
     # difference between "nothing looked like a duplicate" and "the answers
@@ -473,10 +518,12 @@ def _decompose(
         claim_set = build_claims(parsed, client, unusable)
         step.given(len(claim_set.units))
         step.produced(len(claim_set.claims))
+        step.output(claim_set)
     with log.stage("synthesis") as step:
         step.given(len(claim_set.claims))
         synthesis = synthesize(claim_set, client, unusable)
         step.produced(len(synthesis.obligations))
+        step.output(SynthesisOutput(obligations=synthesis.obligations, uncited=synthesis.uncited))
     with log.stage("obligation linking") as step:
         step.given(len(synthesis.obligations))
         linked = link_synthesized_obligations(
@@ -488,7 +535,18 @@ def _decompose(
             prior=prior,
         )
         step.produced(len(linked.obligations))
+        step.output(
+            LinkingOutput(obligations=linked.obligations, merge_decisions=linked.merge_decisions)
+        )
+    result = DecomposeResult(
+        claim_set=claim_set,
+        synthesized=synthesis.obligations,
+        obligations=linked.obligations,
+        uncited_claims=synthesis.uncited,
+        merge_decisions=linked.merge_decisions,
+    )
     with log.stage("result storage") as step:
+        step.reading("input reading", "unit classification", "synthesis", "obligation linking")
         store.write(
             LedgerEntry(
                 run_id=run_id,
@@ -497,17 +555,11 @@ def _decompose(
                 merge_decisions=list(linked.merge_decisions),
             )
         )
+        # Kept per run, as `check` keeps its review (#455).
+        recorder.save(DECOMPOSE_RESULT_FILE, canonical_json(result.to_dict()) + "\n")
         step.produced(1)
-    return (
-        DecomposeResult(
-            claim_set=claim_set,
-            synthesized=synthesis.obligations,
-            obligations=linked.obligations,
-            uncited_claims=synthesis.uncited,
-            merge_decisions=linked.merge_decisions,
-        ),
-        unusable,
-    )
+        step.output(ResultStorageOutput(ledger_run_id=run_id))
+    return result, unusable
 
 
 def _report_usage(runs: RunStore, run_id: str) -> None:
