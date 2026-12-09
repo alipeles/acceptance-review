@@ -38,6 +38,7 @@ import threading
 from collections.abc import Sequence
 from typing import Literal
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.change.context import RetrievalResult
 from acceptance.concurrency import DEFAULT_MAX_IN_FLIGHT, map_calls
 from acceptance.llm import ModelClient, StrictResponseModel
@@ -333,6 +334,7 @@ def _ask_about(
         parse_as=_Descriptor,
         stage=_STAGE,
         label=defect.id,
+        subjects=CallSubjects.of(defects=[defect.id]),
     )
     return _descriptor_from(result, offered, sources), scan(result, allowed, _STAGE)
 

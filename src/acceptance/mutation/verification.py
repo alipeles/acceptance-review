@@ -40,6 +40,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.change.context import RetrievalResult
 from acceptance.concurrency import map_calls
 from acceptance.llm import ModelClient, StrictResponseModel
@@ -201,6 +202,7 @@ def _ask(
         partition_key,
         parse_as=_Verification,
         stage=_MATCH_STAGE,
+        subjects=CallSubjects.of(defects=[defect.id]),
     )
     verified = match.before_does == "expected" and match.after_does == "defective"
     return EditVerdict(

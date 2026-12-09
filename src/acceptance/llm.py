@@ -49,6 +49,7 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.llm_batch import BATCH_CALLS_IN_FLIGHT, MessageBatcher
 from acceptance.providers import ANTHROPIC, AnthropicAdapter
 from acceptance.request_blocks import reusable_opening
@@ -899,6 +900,7 @@ class ModelClient:
         controls: dict[str, Any] | None | object = _NOT_A_COMPLETION,
         label: str | None = None,
         started_at: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> None:
         """Note what one call cost and where its answer came from.
 
@@ -944,6 +946,11 @@ class ModelClient:
             # run step that made it (#453).
             "started_at": started_at or utc_now(),
             "ended_at": utc_now(),
+            # What the call was asked about (#454): the ids its request covered,
+            # or the whole input it surveyed. Only here, never in the request,
+            # for `label`'s reason below. None when the call site named none,
+            # which `tests/test_call_subjects.py` forbids for the pipeline.
+            "subjects": subjects.record() if subjects is not None else None,
         }
         if controls is not _NOT_A_COMPLETION:
             observed["controls"] = None if controls is None else dict(controls)  # type: ignore[arg-type]
@@ -1034,11 +1041,13 @@ class ModelClient:
         stage: str | None = None,
         stage_controls: dict[str, Any] | None = None,
         label: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> ResponseModelT:
         """Return a validated response, from a live call or a transcript.
 
         `label` names what the call was about, for the usage record only — see
-        `_observe_call`. It never reaches the request or its key.
+        `_observe_call`. It never reaches the request or its key. `subjects`
+        is the same kind of thing, typed: every item the request covers (#454).
 
         `response_model` is what we *ask* for — it is the schema sent to the
         provider and hashed into the request key. `parse_as` is what we *accept*,
@@ -1096,6 +1105,7 @@ class ModelClient:
             controls=record.get("controls_applied"),
             label=label,
             started_at=started_at,
+            subjects=subjects,
         )
         if partition is not None:
             # `stage` is deliberately NOT in `build_request`: it names which
@@ -1105,7 +1115,12 @@ class ModelClient:
             self._observed_partitions.append((stage or UNKNOWN_STAGE, partition))
         return self._validate(record["response"], parse_as or response_model)  # type: ignore[arg-type]
 
-    def embed(self, texts: Sequence[str], stage: str | None = None) -> list[list[float]]:
+    def embed(
+        self,
+        texts: Sequence[str],
+        stage: str | None = None,
+        subjects: CallSubjects | None = None,
+    ) -> list[list[float]]:
         """Vectors for `texts`, in order, from a live call or a transcript.
 
         Recorded and replayed exactly like `complete`, and for the same reason:
@@ -1167,7 +1182,14 @@ class ModelClient:
         # linking cost, not what linking's embeddings cost separately, and
         # splitting them would attribute one stage's spend to two rows.
         self._observe_call(
-            stage, key, served_from, record, request["model"], seconds, started_at=started_at
+            stage,
+            key,
+            served_from,
+            record,
+            request["model"],
+            seconds,
+            started_at=started_at,
+            subjects=subjects,
         )
         return self._validate_embeddings(record["response"], len(texts))
 
@@ -1190,6 +1212,7 @@ class ModelClient:
         run: Callable[[], dict],
         stage: str,
         label: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> Any:
         """The response to `request`, from a recording or by calling `run` once.
 
@@ -1235,6 +1258,7 @@ class ModelClient:
             seconds,
             label=label,
             started_at=started_at,
+            subjects=subjects,
         )
         return record["response"]
 

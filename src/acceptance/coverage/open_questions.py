@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.coverage.prompt import DiffRef, diff_block, hunk_labels, resolve_refs
 from acceptance.llm import ModelClient, StrictResponseModel
 from acceptance.model_base import PersistableModel
@@ -131,7 +132,11 @@ def resolve_open_questions(
         "diff_refs": list(label_to_ref),
     }
     result = client.complete(
-        messages, constrain(_Judgments, allowed), parse_as=_Judgments, stage=_STAGE
+        messages,
+        constrain(_Judgments, allowed),
+        parse_as=_Judgments,
+        stage=_STAGE,
+        subjects=CallSubjects.of(open_questions=[question.id for question in open_questions]),
     )
     if unusable is not None:
         unusable.record(scan(result, allowed, _STAGE))

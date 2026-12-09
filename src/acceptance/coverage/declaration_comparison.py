@@ -27,6 +27,7 @@ of the ladder.
 
 from __future__ import annotations
 
+from acceptance.call_subjects import CallSubjects, WholeInput
 from acceptance.coverage.prompt import diff_block
 from acceptance.evidence_tier import Component, EvidenceTier
 from acceptance.llm import ModelClient, StrictResponseModel
@@ -158,7 +159,16 @@ def compare_declaration(
             _subject_block(declaration, obligations, test_evidence),
         ]
     )
-    result = client.complete(messages, _Mismatches, stage=_STAGE)
+    result = client.complete(
+        messages,
+        _Mismatches,
+        stage=_STAGE,
+        subjects=CallSubjects.of(
+            whole=WholeInput.CHANGE,
+            obligations=[obligation.id for obligation in obligations],
+            tests=[evidence.identifier for evidence in test_evidence],
+        ),
+    )
     return [DeclarationMismatch(claim=m.claim, rationale=m.rationale) for m in result.mismatches]
 
 

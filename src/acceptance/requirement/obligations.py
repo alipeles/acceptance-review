@@ -39,6 +39,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.concurrency import map_calls
 from acceptance.llm import (
     ModelClient,
@@ -926,6 +927,7 @@ def _ask_about(
         partition_descriptor,
         parse_as=_Decomposition,
         stage=_STAGE,
+        subjects=CallSubjects.of(requirements=[requirement.id]),
     )
     # `requirement_id` only, deliberately. A `source_quote` the call did not
     # offer is reported by `_obligations_from`, which knows whether it landed
