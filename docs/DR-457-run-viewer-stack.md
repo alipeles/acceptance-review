@@ -56,14 +56,14 @@ from `pyproject.toml`, which data files it would ship, and fails if any file
 under `static/` is missing. setuptools joined the `dev` extra for that test,
 since a fresh venv on Python 3.12 has none.
 
-**Typefaces.** The issue asks for IBM Plex Sans and Mono bundled under the SIL
-Open Font License. The session that built the shell could not download them:
-the request to the IBM/plex GitHub releases was refused by the session's
-permission rules. The CSS names IBM Plex first, so a machine with Plex
-installed shows it, and otherwise falls back to the system sans and monospace
-stacks. Nothing is fetched at run time. Bundling the `.woff2` files with the
-licence text beside them, under `static/fonts/`, is still to do; the scan test
-already allows `.woff2`.
+**Typefaces.** IBM Plex Sans 1.3.6 and IBM Plex Mono 2.5.0, from the IBM/plex
+GitHub releases, are bundled as `.woff2` under `static/fonts/`, upright only, in
+the three weights the screens use (400, 500, 600): six files, about 350 KB. The
+SIL Open Font License 1.1 permits redistributing them inside the package with
+the licence beside them, which is `static/fonts/OFL.txt`. `app.css` declares them
+with `@font-face` using relative URLs, so they are served by the viewer itself
+and the Content-Security-Policy's `font-src 'self'` covers them. The system sans
+and monospace stacks remain as fallbacks. Nothing is fetched at run time.
 
 ## Alternatives turned down
 
@@ -102,4 +102,3 @@ badly.
   `{"runs": [], "placeholder": true}` until #456 supplies the read layer. #456
   replaces it with a thin wrapper that returns the read layer's structure
   exactly; this module does not define what a run looks like.
-- **Plex files not bundled** (above).
