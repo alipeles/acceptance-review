@@ -8149,24 +8149,6 @@ the record.
   > - Spec §7.3's "as built" paragraph describes synthesis, not per-requirement derivation.
 - **Status:** filed as #449 2026-11-02 (approved by the owner), sub-issue of #435, milestone M11.
 
-### [2026-12-09] Transcript writes are not atomic; identical concurrent requests can read a half-written file
-- **Kind:** filing
-- **Found during:** #454 (every model call records what it was asked about), M12 batch
-- **Where:** src/acceptance/llm.py, `TranscriptStore.write`; mutation verification's side-by-side calls
-- **Severity:** should-fix
-- **What's wrong:** `TranscriptStore.write` writes the transcript in place. Mutation verification sends identical requests side by side without removing duplicates (pair mapping does remove them), so one thread can read another's half-written transcript and fail with `JSONDecodeError`. The #454 agent hit it once, in a test where two obligations had identical defects, and changed the fixture to avoid it.
-- **Why I didn't act:** outside #454's scope; it is a determinism defect.
-- **Drafted fix:** write to a temporary file in the same directory and `os.replace` it into place; remove duplicate verification requests before sending, as pair mapping does. Filing, as a child of #184 (determinism and reproducibility), label `track:checker`:
-  > **Transcript writes are not atomic, so identical concurrent requests can crash a run**
-  >
-  > `TranscriptStore.write` (`llm.py`) writes each transcript in place. Mutation verification sends identical requests side by side without removing duplicates, unlike pair mapping, so one thread can read a transcript another is still writing and raise `JSONDecodeError`. Seen once during #454 in a test with two obligations carrying identical defects.
-  >
-  > ## Acceptance
-  > - A transcript is written to a temporary file and renamed into place, so no reader can see a partial file.
-  > - Identical verification requests within one run are sent once.
-  > - A test sends identical requests concurrently in RECORD mode against a stub completion function and every call returns the same parsed response.
-- **Status:** open
-
 ### [2026-12-09] Coverage classification calls the model with nothing to classify
 - **Kind:** defect
 - **Found during:** #454, M12 batch
