@@ -51,6 +51,7 @@ from typing import Any, Protocol
 
 from pydantic import field_validator
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.change.diff import is_test_path
 from acceptance.execution.sandbox import _terminate_group
 from acceptance.llm import LLMError, ModelClient
@@ -441,7 +442,11 @@ class AgentDescriptorBuilder:
             "timeout_seconds": self._timeout_seconds,
         }
         response = self._client.replay_or_run(
-            request, lambda: self._run(prompt), AGENT_STAGE, label=defect.id
+            request,
+            lambda: self._run(prompt),
+            AGENT_STAGE,
+            label=defect.id,
+            subjects=CallSubjects.of(defects=[defect.id]),
         )
         return descriptor_from_changes(response, offered, sources)
 

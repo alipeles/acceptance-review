@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.carry import carry_key, decide
 from acceptance.concurrency import map_calls
 from acceptance.coverage.prompt import diff_block, hunk_label, hunk_labels
@@ -445,6 +446,7 @@ def _ask_about(
         batch.request_partition(),
         parse_as=_Enumeration,
         stage=_STAGE,
+        subjects=CallSubjects.of(obligations=[obligation.id]),
     )
     defects = _defects_from(result, obligation, label_to_ref)
     # An answer with neither defects nor a reason is not an empty set, it is a

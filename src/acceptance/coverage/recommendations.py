@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.concurrency import map_calls
 from acceptance.coverage.prompt import diff_block
 from acceptance.defects.support import uncovered_defects
@@ -259,6 +260,7 @@ def _ask(
         parse_as=_Recommendations,
         stage=_STAGE,
         partition=batch.request_partition(),
+        subjects=CallSubjects.of(defects=[defect.id for defect in batch.items]),
     )
     offered = {defect.id for defect in batch.items}
     returned: dict[str, _Recommendation] = {}

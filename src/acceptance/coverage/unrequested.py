@@ -26,6 +26,7 @@ from enum import Enum
 
 from pydantic import Field
 
+from acceptance.call_subjects import CallSubjects, WholeInput
 from acceptance.coverage.prompt import (
     DiffRef,
     diff_block,
@@ -118,7 +119,13 @@ def detect_unrequested_changes(
     )
     allowed = {"diff_refs": list(label_to_ref)}
     result = client.complete(
-        messages, constrain(_Detections, allowed), parse_as=_Detections, stage=_STAGE
+        messages,
+        constrain(_Detections, allowed),
+        parse_as=_Detections,
+        stage=_STAGE,
+        subjects=CallSubjects.of(
+            whole=WholeInput.CHANGE, obligations=[obligation.id for obligation in obligations]
+        ),
     )
     if unusable is not None:
         unusable.record(scan(result, allowed, _STAGE))

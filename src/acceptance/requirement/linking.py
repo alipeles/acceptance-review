@@ -59,6 +59,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.concurrency import map_calls
 from acceptance.config import DEFAULT_LINK_PAIR_BATCH_SIZE
 from acceptance.llm import ModelClient, StrictResponseModel
@@ -301,7 +302,11 @@ def _embed(obligations: Sequence[Obligation], client: ModelClient) -> dict[str, 
     same sequence.
     """
     texts = [embedding_text(obligation) for obligation in obligations]
-    vectors = client.embed(texts, stage=_STAGE)
+    vectors = client.embed(
+        texts,
+        stage=_STAGE,
+        subjects=CallSubjects.of(obligations=[obligation.id for obligation in obligations]),
+    )
     return {obligation.id: vector for obligation, vector in zip(obligations, vectors)}
 
 
@@ -644,6 +649,10 @@ def _link(
             parse_as=_Verdicts,
             stage=_STAGE,
             stage_controls=stage_controls,
+            # The obligations the batch's pairs join, in pair order.
+            subjects=CallSubjects.of(
+                obligations=[side for _, left, right in batch.items for side in (left, right)]
+            ),
         )
         return result, scan(result, allowed, _STAGE)
 

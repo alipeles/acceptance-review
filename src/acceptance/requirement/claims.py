@@ -29,6 +29,7 @@ from typing import Literal
 
 from markdown_it import MarkdownIt
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.llm import ModelClient, StrictResponseModel
 from acceptance.request_blocks import Block, BlockKind, assemble
 from acceptance.requirement.spans import normalise, sentence_spans
@@ -137,6 +138,7 @@ def build_claims(
         constrain(_UnitDecisions, allowed),
         parse_as=_UnitDecisions,
         stage=UNIT_STAGE,
+        subjects=CallSubjects.mandate(),
     )
     if unusable_answers is not None:
         unusable_answers.record(scan(result, allowed, UNIT_STAGE))

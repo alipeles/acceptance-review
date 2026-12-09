@@ -9,7 +9,9 @@ already mints:
   rewritten whole at each change (written to a temporary file and renamed), so a
   reader never sees half of one.
 - `calls.jsonl` holds one line per model call, appended as each call completes,
-  in the order `ModelClient.observed_calls` holds them and with the same fields.
+  in the order `ModelClient.observed_calls` holds them and with the same fields,
+  including `subjects`, what the call was asked about (#454,
+  `acceptance.call_subjects`).
   Appending as the run goes is what leaves a record of a run that fails or is
   interrupted part-way.
 
@@ -31,7 +33,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib import metadata
@@ -40,6 +42,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from acceptance.call_subjects import calls_about_obligation
 from acceptance.llm import ModelClient
 from acceptance.mutation.agent import AGENT_STAGE
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
@@ -222,6 +225,20 @@ def read_calls(directory: Path | str) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def calls_about(
+    directory: Path | str, obligation_id: str, defect_sets: Iterable[Any]
+) -> list[dict[str, Any]]:
+    """The calls a run made about one obligation, across stages, in call order.
+
+    Read off the run's `calls.jsonl`: each call's `subjects` (#454) name the
+    obligation or one of its defects. `defect_sets` connects a defect to its
+    obligation; the run directory does not hold them yet, so the caller passes
+    the run's own (its stored review's `defect_sets`) until #455 saves each
+    stage's output beside the calls.
+    """
+    return calls_about_obligation(read_calls(directory), obligation_id, defect_sets)
 
 
 def read_stages(directory: Path | str) -> list[dict[str, Any]]:

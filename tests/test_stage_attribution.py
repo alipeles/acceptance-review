@@ -272,7 +272,8 @@ def test_a_real_review_run_attributes_every_call_it_made(tmp_path):
     # which is None for a replayed call and never reaches a transcript.
     # A completion call also carries the controls it ran under, for the
     # per-stage provenance (#366); an embedding sends none and carries none.
-    # #453 adds when the call ran and how long it took when recorded.
+    # #453 adds when the call ran and how long it took when recorded; #454 what
+    # it was asked about (`tests/test_call_subjects.py`).
     fields = {
         "stage",
         "key",
@@ -284,6 +285,7 @@ def test_a_real_review_run_attributes_every_call_it_made(tmp_path):
         "recorded_seconds",
         "started_at",
         "ended_at",
+        "subjects",
     }
     for call in observed:
         assert set(call) in (fields, fields | {"controls"})

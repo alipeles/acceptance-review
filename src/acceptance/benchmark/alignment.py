@@ -27,6 +27,7 @@ per-stage footer, which is where it belongs.
 
 from __future__ import annotations
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.llm import ModelClient, StrictResponseModel
 
 _SYSTEM_PROMPT = """\
@@ -69,9 +70,13 @@ def align_obligations(
     reviewer_descriptions: list[str],
     client: ModelClient,
     stage: str | None = None,
+    subjects: CallSubjects | None = None,
 ) -> dict[str, str]:
     """Return a `reviewer_description -> ground_truth_description` map for
-    semantically-equivalent criteria (a bijection over the matched subset)."""
+    semantically-equivalent criteria (a bijection over the matched subset).
+
+    `subjects` is for a caller inside a review run, which must say what the call
+    was about (#454); the harness's own calls name none."""
     if not ground_truth_descriptions or not reviewer_descriptions:
         return {}
 
@@ -82,7 +87,7 @@ def align_obligations(
         {"role": "system", "content": _SYSTEM_PROMPT},
         {"role": "user", "content": _render_prompt(gt_labels, rv_labels)},
     ]
-    result = client.complete(messages, _Alignment, stage=stage)
+    result = client.complete(messages, _Alignment, stage=stage, subjects=subjects)
 
     alignment: dict[str, str] = {}
     used_gt: set[str] = set()

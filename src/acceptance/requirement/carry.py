@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.carry import decide
 from acceptance.llm import ModelClient
 from acceptance.review_state import RequirementRef
@@ -181,6 +182,7 @@ def plan_carry(
             [requirement.text for requirement in unmatched],
             client,
             stage=_STAGE,
+            subjects=CallSubjects.of(requirements=[requirement.id for requirement in unmatched]),
         )
         prior_by_residue_text = {derivation.text: derivation for derivation in residue_prior}
         for requirement in unmatched:
