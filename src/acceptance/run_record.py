@@ -13,8 +13,10 @@ already mints:
   Appending as the run goes is what leaves a record of a run that fails or is
   interrupted part-way.
 
-Later work adds files beside these two (#453's `stages.jsonl`) and fields to
-both (#454, #455). A reader branches on `format_version` (#456), so a change
+- `stages.jsonl` holds one line per step of the run, appended as each step
+  ends (#453): see `acceptance.stages`.
+
+Later work adds fields to these (#454, #455). A reader branches on `format_version` (#456), so a change
 that a reader of the current version would misread must raise it. Adding a
 field does not.
 
@@ -42,6 +44,7 @@ from acceptance.llm import ModelClient
 from acceptance.mutation.agent import AGENT_STAGE
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
 from acceptance.serialization import canonical_json
+from acceptance.stages import StageLog
 from acceptance.usage import render as render_usage
 from acceptance.usage import render_per_label
 from acceptance.usage import summarize as summarize_usage
@@ -51,6 +54,7 @@ FORMAT_VERSION = 1
 DEFAULT_RUNS_ROOT = Path(".acceptance") / "runs"
 RUN_FILE = "run.json"
 CALLS_FILE = "calls.jsonl"
+STAGES_FILE = "stages.jsonl"
 
 _DISTRIBUTION = "acceptance-tool"
 
@@ -74,9 +78,8 @@ class RunError(BaseModel):
 
     type: str
     message: str
-    # The stage of the last model call the run started, or None when it failed
-    # before making any (a missing task file, say). Under concurrency this is
-    # the latest call started, not necessarily the one that raised.
+    # The step (`acceptance.stages.STAGES`) that was running when the exception
+    # left it, or None when it failed outside every step.
     stage: str | None = None
 
 
@@ -130,6 +133,10 @@ class RunRecorder:
         self.record = record
         self.directory = store.path_for(record.run_id) if store is not None else None
         self._lock = threading.Lock()
+        # Every step of the run, timed; each finished step's line is appended to
+        # `stages.jsonl`. Model calls are attributed to the step running when
+        # they complete.
+        self.stages = StageLog(sink=self._record_stage)
         if self.directory is not None:
             if self.directory.exists():
                 # A collision means something minted one id twice; history is
@@ -137,6 +144,7 @@ class RunRecorder:
                 raise FileExistsError(f"run record already written for run {record.run_id}")
             self.directory.mkdir(parents=True)
             (self.directory / CALLS_FILE).touch()
+            (self.directory / STAGES_FILE).touch()
             self._write_run()
 
     def note(self, **fields: Any) -> None:
@@ -146,10 +154,17 @@ class RunRecorder:
 
     def record_call(self, call: Mapping[str, Any]) -> None:
         """Append one observed call to `calls.jsonl`."""
+        self.stages.note_call(call)
+        self._append(CALLS_FILE, call)
+
+    def _record_stage(self, line: Mapping[str, Any]) -> None:
+        self._append(STAGES_FILE, line)
+
+    def _append(self, name: str, entry: Mapping[str, Any]) -> None:
         if self.directory is None:
             return
-        line = canonical_json(dict(call)) + "\n"
-        with self._lock, (self.directory / CALLS_FILE).open("a", encoding="utf-8") as handle:
+        line = canonical_json(dict(entry)) + "\n"
+        with self._lock, (self.directory / name).open("a", encoding="utf-8") as handle:
             handle.write(line)
             handle.flush()
 
@@ -190,7 +205,7 @@ def record_run(
     try:
         yield recorder
     except BaseException as exc:
-        recorder.fail(exc, client.last_stage_started)
+        recorder.fail(exc, recorder.stages.failed_in)
         raise
     finally:
         remove()
@@ -204,6 +219,14 @@ def read_run(directory: Path | str) -> RunRecord:
 def read_calls(directory: Path | str) -> list[dict[str, Any]]:
     """The calls a run recorded, in the order they completed."""
     path = Path(directory) / CALLS_FILE
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def read_stages(directory: Path | str) -> list[dict[str, Any]]:
+    """The steps a run recorded, in the order they ran."""
+    path = Path(directory) / STAGES_FILE
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]

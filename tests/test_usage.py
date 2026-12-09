@@ -214,6 +214,10 @@ def test_every_pipeline_stage_appears_in_the_reported_order():
     from acceptance.coverage.unrequested import _STAGE as UNREQUESTED
     from acceptance.defects.enumeration import _STAGE as ENUMERATION
     from acceptance.defects.pair_mapping import _STAGE as PAIRS
+    from acceptance.defects.pair_mapping import JEV_STAGE
+    from acceptance.mutation.agent import AGENT_STAGE
+    from acceptance.mutation.descriptor import STAGE as DESCRIPTOR
+    from acceptance.mutation.verification import _MATCH_STAGE as VERIFICATION
     from acceptance.requirement.claims import UNIT_STAGE
     from acceptance.requirement.linking import _STAGE as LINKING
     from acceptance.requirement.obligations import _STAGE as DECOMPOSE
@@ -228,7 +232,13 @@ def test_every_pipeline_stage_appears_in_the_reported_order():
         LINKING,
         OPEN_QUESTIONS,
         ENUMERATION,
+        # The execution tier's calls and the pair judge's Jev calls, ordered
+        # since the order became derived from `stages.STAGES` (#453).
+        DESCRIPTOR,
+        AGENT_STAGE,
+        VERIFICATION,
         PAIRS,
+        JEV_STAGE,
         CLASSIFY,
         UNREQUESTED,
         DISPOSITION,

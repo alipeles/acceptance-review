@@ -71,8 +71,10 @@ def test_two_recordings_of_the_same_input_are_byte_identical(tmp_path):
     JevProvider(_Post((200, _reply(request_id="r-2", elapsed_ms=730)))).ask(
         _client(second_root), STATE, QUESTIONS, "stage"
     )
-    (first,) = sorted(first_root.iterdir())
-    (second,) = sorted(second_root.iterdir())
+    # The transcripts only: the `.seconds` sidecar beside each holds how long
+    # the call took when recorded (#453), which differs by design.
+    (first,) = sorted(first_root.glob("*.json"))
+    (second,) = sorted(second_root.glob("*.json"))
     assert first.name == second.name
     assert first.read_bytes() == second.read_bytes()
 
