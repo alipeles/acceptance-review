@@ -18,6 +18,14 @@ already mints:
 - `stages.jsonl` holds one line per step of the run, appended as each step
   ends (#453): see `acceptance.stages`.
 
+- `outputs/<step>.json` holds what each step produced, written as the step ends
+  (#455): see `acceptance.stage_outputs`. Its line in `stages.jsonl` names the
+  file and the earlier steps whose outputs it read.
+- `review.json` is the `Review` a `check` run produced, byte for byte what the
+  run wrote to the review store. That store keeps one review per revision and a
+  rerun overwrites it; this copy is kept per run, so a rerun erases nothing.
+- `decompose-result.json` is a `decompose` run's `DecomposeResult`.
+
 Later work adds fields to these (#454, #455). A reader branches on `format_version` (#456), so a change
 that a reader of the current version would misread must raise it. Adding a
 field does not.
@@ -46,8 +54,18 @@ from acceptance.call_subjects import calls_about_obligation
 from acceptance.llm import ModelClient
 from acceptance.mutation.agent import AGENT_STAGE
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
+from acceptance.review_state import DefectSet, Review
 from acceptance.serialization import canonical_json
-from acceptance.stages import StageLog
+from acceptance.stage_outputs import (
+    DefectEnumerationOutput,
+    DefectTrace,
+    ExecutionTierOutput,
+    ObligationTrace,
+    ObservedRecord,
+    RecommendationOutput,
+    StageOutputFile,
+)
+from acceptance.stages import STAGE_BY_NAME, StageLog, output_file
 from acceptance.usage import render as render_usage
 from acceptance.usage import render_per_label
 from acceptance.usage import summarize as summarize_usage
@@ -58,6 +76,8 @@ DEFAULT_RUNS_ROOT = Path(".acceptance") / "runs"
 RUN_FILE = "run.json"
 CALLS_FILE = "calls.jsonl"
 STAGES_FILE = "stages.jsonl"
+REVIEW_FILE = "review.json"
+DECOMPOSE_RESULT_FILE = "decompose-result.json"
 
 _DISTRIBUTION = "acceptance-tool"
 
@@ -132,14 +152,26 @@ class RunRecorder:
     (the benchmark, most tests) runs the same code path.
     """
 
-    def __init__(self, store: RunStore | None, record: RunRecord) -> None:
+    def __init__(
+        self, store: RunStore | None, record: RunRecord, client: ModelClient | None = None
+    ) -> None:
         self.record = record
         self.directory = store.path_for(record.run_id) if store is not None else None
         self._lock = threading.Lock()
+        # Partition and prefilter records are read off the client, from where
+        # its lists stood when the run began, so a client shared by two runs
+        # does not credit one run with the other's.
+        self._client = client
+        self._partitions_seen = len(client.observed_partitions) if client is not None else 0
+        self._prefilters_seen = len(client.observed_prefilters) if client is not None else 0
         # Every step of the run, timed; each finished step's line is appended to
-        # `stages.jsonl`. Model calls are attributed to the step running when
-        # they complete.
-        self.stages = StageLog(sink=self._record_stage)
+        # `stages.jsonl`, and its output to `outputs/` (#455). Model calls are
+        # attributed to the step running when they complete. With no directory,
+        # outputs are not serialized at all.
+        self.stages = StageLog(
+            sink=self._record_stage,
+            output_sink=self._record_output if self.directory is not None else None,
+        )
         if self.directory is not None:
             if self.directory.exists():
                 # A collision means something minted one id twice; history is
@@ -162,6 +194,44 @@ class RunRecorder:
 
     def _record_stage(self, line: Mapping[str, Any]) -> None:
         self._append(STAGES_FILE, line)
+
+    def _record_output(self, name: str, output: BaseModel) -> None:
+        """Write one finished step's output to `outputs/<step>.json`.
+
+        Canonical JSON, like every other persisted record, so two runs that
+        produced the same output wrote the same bytes. Reads only what the step
+        handed over and what the client already observed: no model call.
+        """
+        labels = set(STAGE_BY_NAME[name].calls)
+        partitions, prefilters = [], []
+        if self._client is not None and labels:
+            partitions = [
+                ObservedRecord(label=label, record=record)
+                for label, record in self._client.observed_partitions[self._partitions_seen :]
+                if label in labels
+            ]
+            prefilters = [
+                ObservedRecord(label=label, record=record)
+                for label, record in self._client.observed_prefilters[self._prefilters_seen :]
+                if label in labels
+            ]
+        envelope = StageOutputFile(
+            stage=name,
+            output=output.model_dump(mode="json"),
+            partitions=partitions,
+            prefilters=prefilters,
+        )
+        self.save(output_file(name), canonical_json(envelope.model_dump(mode="json")) + "\n")
+
+    def save(self, name: str, text: str) -> None:
+        """Write `text` to `name` in the run directory, whole (temporary file, then rename)."""
+        if self.directory is None:
+            return
+        path = self.directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staging = path.with_name(path.name + ".tmp")
+        staging.write_text(text, encoding="utf-8")
+        os.replace(staging, path)
 
     def _append(self, name: str, entry: Mapping[str, Any]) -> None:
         if self.directory is None:
@@ -203,7 +273,7 @@ def record_run(
     The caller marks success with `recorder.succeed(outcome)`. Any exception
     leaving the block is recorded as the run's failure and re-raised unchanged.
     """
-    recorder = RunRecorder(store, record)
+    recorder = RunRecorder(store, record, client)
     remove = client.add_call_listener(recorder.record_call)
     try:
         yield recorder
@@ -228,17 +298,84 @@ def read_calls(directory: Path | str) -> list[dict[str, Any]]:
 
 
 def calls_about(
-    directory: Path | str, obligation_id: str, defect_sets: Iterable[Any]
+    directory: Path | str, obligation_id: str, defect_sets: Iterable[Any] | None = None
 ) -> list[dict[str, Any]]:
     """The calls a run made about one obligation, across stages, in call order.
 
     Read off the run's `calls.jsonl`: each call's `subjects` (#454) name the
     obligation or one of its defects. `defect_sets` connects a defect to its
-    obligation; the run directory does not hold them yet, so the caller passes
-    the run's own (its stored review's `defect_sets`) until #455 saves each
-    stage's output beside the calls.
+    obligation. Left out, they are read from the run's own saved defect
+    enumeration (#455), so the run directory alone answers the question.
     """
+    if defect_sets is None:
+        defect_sets = read_defect_sets(directory)
     return calls_about_obligation(read_calls(directory), obligation_id, defect_sets)
+
+
+def read_stage_output_file(directory: Path | str, stage: str) -> StageOutputFile | None:
+    """Step `stage`'s saved output with its envelope, or None if it saved none."""
+    path = Path(directory) / output_file(stage)
+    if not path.is_file():
+        return None
+    return StageOutputFile.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def read_stage_output(directory: Path | str, stage: str) -> BaseModel | None:
+    """Step `stage`'s saved output, parsed into its model, or None if it saved none."""
+    saved = read_stage_output_file(directory, stage)
+    return saved.parsed() if saved is not None else None
+
+
+def read_review(directory: Path | str) -> Review | None:
+    """The `Review` a `check` run saved, or None if it saved none."""
+    path = Path(directory) / REVIEW_FILE
+    if not path.is_file():
+        return None
+    return Review.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def read_defect_sets(directory: Path | str) -> list[DefectSet]:
+    """The defect sets a run enumerated; empty when it enumerated none."""
+    saved = read_stage_output(directory, "defect enumeration")
+    if not isinstance(saved, DefectEnumerationOutput):
+        return []
+    return list(saved.defect_sets)
+
+
+def obligation_trace(directory: Path | str, obligation_id: str) -> ObligationTrace:
+    """For one obligation, read from the run directory alone: its enumerated
+    defects, how each was judged, and which defect each recommendation came from.
+
+    The question #149 was filed over. Assembled from the saved outputs of the
+    steps that decided each part — enumeration, the execution tier, pair
+    judgement and recommendation — so a wrong conclusion traces to its step.
+    """
+    defect_set = next(
+        (s for s in read_defect_sets(directory) if s.obligation_id == obligation_id), None
+    )
+    executed = read_stage_output(directory, "execution tier")
+    judged = read_stage_output(directory, "defect-to-test pair mapping")
+    recommended = read_stage_output(directory, "test recommendation")
+    attempts = executed.attempts if isinstance(executed, ExecutionTierOutput) else []
+    verdicts = list(executed.verdicts) if isinstance(executed, ExecutionTierOutput) else []
+    unjudged = []
+    if judged is not None:
+        verdicts += judged.verdicts
+        unjudged = judged.unjudged
+    recommendations = []
+    if isinstance(recommended, RecommendationOutput):
+        recommendations = recommended.prescribed.recommendations + recommended.carried
+    defects = [
+        DefectTrace(
+            defect=defect,
+            verdicts=[v for v in verdicts if v.defect_id == defect.id],
+            unjudged=[u for u in unjudged if u.defect_id == defect.id],
+            attempts=[a for a in attempts if a.defect_id == defect.id],
+            recommendations=[r for r in recommendations if r.defect_id == defect.id],
+        )
+        for defect in (defect_set.defects if defect_set is not None else [])
+    ]
+    return ObligationTrace(obligation_id=obligation_id, defect_set=defect_set, defects=defects)
 
 
 def read_stages(directory: Path | str) -> list[dict[str, Any]]:

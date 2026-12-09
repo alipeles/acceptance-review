@@ -95,9 +95,30 @@ from acceptance.review_state import (
     Review,
     UnrequestedChangeDisposition,
 )
+from acceptance.stage_outputs import (
+    CoverageOutput,
+    DeclarationOutput,
+    DefectEnumerationOutput,
+    DispositionOutput,
+    ExecutionTierOutput,
+    HeldBack,
+    LinkingOutput,
+    OpenQuestionOutput,
+    RecommendationOutput,
+    SupportDerivationOutput,
+    SynthesisOutput,
+    TestEvidenceOutput,
+    UnrequestedOutput,
+    VerdictOutput,
+)
 from acceptance.stages import StageLog
 from acceptance.supplied_ids import UnusableAnswer, UnusableAnswerLog
 from acceptance.verdict import derive_verdict
+
+# Why a step held an obligation back, as its saved output records it (#455).
+_NO_TESTS_OWED = "requires no test evidence"
+_NO_CODE_OWED = "requires no code evidence"
+_DERIVED_FROM_QUESTION = "derived from a resolved open question, so addressed by construction"
 
 _SEVERITY_BY_STATUS = {
     CoverageStatus.NOT_ADDRESSED: "high",
@@ -436,18 +457,21 @@ def run_review(
     with log.stage("task file parsing") as step:
         parsed = parse_task_file(task_text)
         step.produced(parsed_block_count(parsed))
+        step.output(parsed)
     # Claims (#436): every unit of the mandate, decided as background or not,
     # and a verbatim claim from each one that is not.
     with log.stage("unit classification") as step:
         claim_set = build_claims(parsed, client, unusable)
         step.given(len(claim_set.units))
         step.produced(len(claim_set.claims))
+        step.output(claim_set)
     # Synthesis (#437): the obligation set built from those claims. Since #449
     # it is THE obligation set; nothing derives obligations per requirement.
     with log.stage("synthesis") as step:
         step.given(len(claim_set.claims))
         synthesis = synthesize(claim_set, client, unusable)
         step.produced(len(synthesis.obligations))
+        step.output(SynthesisOutput(obligations=synthesis.obligations, uncited=synthesis.uncited))
     # Linking stays as residual de-duplication (design §5 step 8), labelled by
     # claim. `ledger_prior` is a DIFFERENT kind of prior from `prior` above, and
     # the two are deliberately not merged: `prior` is a stored Review, selected by
@@ -466,6 +490,9 @@ def run_review(
             ledger_prior,
         )
         step.produced(len(linked.obligations))
+        step.output(
+            LinkingOutput(obligations=linked.obligations, merge_decisions=linked.merge_decisions)
+        )
     # No stage raises a question about the mandate until #439, so this is empty;
     # resolution below still runs, so the path is in place when one does.
     decomposition_questions: list[OpenQuestion] = []
@@ -485,6 +512,13 @@ def run_review(
         open_questions = apply_open_question_resolutions(decomposition_questions, resolutions)
         question_obligations = derive_obligations(open_questions, resolutions)
         step.produced(len(question_obligations))
+        step.output(
+            OpenQuestionOutput(
+                open_questions=open_questions,
+                resolutions=resolutions,
+                obligations=question_obligations,
+            )
+        )
     derived_ids = {obligation.id for obligation in question_obligations}
     obligations = linked.obligations + question_obligations
 
@@ -529,6 +563,12 @@ def run_review(
             prior=list(ledger_prior.defect_sets) if ledger_prior is not None else None,
         )
         step.produced(_defect_count(defect_sets))
+        step.output(
+            DefectEnumerationOutput(
+                defect_sets=defect_sets,
+                held_back=[HeldBack(obligation_id=o.id, reason=_NO_TESTS_OWED) for o in no_tests],
+            )
+        )
 
     # Every obligation reaches every stage below (#293). There used to be a
     # narrowing here — `obligations_to_rederive`, which dropped any obligation
@@ -548,6 +588,7 @@ def run_review(
         step.given(len(change_set.files))
         discovered = discover_tests(repo, change_set)
         step.produced(len(discovered.tests))
+        step.output(discovered)
 
     # Pair judgement runs HERE — after discovery, because it needs the tests, and
     # before the mapping chain below only so a reader meets the two questions in
@@ -578,6 +619,14 @@ def run_review(
         if not execution_decision.run:
             step.skipped(execution_decision.reason)
         step.produced(len(attempts))
+        step.output(
+            ExecutionTierOutput(
+                decision=execution_decision,
+                attempts=attempts,
+                verdicts=executed_verdicts,
+                set_aside=set_aside_tests,
+            )
+        )
 
     with log.stage("defect-to-test pair mapping") as step:
         remaining = remaining_defect_sets(attempts, defect_sets)
@@ -612,6 +661,7 @@ def run_review(
             jev=jev,
         )
         step.produced(len(pair_mapping.verdicts))
+        step.output(pair_mapping)
     # One list, two provenances. `PairVerdict.tier` is what tells them apart, and
     # `derive_support` reduces both with the same arithmetic — which is what
     # keeps the rating a single implementation rather than a static one and an
@@ -657,6 +707,7 @@ def run_review(
         # a first run claim one it never made.
         obligations = _apply_indeterminate(obligations, unusable)
         step.produced(len(support))
+        step.output(SupportDerivationOutput(support=support, obligations=obligations))
 
     # Still extracted, and still structural. The declaration comparison below
     # reads it, so it outlives the two stages that used to (#316). Its criterion
@@ -668,6 +719,7 @@ def run_review(
             repo, discovered.tests, change_set, tests_to_obligations(support)
         )
         step.produced(len(test_evidence))
+        step.output(TestEvidenceOutput(evidence=test_evidence))
 
     # A derived obligation is `addressed` by construction — its resolution had
     # to cite the hunks that answer the question, so the code is already located
@@ -693,10 +745,24 @@ def run_review(
             obligations, _apply_coverage_status(to_classify, coverages) + held_out
         )
         step.produced(len(coverages))
+        step.output(
+            CoverageOutput(
+                coverages=coverages,
+                held_back=[
+                    HeldBack(
+                        obligation_id=o.id,
+                        reason=_DERIVED_FROM_QUESTION if o.id in derived_ids else _NO_CODE_OWED,
+                    )
+                    for o in held_out
+                ],
+                obligations=obligations,
+            )
+        )
     with log.stage("unrequested-change detection") as step:
         step.given(len(obligations))
         unrequested = detect_unrequested_changes(obligations, change_set, client, unusable)
         step.produced(len(unrequested))
+        step.output(UnrequestedOutput(changes=unrequested))
     with log.stage("disposition judgment") as step:
         step.given(len(unrequested))
         if not unrequested:
@@ -705,6 +771,7 @@ def run_review(
             unrequested, obligations, coverages, change_set, policy, client
         )
         step.produced(len(dispositioned))
+        step.output(DispositionOutput(dispositioned=dispositioned))
     with log.stage("test recommendation") as step:
         step.given(len(obligations))
         prescribed = recommend_tests(
@@ -744,6 +811,13 @@ def run_review(
                 if recommendation.defect_id not in prescribed_ids
             ]
         step.produced(len(recommendations))
+        step.output(
+            RecommendationOutput(
+                prescribed=prescribed,
+                carried=recommendations[len(prescribed.recommendations) :],
+                obligations=obligations,
+            )
+        )
 
     with log.stage("declaration comparison") as step:
         if declaration_text is not None:
@@ -757,6 +831,7 @@ def run_review(
             declaration = None
             mismatches = []
             step.skipped("no declaration was supplied")
+        step.output(DeclarationOutput(declaration=declaration, mismatches=mismatches))
 
     with log.stage("verdict") as step:
         obligations_by_id = {obligation.id: obligation for obligation in obligations}
@@ -821,6 +896,9 @@ def run_review(
             completion=completion,
         )
         step.produced(1)
+        # The whole Review is saved by the step that stores it; this step's own
+        # file is what it derived.
+        step.output(VerdictOutput(findings=findings, completion=completion, delta=delta))
     return review
 
 

@@ -978,6 +978,18 @@ class ModelClient:
         """
         return [dict(call) for call in self._observed_calls]
 
+    @property
+    def observed_partitions(self) -> list[tuple[str, dict[str, Any]]]:
+        """Each partitioned call's partition record, with the stage label that
+        sent it, in the order observed. Copies, read by the run record (#455)."""
+        return [(stage, dict(record)) for stage, record in self._observed_partitions]
+
+    @property
+    def observed_prefilters(self) -> list[tuple[str, dict[str, Any]]]:
+        """Each prefilter record a stage reported (`observe_prefilter`), with its
+        stage label, in the order reported. Copies, read by the run record (#455)."""
+        return [(stage, dict(record)) for stage, record in self._observed_prefilters]
+
     def build_request(
         self,
         messages: list[dict],
