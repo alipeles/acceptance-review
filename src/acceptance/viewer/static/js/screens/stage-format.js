@@ -141,9 +141,12 @@ export function figures(detail) {
     label: 'spent',
     value: recorded === spent ? spent : `${spent} · ${recorded} when recorded`,
   });
-  const model = [...usage.models];
-  for (const c of detail.figures.controls) model.push(controls(c));
-  if (model.length) out.push({ key: 'model', label: 'model', value: model.join(' · ') });
+  if (usage.models.length) out.push({ key: 'model', label: 'model', value: usage.models.join(' · ') });
+  // The run record holds the controls each call ran under, as the provider
+  // applied them; what the request asked for is only in the recordings, which
+  // the Call screen shows. A control applied as none was not sent.
+  const applied = detail.figures.controls.map(controls);
+  if (applied.length) out.push({ key: 'controls', label: 'controls applied', value: applied.join('; ') });
   return out;
 }
 
