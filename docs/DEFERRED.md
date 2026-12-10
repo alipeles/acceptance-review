@@ -8178,3 +8178,93 @@ the record.
 - **Why I didn't act:** outside #457's scope.
 - **Drafted fix:** change to `license = "MIT"` and remove the warning filter from `tests/test_viewer.py`.
 - **Status:** open
+
+### [2026-12-10] Decide: may a stored obligation cite no claim?
+- **Kind:** decision
+- **Found during:** #466 (remove the per-requirement obligation path and the ten old obligation types), PR #475
+- **Where:** src/acceptance/review_state.py, `Obligation` (the `claims` field and `_scope_exclusion_is_satisfied_by_absence`'s docstring, around line 891-918); src/acceptance/requirement/synthesis.py
+- **Severity:** should-fix
+- **What's wrong:** Every obligation now comes from synthesis, which builds obligations from claims (the units of meaning extracted from the task file). Before #466, the `Obligation` record itself refused an obligation whose `claims` list was empty. The #466 agent removed that refusal without asking, because one legitimate source of obligations cites no claim: when the coverage stage resolves an open question from the diff (`coverage/open_questions.py`), the obligation it derives points at the question's text through `source_spans` instead. Synthesis still drops any obligation that cites no claim, so nothing produced today is wrong. What is lost is the guarantee at the record level: any future code path can now store an obligation that traces to nothing in the mandate, and no check would notice.
+- **Why I didn't act:** it is a design choice the agent made inside an M11 task; it needs your yes or no.
+- **Drafted fix:** Recommend: restore the check, narrowed. An obligation must cite at least one claim **or** carry at least one `source_spans` entry; one with neither is rejected. That keeps open-question obligations legal and still makes "traces to nothing" unrepresentable. A test builds one with neither and expects a `ValueError`. Rejected alternative: leave it as merged, relying on synthesis alone, which is the state today.
+- **Status:** open
+
+### [2026-12-10] Filing: re-record a linking-stage prompt test over synthesized obligations
+- **Kind:** filing
+- **Found during:** #466, PR #475
+- **Where:** tests/prompts/ (the deleted `test_linking_prompt.py`); src/acceptance/requirement/linking.py
+- **Severity:** should-fix
+- **What's wrong:** Linking is the step that merges duplicate obligations. Its only test against real model output, `tests/prompts/test_linking_prompt.py`, got its input from the per-requirement code #466 deleted, so you approved deleting it with its recording. Linking now has no test against a real model answer. The #466 decompose run (`dogfood-logs/466-decompose-run1/`) shows why that matters: two obligations about `--continue` cite the same two claims and linking merged neither.
+- **Why I didn't act:** needs live recording calls (about three: claims, synthesis, linking) and new assertions written for synthesized obligations.
+- **Drafted fix:** file as a sub-issue of #435 (decomposition redesign), milestone M11, labels `track:checker`, `stage-1`. Body: "#466 deleted `tests/prompts/test_linking_prompt.py` and its recording because its input came from the removed per-requirement path. Add a replacement: run claims and synthesis over a committed mandate with a known duplicate pair, record the linking call, and assert the pair is merged and a known non-duplicate pair is not. Acceptance: the test replays from a committed recording; it fails if linking is made to merge nothing." Cost: about three live calls, a few cents.
+- **Status:** open
+
+### [2026-12-10] Filing: rewrite test fixtures still shaped like the old decomposition answer
+- **Kind:** filing
+- **Found during:** #466, PR #475
+- **Where:** tests/support.py, `_synthesized_type` (line 199) and the helper around line 226-255 that uses it
+- **Severity:** nice-to-have
+- **What's wrong:** Many tests still describe obligations in the shape the deleted per-requirement decomposition returned, with the ten old type names. They pass only because `tests/support.py` translates each old type into one of the four current ones on the way in. The translator hides the old vocabulary rather than removing it, so a reader of those tests sees types that no longer exist.
+- **Why I didn't act:** test-only cleanup, many files, outside #466's scope.
+- **Drafted fix:** file as a sub-issue of #435, milestone M11, labels `track:checker`, `stage-1`. Body: "Rewrite every fixture that goes through `tests/support.py::_synthesized_type` into the synthesis shape (four types, claims cited), then delete the translator. Acceptance: `_synthesized_type` is gone; a grep of `tests/` for the ten old type names finds them only in deliberately historical fixtures (dogfood logs, regression cases)." No recording moves.
+- **Status:** open
+
+### [2026-12-10] Filing: remove the requirement map from the stored review
+- **Kind:** filing
+- **Found during:** #466, PR #475
+- **Where:** src/acceptance/review_state.py, `Review.requirement_map` (line 1492) and the types `RequirementMap`, `RequirementRef`, `RequirementDisposition`
+- **Severity:** nice-to-have
+- **What's wrong:** The requirement map recorded what the per-requirement decomposition did with each requirement in the task file. That decomposition is gone, so nothing fills the map any more; mandate coverage is now measured over claims (`MandateCoverage`, `uncited_claims`). The field and its three types are dead weight in the stored review.
+- **Why I didn't act:** removing a field changes the review-state schema, which CLAUDE.md §3 says must be raised, not done quietly.
+- **Drafted fix:** file as a sub-issue of #435, milestone M11, labels `track:checker`, `stage-1`. Body: "Remove `Review.requirement_map` and `RequirementMap`, `RequirementRef`, `RequirementDisposition`, and every reader (report, verdict, CLI). Stored reviews written before this still load: the field is dropped on read. Acceptance: grep finds none of the four names in `src/`; a review JSON containing `requirement_map` still loads." Check first whether any recorded request includes the map; if one does, its recording moves.
+- **Status:** open
+
+### [2026-12-10] Defect: claims stage missing from the list of authored prompts
+- **Kind:** defect
+- **Found during:** #466, PR #475
+- **Where:** src/acceptance/request_blocks.py, `authored_prompts` (line 264)
+- **Severity:** nice-to-have
+- **What's wrong:** `authored_prompts` lists every pipeline module whose system prompt a test scans for provider-specific wording. `acceptance.requirement.claims`, which extracts claims from the task file, is not in the list, so its prompt is never scanned. The gap predates #466.
+- **Why I didn't act:** outside #466's scope.
+- **Drafted fix:** add `"acceptance.requirement.claims"` to the `modules` list, first in the list since it runs first. If the scan then fails, the prompt wording is what needs fixing. No recording moves: the list is read only by the test.
+- **Status:** open
+
+### [2026-12-10] Defect: the tool refuses to run with an `ant auth login` sign-in
+- **Kind:** defect
+- **Found during:** the 2026-12-10 API key renewal, during #466
+- **Where:** src/acceptance/providers.py, `missing_keys` (line 285)
+- **Severity:** should-fix
+- **What's wrong:** The Anthropic Console now steers people to `ant auth login`, a browser sign-in that stores credentials under `~/.config/anthropic/` instead of an API key. The SDK client this tool builds (`anthropic.Anthropic()`, providers.py line 154) already picks that sign-in up. But `missing_keys` refuses to start a recording run unless `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set, so someone with only the sign-in is told a key is missing.
+- **Why I didn't act:** you renewed the API key instead, so nothing is blocked today.
+- **Drafted fix:** in `missing_keys`, also accept a stored sign-in: return no missing keys when `ant auth status` reports an active credential, or (cheaper, no subprocess) when the SDK's profile file exists under `~/.config/anthropic/`. The error message then names both options: "set ANTHROPIC_API_KEY or run `ant auth login`". A test fakes a profile directory and expects no missing keys. Note: a key in `.env` overrides the sign-in, so the message should also say to remove a dead key.
+- **Status:** open
+
+### [2026-12-10] Defect: the post-edit formatter deletes an import added before its first use
+- **Kind:** defect
+- **Found during:** #455 (save each stage's output per run), M12 batch
+- **Where:** `.claude/hooks/format-changed.sh` (runs `ruff format` and `ruff check --fix` after each file edit); docs/agent-notes/environment.md
+- **Severity:** should-fix
+- **What's wrong:** After every edit an agent makes, a hook runs ruff's fixer, which removes unused imports. An agent that adds an import in one edit and its first use in the next loses the import silently, then hits a `NameError` and has to work out why. Two agents in the M12 batch lost time to it.
+- **Why I didn't act:** the hook is protected settings; changing it is your call.
+- **Drafted fix:** Recommend the cheaper option: add one line to `docs/agent-notes/environment.md` and to the agent rules in CLAUDE.md's *Commands* list: "Add an import in the same edit as its first use; the post-edit hook removes unused imports." Alternative: stop the hook removing unused imports (add `--unfixable F401` to its `ruff check --fix` line), leaving that to `ruff check` in CI.
+- **Status:** open
+
+### [2026-12-10] Defect: a crash while writing a stored review can leave a half-written file
+- **Kind:** defect
+- **Found during:** #455, M12 batch
+- **Where:** src/acceptance/review_store.py, `ReviewStore.write` (line 35)
+- **Severity:** nice-to-have
+- **What's wrong:** `write` writes the review JSON straight into its final path. If the process dies mid-write, the next run's prior-review lookup finds a truncated file and fails to parse it. Transcripts had the same problem and were fixed in PR #473 with `_replace_atomically` in llm.py (write a temporary file, then rename it into place).
+- **Why I didn't act:** outside #455's scope.
+- **Drafted fix:** use the same write-then-rename helper in `ReviewStore.write`, moving `_replace_atomically` somewhere both can import it. A test makes the serializer raise partway and checks the old file is untouched.
+- **Status:** open
+
+### [2026-12-10] Defect: a run.json with no version field is read as the current version
+- **Kind:** defect
+- **Found during:** #456 (one read layer over run records), M12 batch
+- **Where:** src/acceptance/run_record.py, `RunRecord.format_version: int = FORMAT_VERSION` (line 107); src/acceptance/runs.py line 557
+- **Severity:** nice-to-have
+- **What's wrong:** Each run's `run.json` carries `format_version`, and the read layer (`acceptance.runs`) decides which files to expect from it. If the field is missing, the model fills in whatever the current version is. Today there is only version 1, so this is harmless. Once the format goes to version 2, a file with no version would be read as version 2 instead of being reported as unreadable.
+- **Why I didn't act:** nothing is wrong until the version is raised.
+- **Drafted fix:** when raising `FORMAT_VERSION` to 2, make the field required on read (no default), keeping the default only where a new record is created. A test reads a `run.json` with the field removed and expects it listed as unreadable.
+- **Status:** open
