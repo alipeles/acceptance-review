@@ -64,10 +64,12 @@ from acceptance.run_record import (
     RunRecord,
 )
 from acceptance.stage_outputs import (
+    OUTPUT_MODELS,
     CoverageOutput,
     DefectEnumerationOutput,
     DefectTrace,
     ExecutionTierOutput,
+    HeldBack,
     ObligationTrace,
     RecommendationOutput,
     StageOutputFile,
@@ -75,6 +77,7 @@ from acceptance.stage_outputs import (
 )
 from acceptance.stages import (
     OUTPUTS_DIRECTORY,
+    PURPOSES,
     STAGE_BY_NAME,
     STAGES,
     output_file,
@@ -375,16 +378,81 @@ class RunView(BaseModel):
     stages: list[StageView] | None = None
 
 
+class GivenInput(BaseModel):
+    """One earlier step whose output this step read, as its line names it
+    (`StageLine.reads`), with what that step produced (#459)."""
+
+    stage: str
+    # That step's number in this run, from 1; None when the run has no line for it.
+    position: int | None = None
+    produced: Counted | None = None
+    # Why that step did nothing, as it stored it; None when it did something.
+    skipped_because: str | None = None
+
+
+class ReusedItem(BaseModel):
+    """An item a step took from an earlier review rather than producing it
+    again: a defect set, a pair verdict, an obligation's judgement or a
+    recommendation whose stored `carried_from` (or `carried_forward_from`) is set."""
+
+    kind: str
+    id: str
+    # The stored value: the revision the item was established against.
+    carried_from: str | None = None
+
+
+class StageFigures(BaseModel):
+    """A step's figures beyond its usage row, each read off its calls (#459)."""
+
+    # Fraction of prompt tokens served from cache, over the calls that reported
+    # it (`StageUsage.cached_prompt_share`); None when none did.
+    cached_share: float | None = None
+    # The most calls in flight at one moment, from each call's recorded start
+    # and end; None when no call recorded both.
+    max_concurrent: int | None = None
+    # The distinct controls the step's completions ran under, as each call's
+    # line stores them, in the order first seen.
+    controls: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class StageDetail(BaseModel):
-    """`acceptance run <id> --stage <name>`."""
+    """`acceptance run <id> --stage <name>`.
+
+    Beyond the step's line, output and calls, it carries what the stage screen
+    (#459) shows and the CLI prints: what the step does, where it sits in the
+    run, what it was given and by which step, what it held back and why, what
+    it reused from an earlier review, and, for the steps whose outputs refer to
+    claims or defects by id, those claims and defects with what later steps did
+    to each. A step this version does not know (named in the run's record but
+    not in `stages.STAGES`) is still returned: its output unparsed, its calls by
+    label.
+    """
 
     run_id: str
     name: str
+    # One sentence saying what the step does (`stages.PURPOSES`); None for a
+    # step this version does not know.
+    purpose: str | None = None
     # None when the run has no line for the step (no `stages.jsonl`, or the
     # step never ran).
     stage: StageView | None = None
+    # Its number among the run's steps, from 1, and how many steps the run has.
+    position: int | None = None
+    steps: int = 0
+    previous: str | None = None
+    next: str | None = None
+    given: list[GivenInput] = Field(default_factory=list)
     # The saved output with its envelope; None when the step saved none.
     output: StageOutputFile | None = None
+    held_back: list[HeldBack] = Field(default_factory=list)
+    reused: list[ReusedItem] = Field(default_factory=list)
+    # The run's claims (unit classification's), for a step whose output holds
+    # obligations citing claims by id.
+    claims: list[Claim] = Field(default_factory=list)
+    # Each enumerated obligation's defects and what later steps did to each,
+    # for defect enumeration and pair mapping.
+    traces: list[ObligationTrace] = Field(default_factory=list)
+    figures: StageFigures = Field(default_factory=StageFigures)
     calls: list[CallRecord] = Field(default_factory=list)
 
 
@@ -673,18 +741,63 @@ class Runs:
         return RunView(summary=self.summary(run_id), stages=self.stages(run_id))
 
     def stage(self, run_id: str, name: str) -> StageDetail:
-        """One step, named as `stages.STAGES` names it or by its output file's
-        slug (`defect-enumeration`)."""
+        """One step, named as `stages.STAGES` names it, by its output file's
+        slug (`defect-enumeration`), or as the run's own record names it (a
+        step this version does not know)."""
         directory, _ = self._open(run_id)
-        resolved = _resolve_stage(name)
         views = self.stages(run_id) or []
-        view = next((v for v in views if v.line.name == resolved), None)
-        calls = [c for c in self._calls(directory) if c.step == resolved]
+        resolved = _resolve_stage(name, [v.line.name for v in views])
+        index = next((i for i, v in enumerate(views) if v.line.name == resolved), None)
+        view = views[index] if index is not None else None
+        known = resolved in STAGE_BY_NAME
+        calls = [
+            c
+            for c in self._calls(directory)
+            if c.step == resolved or (not known and c.step is None and c.stage == resolved)
+        ]
+        if view is not None and not known:
+            # A step no `Stage` names: its calls are summed under its own name.
+            view = view.model_copy(update={"usage": _step_usage(resolved, calls)})
+        saved = read_stage_output_file(directory, resolved)
+        parsed = _parsed(saved)
+        positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+        lines = {v.line.name: v.line for v in views}
+        given = [
+            GivenInput(
+                stage=read,
+                position=positions.get(read),
+                produced=lines[read].produced if read in lines else None,
+                skipped_because=lines[read].skipped_because if read in lines else None,
+            )
+            for read in (view.line.reads if view is not None else [])
+        ]
+        usage = view.usage if view is not None else _step_usage(resolved, calls)
         return StageDetail(
             run_id=run_id,
             name=resolved,
+            purpose=PURPOSES.get(resolved),
             stage=view,
-            output=read_stage_output_file(directory, resolved),
+            position=index + 1 if index is not None else None,
+            steps=len(views),
+            previous=views[index - 1].line.name if index else None,
+            next=views[index + 1].line.name
+            if index is not None and index + 1 < len(views)
+            else None,
+            given=given,
+            output=saved,
+            held_back=list(getattr(parsed, "held_back", None) or []),
+            reused=_reused(parsed),
+            claims=_cited_claims(directory, parsed),
+            traces=[
+                obligation_trace(directory, s.obligation_id) for s in read_defect_sets(directory)
+            ]
+            if resolved in _TRACED
+            else [],
+            figures=StageFigures(
+                cached_share=usage.cached_prompt_share,
+                max_concurrent=_max_concurrent(calls),
+                controls=_distinct([c.controls for c in calls if c.controls is not None]),
+            ),
             calls=calls,
         )
 
@@ -777,13 +890,109 @@ def _phase(name: str) -> str | None:
     return stage.phase
 
 
-def _resolve_stage(name: str) -> str:
-    if name in STAGE_BY_NAME:
+def _resolve_stage(name: str, in_run: Iterable[str] = ()) -> str:
+    in_run = list(in_run)
+    if name in STAGE_BY_NAME or name in in_run:
         return name
-    for stage in STAGES:
-        if output_file(stage.name) == f"{OUTPUTS_DIRECTORY}/{name}.json":
-            return stage.name
+    for candidate in [*(stage.name for stage in STAGES), *in_run]:
+        if output_file(candidate) == f"{OUTPUTS_DIRECTORY}/{name}.json":
+            return candidate
     raise RunNotFound(f"no step {name!r}; the steps are: {', '.join(STAGE_BY_NAME)}")
+
+
+# The steps whose detail carries each enumerated obligation's defect trace.
+_TRACED = frozenset({"defect enumeration", "defect-to-test pair mapping"})
+
+
+def _parsed(saved: StageOutputFile | None) -> BaseModel | None:
+    """A saved output parsed into its step's model; None for a step this
+    version has no model for, whose output stays a plain mapping."""
+    if saved is None or saved.stage not in OUTPUT_MODELS:
+        return None
+    return saved.parsed()
+
+
+def _reused(parsed: BaseModel | None) -> list[ReusedItem]:
+    """The items in a step's output that it took from an earlier review."""
+    if parsed is None:
+        return []
+    items: list[ReusedItem] = []
+    for defect_set in getattr(parsed, "defect_sets", None) or []:
+        if defect_set.carried_from:
+            items.append(
+                ReusedItem(
+                    kind="defect set",
+                    id=defect_set.obligation_id,
+                    carried_from=defect_set.carried_from,
+                )
+            )
+    for verdict in getattr(parsed, "verdicts", None) or []:
+        if verdict.carried_from:
+            items.append(
+                ReusedItem(
+                    kind="pair verdict",
+                    id=f"{verdict.defect_id} / {verdict.test_id}",
+                    carried_from=verdict.carried_from,
+                )
+            )
+    for obligation in getattr(parsed, "obligations", None) or []:
+        if isinstance(obligation, Obligation) and obligation.carried_forward_from:
+            items.append(
+                ReusedItem(
+                    kind="obligation",
+                    id=obligation.id,
+                    carried_from=obligation.carried_forward_from,
+                )
+            )
+    if isinstance(parsed, RecommendationOutput):
+        items += [
+            ReusedItem(kind="recommendation", id=r.defect_id, carried_from=None)
+            for r in parsed.carried
+        ]
+    return items
+
+
+def _cited_claims(directory: Path, parsed: BaseModel | None) -> list[Claim]:
+    """The run's claims, when the step's output holds obligations that cite them."""
+    obligations = getattr(parsed, "obligations", None) or []
+    if not any(isinstance(o, Obligation) and o.claims for o in obligations):
+        return []
+    claim_set = read_stage_output(directory, "unit classification")
+    return list(claim_set.claims) if isinstance(claim_set, ClaimSet) else []
+
+
+def _instant(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except ValueError:
+        return None
+
+
+def _max_concurrent(calls: list[CallRecord]) -> int | None:
+    """The most calls in flight at one moment, from their recorded times."""
+    events: list[tuple[float, int]] = []
+    for call in calls:
+        start, end = _instant(call.started_at), _instant(call.ended_at)
+        if start is not None and end is not None:
+            # An end sorts before a start at the same instant: touching is not overlapping.
+            events += [(start, 1), (end, -1)]
+    if not events:
+        return None
+    peak = current = 0
+    for _, step in sorted(events):
+        current += step
+        peak = max(peak, current)
+    return peak
+
+
+def _distinct(values: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: list[dict[str, Any]] = []
+    for value in values:
+        if value not in seen:
+            seen.append(value)
+    return seen
 
 
 def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | None, str | None]:
@@ -803,9 +1012,11 @@ def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | 
 __all__ = [
     "CallDetail",
     "CallRecord",
+    "GivenInput",
     "ObligationView",
     "Rating",
     "Recording",
+    "ReusedItem",
     "RunError",
     "RunFormatError",
     "RunList",
@@ -817,6 +1028,7 @@ __all__ = [
     "Runs",
     "StageCalls",
     "StageDetail",
+    "StageFigures",
     "StageLine",
     "StageView",
     "UnreadableRun",

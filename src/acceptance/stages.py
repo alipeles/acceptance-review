@@ -318,6 +318,46 @@ STAGES: tuple[Stage, ...] = (
 
 STAGE_BY_NAME: dict[str, Stage] = {stage.name: stage for stage in STAGES}
 
+# One sentence per step saying what it does, for the stage screen's header
+# (#459). A test pins that every step in `STAGES` has one.
+PURPOSES: dict[str, str] = {
+    _INPUT: "Reads the task file, and the builder declaration when one is given, from disk.",
+    _DIFF: "Resolves the two revisions and builds the change under review: the files changed "
+    "between them and their hunks.",
+    _PRIOR: "Finds the earlier review of this change and the run this one continues, so their "
+    "results can be reused rather than asked again.",
+    _PARSE: "Splits the task file into blocks under its headings, without a model.",
+    UNIT_CALLS: "Splits the mandate into units and asks the model which of them state something "
+    "the change must do. Those become claims; the rest are set aside as background.",
+    SYNTHESIS_CALLS: "Builds the obligations from the claims. Each obligation cites the claims it "
+    "rests on, and a claim no obligation cites is given a reason.",
+    LINKING_CALLS: "Finds obligations that say the same thing and merges them, using embeddings "
+    "to choose which pairs to compare.",
+    OPEN_QUESTION_CALLS: "Asks whether the change settles each open question the mandate left, "
+    "and turns each settled one into an obligation.",
+    ENUMERATION_CALLS: "Lists the plausible ways the delivered code could fail each obligation "
+    "that is owed a test. Every later judgement about test evidence is made against these "
+    "defects.",
+    _DISCOVERY: "Finds the tests that could bear on the changed files.",
+    _EXECUTION: "Injects defects into the code as edits and runs the project's tests in the "
+    "sandbox, to see which tests fail.",
+    PAIR_CALLS: "Judges, for each defect and each candidate test, whether the test would fail "
+    "if the defect were present.",
+    _SUPPORT: "Counts, for each obligation, how many of its defects some test was found or "
+    "judged to catch.",
+    _EXTRACTION: "Reads each mapped test's inputs, assertions and mocks.",
+    COVERAGE_CALLS: "Judges whether the change addresses each obligation.",
+    UNREQUESTED_CALLS: "Finds parts of the change that no obligation asked for.",
+    DISPOSITION_CALLS: "Judges each unrequested change: what it is, and whether it needs "
+    "attention.",
+    RECOMMENDATION_CALLS: "Prescribes the test still needed for each defect no test was found "
+    "to catch.",
+    DECLARATION_CALLS: "Compares the builder's declaration with what the review found.",
+    _VERDICT: "Derives the completion verdict from the findings.",
+    "result storage": "Saves the review and the run's ledger entry, so a later run can build "
+    "on them.",
+}
+
 
 def stages_for(command: str) -> tuple[Stage, ...]:
     """The steps `command` runs, in the order it runs them."""
