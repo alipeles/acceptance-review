@@ -30,14 +30,23 @@ because the tags exist. CI must also check out with `fetch-depth: 0`; the defaul
 shallow clone has none of this history. Both facts were discovered the direct
 way, by CI failing on a clone that lacked what a working copy happened to have.
 
-## Why a worktree
+## Why a separate checkout, and why a clone rather than a worktree
 
 `evidence/discovery.py` scans the **filesystem** for `test_*.py`, not the git
 revision. Pointing a case at the live repository would therefore discover
 today's tests against a years-old diff — tests that did not exist when the run
 was made, and none of the ones later deleted. So each case is analysed in a
-detached worktree at its head revision. A worktree shares the object store, so
-it is cheap and both revisions stay resolvable inside it.
+detached checkout of its head revision.
+
+That checkout is a `git clone --shared`, not a `git worktree add` (#446). A
+worktree is registered in the source repository's `.git/worktrees/`, which a
+sandboxed run may not write to, and an interrupted run leaves the registration
+behind for someone to prune. A shared clone writes nothing to the source: it
+borrows the source's object store through `objects/info/alternates`, so it is
+as cheap as a worktree, and every object the source holds resolves inside it —
+including a revision no ref reaches, which a plain clone would not copy. The
+pipeline resolves and diffs base and head inside the tree it is given, so it
+must be a real repository; an exported tree (`git archive`) would not do.
 
 ## What is deliberately not here
 
@@ -53,6 +62,7 @@ it rather than the judgement prompt.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,31 +142,30 @@ def resolve_case_revisions(case_dir: Path, repo: Path) -> tuple[str, str]:
 
 
 def materialize_corpus_run(case_dir: Path, repo: Path, dest: Path) -> MaterializedCorpusRun:
-    """Check out this case's head revision into a detached worktree of `repo`."""
+    """Check out this case's head revision, detached, in a shared clone of `repo`.
+
+    Nothing is written to `repo`: see the module docstring for why this is a
+    clone and not a worktree.
+    """
     meta = load_corpus_meta(case_dir)
     base, head = resolve_case_revisions(case_dir, repo)
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    _git(repo, "worktree", "add", "--detach", "--quiet", str(dest), head)
+    _git(dest.parent, "clone", "--shared", "--no-checkout", "--quiet", str(repo), str(dest))
+    _git(dest, "-c", "advice.detachedHead=false", "checkout", "--detach", "--quiet", head)
 
     return MaterializedCorpusRun(worktree=dest, base_sha=base, head_sha=head, meta=meta)
 
 
 def remove_corpus_worktree(repo: Path, dest: Path) -> None:
-    """Drop a materialized worktree and its registration in `repo`.
+    """Delete a materialized checkout.
 
-    Registration lives in the main repository's `.git`, so deleting the
-    directory alone leaves an entry behind; `--force` because the review under
-    test may have left the tree dirty.
+    The checkout is a shared clone, so `repo` holds no registration of it and
+    removing the directory is the whole job. `repo` is kept in the signature so
+    callers need not know how the checkout was made. Deleting the clone cannot
+    touch `repo`'s objects: the clone only points at them.
     """
-    subprocess.run(
-        ["git", "worktree", "remove", "--force", str(dest)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    _git(repo, "worktree", "prune")
+    shutil.rmtree(dest, ignore_errors=True)
 
 
 def build_corpus_case(case_dir: Path, repo: Path, corpus_root: Path, dest: Path) -> BenchmarkCase:

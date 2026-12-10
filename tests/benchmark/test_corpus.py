@@ -7,6 +7,7 @@ history moving underneath it.
 """
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -29,14 +30,93 @@ CASE_DIRS = sorted(p for p in CASES_DIR.iterdir() if p.is_dir())
 
 @pytest.fixture
 def worktree(tmp_path):
-    """Materialize into tmp_path, and always deregister the worktree.
-
-    Registration lives in the main repository's `.git`, so a test that only
-    deleted its tmp_path would leave this repo accumulating stale entries.
-    """
+    """Materialize into tmp_path, and always delete the checkout afterwards."""
     dest = tmp_path / "worktree"
     yield dest
     remove_corpus_worktree(REPO, dest)
+
+
+def _git_out(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _write_case(case_dir: Path, base: str, head: str) -> None:
+    case_dir.mkdir(parents=True)
+    (case_dir / "case.json").write_text(
+        json.dumps(
+            {
+                "corpus_run": case_dir.name,
+                "base_revision": base,
+                "head_revision": head,
+                "judgement": "n/a",
+                "summary": "n/a",
+            }
+        )
+    )
+
+
+def test_materializing_and_removing_a_case_registers_nothing_in_the_repository(tmp_path):
+    """#446: materializing used to run `git worktree add`, which writes a
+    registration into this repository's `.git/worktrees/`. The sandbox forbids
+    that write, and an interrupted run left the entry behind for someone to
+    prune. No registration may point into this test's directory.
+
+    Only this test's own paths are checked, not the whole list: other sessions
+    add and remove worktrees of this repository concurrently.
+    """
+
+    def registered_here() -> list[str]:
+        listing = _git_out(REPO, "worktree", "list", "--porcelain")
+        root = str(tmp_path.resolve())
+        return [
+            line
+            for line in listing.splitlines()
+            if line.startswith("worktree ") and str(Path(line[9:]).resolve()).startswith(root)
+        ]
+
+    dest = tmp_path / "wt0"
+
+    run = materialize_corpus_run(CASES_DIR / "167-gate2-run3", REPO, dest)
+    assert _git_out(run.worktree, "rev-parse", "HEAD") == run.head_sha
+    assert registered_here() == []
+
+    remove_corpus_worktree(REPO, dest)
+    assert not dest.exists()
+    assert registered_here() == []
+
+
+def test_a_revision_no_ref_reaches_still_materializes(tmp_path):
+    """A plain clone copies only what refs reach, so a case whose head survives
+    only as an unreferenced object (a deleted branch, a stash) would fail to
+    check out. The checkout borrows the source's object store, so it must not.
+    Built in a scratch repository so nothing is written to this one.
+    """
+    source = tmp_path / "source"
+    source.mkdir()
+    _git_out(source, "init", "--quiet")
+    for name, value in (("user.name", "t"), ("user.email", "t@example.com")):
+        _git_out(source, "config", name, value)
+    (source / "a.txt").write_text("base\n")
+    _git_out(source, "add", "a.txt")
+    _git_out(source, "commit", "--quiet", "-m", "base")
+    base = _git_out(source, "rev-parse", "HEAD")
+    (source / "a.txt").write_text("head\n")
+    _git_out(source, "commit", "--quiet", "-am", "head")
+    head = _git_out(source, "rev-parse", "HEAD")
+    _git_out(source, "reset", "--quiet", "--hard", base)
+    _git_out(source, "reflog", "expire", "--expire=now", "--all")
+    assert _git_out(source, "branch", "--contains", base)
+    assert head not in _git_out(source, "log", "--all", "--format=%H")
+
+    case_dir = tmp_path / "cases" / "000-gate2-run1"
+    _write_case(case_dir, base, head)
+    run = materialize_corpus_run(case_dir, source, tmp_path / "wt0")
+
+    assert (run.worktree / "a.txt").read_text() == "head\n"
+    assert _git_out(run.worktree, "rev-parse", "HEAD") == head
+    assert _git_out(run.worktree, "rev-parse", f"{base}^{{commit}}") == base
 
 
 @pytest.mark.parametrize("case_dir", CASE_DIRS, ids=lambda p: p.name)
