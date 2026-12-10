@@ -8280,3 +8280,13 @@ the record.
 - **Why I didn't act:** outside #459's scope; the screen shows stored values as stored, by the owner's rule.
 - **Drafted fix:** read where the call record's controls are filled in. If they come from the response, fill them from the request as sent instead. If they are genuinely not sent, that is a determinism bug and is filed under #184 (determinism and reproducibility). A test records one call through a fake provider and checks the stored controls equal the run's settings.
 - **Status:** open
+
+### [2026-12-10] Filing: a `coverage_gap` finding stores the obligation's description where its id belongs
+- **Kind:** filing
+- **Found during:** #462 (the viewer's Report tab), M12 batch
+- **Where:** `Finding.related_obligation` in src/acceptance/review_state.py, as filled for `coverage_gap` findings under src/acceptance/coverage/
+- **Severity:** nice-to-have
+- **What's wrong:** Every other finding kind puts the obligation's id in `related_obligation`. `coverage_gap` findings put the obligation's description there instead. The Report tab's read layer (`runs_report.py`) works around it by matching on either, so links still land, but any other reader that expects an id gets text.
+- **Why I didn't act:** outside #462's scope; changing it changes what the stored review holds.
+- **Drafted fix:** as a sub-issue of #185 (findings model, verdict and presentation): title "coverage_gap findings name their obligation by description, not id". Body: fill `related_obligation` with the obligation id for `coverage_gap` as for every other kind; drop the either-match workaround in `runs_report.py`; a test builds a review with a coverage gap and checks `related_obligation` is an id present in the obligation set. Note that this changes stored reviews, so cached reviews written before the fix will differ on rerun.
+- **Status:** open
