@@ -278,18 +278,16 @@ def test_a_claim_listed_uncited_twice_keeps_the_first_reason_and_is_recorded():
 # --- the obligation record ---------------------------------------------------
 
 
-def test_a_synthesized_obligation_citing_no_claim_is_rejected():
-    with pytest.raises(ValidationError, match="cites no claim"):
-        make_obligation("o", "d", ObligationType.REQUESTED_BEHAVIOR)
-
-
-def test_an_obligation_from_the_per_requirement_path_may_still_cite_none():
-    assert make_obligation("o", "d", ObligationType.FUNCTIONAL).claims == []
+def test_the_record_itself_does_not_require_a_cited_claim():
+    """Synthesis drops a claimless obligation before it is built; the record
+    does not refuse one, because an obligation derived from a resolved open
+    question cites no claim (#466)."""
+    assert make_obligation("o", "d", ObligationType.REQUESTED_BEHAVIOR).claims == []
 
 
 def test_only_a_scope_exclusion_is_satisfied_by_absence():
     cite = [Reference(kind="claim", id="claim-01")]
-    obligation = make_obligation("o", "d", ObligationType.FUNCTIONAL)
+    obligation = make_obligation("o", "d", ObligationType.REQUESTED_BEHAVIOR)
     base = {**obligation.to_dict(), "claims": [c.to_dict() for c in cite]}
 
     with pytest.raises(ValidationError, match="satisfied by absence"):

@@ -47,7 +47,7 @@ def _obligation(
     return Obligation(
         id=description.lower().replace(" ", "-")[:20],
         description=description,
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",
@@ -335,7 +335,7 @@ def _rerun_obligation(**overrides):
     fields = {
         "id": "ties-to-even",
         "description": "Ties go to the even neighbour",
-        "type": ObligationType.FUNCTIONAL,
+        "type": ObligationType.REQUESTED_BEHAVIOR,
         "importance": "critical",
         "explicit": True,
         "observable_behavior": "...",
@@ -479,7 +479,7 @@ def test_a_boundary_obligation_renders_as_not_applicable_not_as_a_missing_test()
     boundary = Obligation(
         id="pagination",
         description="The change does not alter how the invoice list is paginated",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="...",
@@ -524,7 +524,7 @@ def test_a_respected_boundary_is_one_claim_over_the_examined_set_not_a_listing()
     boundary = Obligation(
         id="pagination",
         description="The change does not alter how the invoice list is paginated",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="...",
@@ -554,7 +554,7 @@ def test_a_boundary_with_nothing_examined_does_not_claim_non_violation():
     boundary = Obligation(
         id="pagination",
         description="The change does not alter how the invoice list is paginated",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="...",

@@ -240,8 +240,8 @@ def derive_obligations(
 
     Everything except the behavior sentence is fixed here rather than inferred:
     `explicit=False` because the obligation is not stated in the mandate (which
-    is exactly what that field means), and `functional` because a settled
-    implementation choice is a behavior. `importance` is carried from the
+    is exactly what that field means), and `requested_behavior` because a
+    settled implementation choice is a behavior. `importance` is carried from the
     question rather than defaulted — it is recorded data about the ambiguity,
     not a guess.
 
@@ -263,7 +263,7 @@ def derive_obligations(
             Obligation(
                 id=derived_obligation_id(question.id),
                 description=behavior,
-                type=ObligationType.FUNCTIONAL,
+                type=ObligationType.REQUESTED_BEHAVIOR,
                 importance=question.importance,
                 explicit=False,
                 observable_behavior=behavior,

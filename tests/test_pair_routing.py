@@ -78,7 +78,7 @@ def _sets(*defect_ids: str, obligation_id: str = "o1") -> list[DefectSet]:
 def _obligation(obligation_id: str = "o1") -> Obligation:
     return Obligation(
         id=obligation_id,
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         description="the criterion",
         importance="normal",
         explicit=True,

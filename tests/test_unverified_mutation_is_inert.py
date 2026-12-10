@@ -85,7 +85,7 @@ def _obligation() -> Obligation:
     return Obligation(
         id="o1",
         description="d",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="normal",
         explicit=True,
         observable_behavior="b",

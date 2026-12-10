@@ -68,12 +68,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import create_model
-
-from acceptance.config import DEFAULT_DECOMPOSE_BATCH_SIZE, RunConfig
-from acceptance.llm import Mode, StrictResponseModel, mark_reusable_opening, request_key
-from acceptance.partition import partition
-from acceptance.request_blocks import SHARED_PREAMBLE, Block, BlockKind, assemble
 from acceptance.requirement.obligations import (
     _SYSTEM_PROMPT,
     _DecomposedObligation,
@@ -85,6 +79,12 @@ from acceptance.requirement.obligations import (
     _user_prompt,
     _Yielded,
 )
+from pydantic import create_model
+
+from acceptance.config import DEFAULT_DECOMPOSE_BATCH_SIZE, RunConfig
+from acceptance.llm import Mode, StrictResponseModel, mark_reusable_opening, request_key
+from acceptance.partition import partition
+from acceptance.request_blocks import SHARED_PREAMBLE, Block, BlockKind, assemble
 from acceptance.requirement.registry import build_registry
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.supplied_ids import constrain

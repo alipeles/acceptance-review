@@ -65,7 +65,7 @@ def _change_set(source: str = _PRORATE, with_test: bool = True) -> ChangeSet:
 def _obligation(
     obligation_id: str = "daily-rate",
     description: str = "The daily rate is the monthly price divided by the days in that month.",
-    obligation_type: ObligationType = ObligationType.FUNCTIONAL,
+    obligation_type: ObligationType = ObligationType.REQUESTED_BEHAVIOR,
 ) -> Obligation:
     return Obligation(
         id=obligation_id,
@@ -234,17 +234,22 @@ def test_a_code_reference_the_change_set_does_not_contain_is_dropped():
 # --- the checklist ----------------------------------------------------------
 
 
-def test_the_checklist_walked_is_the_one_for_that_criterion_s_type():
+def test_the_checklist_walked_is_the_core_one_and_nothing_more():
+    """Since DR-437's four types, a requested behaviour is walked through the
+    core failure modes only; the per-type checks the ten old types added were
+    removed with them (#466)."""
     capture: list = []
     client = client_dispatching(_answer([_defect()]), capture=capture)
 
-    enumerate_defects([_obligation(obligation_type=ObligationType.BOUNDARY)], _change_set(), client)
+    enumerate_defects(
+        [_obligation(obligation_type=ObligationType.REQUESTED_BEHAVIOR)], _change_set(), client
+    )
 
     prompt = capture[0]["prompt"]
-    assert DefectType.BOUNDARY_WRONG_SIDE.value in prompt
-    assert DefectType.ERROR_SWALLOWED.value not in prompt, (
-        "another obligation type's checklist reached this call"
-    )
+    for defect_type in CORE:
+        assert defect_type.value in prompt
+    for removed in (DefectType.BOUNDARY_WRONG_SIDE, DefectType.ERROR_SWALLOWED):
+        assert removed.value not in prompt, "a removed per-type check reached this call"
 
 
 def test_the_core_checklist_is_walked_for_every_enumerable_type():
@@ -284,16 +289,16 @@ def test_a_test_demand_criterion_gets_no_set_at_all_rather_than_an_empty_one():
     sets = enumerate_defects(
         [
             _obligation("behaviour"),
-            _obligation("demand", obligation_type=ObligationType.TEST_DEMAND),
-            _obligation("judgement", obligation_type=ObligationType.HUMAN_REVIEW),
+            _obligation("demand", obligation_type=ObligationType.TEST_DELIVERABLE),
+            _obligation("judgement", obligation_type=ObligationType.CONSTRAINT),
         ],
         _change_set(),
         client,
     )
 
     assert [entry.obligation_id for entry in sets] == ["behaviour"]
-    assert not enumerable(ObligationType.TEST_DEMAND)
-    assert not enumerable(ObligationType.HUMAN_REVIEW)
+    assert not enumerable(ObligationType.TEST_DELIVERABLE)
+    assert not enumerable(ObligationType.CONSTRAINT)
 
 
 # --- carry ------------------------------------------------------------------
@@ -442,7 +447,7 @@ _DECOMPOSITION = {
         {
             "id": "daily-rate",
             "description": f"{_QUOTE}.",
-            "type": "functional",
+            "type": "requested_behavior",
             "importance": "normal",
             "explicit": True,
             "observable_behavior": "prorate(300, 31) divides by 31",

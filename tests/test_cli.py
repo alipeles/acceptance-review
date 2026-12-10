@@ -397,30 +397,6 @@ def test_decompose_missing_task_fails_cleanly(capsys, tmp_path, monkeypatch):
     assert "task file not found" in capsys.readouterr().err
 
 
-def test_render_decomposition_lists_obligations_and_open_questions():
-    from acceptance.cli import render_decomposition
-    from acceptance.requirement.obligations import Decomposition
-    from acceptance.review_state import Obligation, ObligationType, OpenQuestion
-
-    result = Decomposition(
-        obligations=[
-            Obligation(
-                id="ob-1",
-                description="Do the thing.",
-                type=ObligationType.FUNCTIONAL,
-                importance="critical",
-                explicit=True,
-                observable_behavior="...",
-            )
-        ],
-        open_questions=[OpenQuestion(id="q-1", question="How many?", importance="normal")],
-    )
-
-    rendered = render_decomposition(result)
-    assert "[functional/explicit, code_and_tests] ob-1: Do the thing." in rendered
-    assert "? q-1: How many?" in rendered
-
-
 # --- classify subcommand (M3.1 dogfood path) ---
 
 
@@ -539,7 +515,7 @@ def test_render_classify_output():
         Obligation(
             id="ob-1",
             description="Do the thing.",
-            type=ObligationType.FUNCTIONAL,
+            type=ObligationType.REQUESTED_BEHAVIOR,
             importance="critical",
             explicit=True,
             observable_behavior="...",
@@ -547,7 +523,7 @@ def test_render_classify_output():
         Obligation(
             id="ob-2",
             description="Handle the edge.",
-            type=ObligationType.BOUNDARY,
+            type=ObligationType.REQUESTED_BEHAVIOR,
             importance="normal",
             explicit=True,
             observable_behavior="...",

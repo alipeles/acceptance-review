@@ -21,9 +21,6 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-from pydantic import create_model
-
-from acceptance.llm import StrictResponseModel, inline_schema_refs
 from acceptance.requirement.obligations import (
     _DecomposedObligation,
     _Decomposition,
@@ -32,6 +29,9 @@ from acceptance.requirement.obligations import (
     _RaisedOpenQuestion,
     _Yielded,
 )
+from pydantic import create_model
+
+from acceptance.llm import StrictResponseModel, inline_schema_refs
 from acceptance.requirement.registry import build_registry
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.supplied_ids import constrain

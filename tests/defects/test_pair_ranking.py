@@ -255,7 +255,7 @@ def _obligation() -> Obligation:
     return Obligation(
         id="daily-rate",
         description="d",
-        type="functional",
+        type="requested_behavior",
         importance="normal",
         explicit=True,
         observable_behavior="o",

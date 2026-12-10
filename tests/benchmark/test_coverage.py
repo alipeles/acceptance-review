@@ -35,7 +35,6 @@ from acceptance.llm import Mode, ModelClient, TranscriptStore
 from acceptance.review_store import ReviewStore
 from tests.support import (
     _EMPTY_BY_SCHEMA,
-    WHOLE_SUMMARY_UNCOVERED,
     FakeJev,
     _completed,
     _fake_response,
@@ -360,7 +359,6 @@ def test_archetype_8_unrequested_change_gap_matches_via_its_obligation(tmp_path)
             # so every obligation comes from the summary step (#317): with the
             # covered answer there is no bullet for the ordinary decomposer to
             # answer about, and the case would score an empty obligation set.
-            "_SummarySpans": WHOLE_SUMMARY_UNCOVERED,
             # cart.py is modified (not a pure addition) and leave-existing is not
             # `addressed`, so the disposition escalates to a model judgment.
             "_DispositionJudgment": {
@@ -441,7 +439,6 @@ def test_archetype_8_unrequested_change_metric_does_not_route_through_coverage(t
             # so every obligation comes from the summary step (#317): with the
             # covered answer there is no bullet for the ordinary decomposer to
             # answer about, and the case would score an empty obligation set.
-            "_SummarySpans": WHOLE_SUMMARY_UNCOVERED,
             # cart.py is modified (not a pure addition) and leave-existing is not
             # `addressed`, so the disposition escalates to a model judgment.
             "_DispositionJudgment": {
@@ -895,7 +892,6 @@ def test_archetype_4_cannot_reach_strongly_supported_while_its_defect_survives(t
                 # The task file is a Task paragraph and nothing else, so the
                 # criterion comes from the summary step (#317) rather than from
                 # a bullet the ordinary decomposer answers about.
-                "_SummarySpans": WHOLE_SUMMARY_UNCOVERED,
                 "_Enumeration": {
                     "obligation_id": "daily-rate",
                     "defects": [

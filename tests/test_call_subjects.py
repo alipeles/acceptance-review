@@ -42,7 +42,7 @@ from acceptance.review_state import OpenQuestion
 from acceptance.review_store import ReviewStore
 from acceptance.run_record import RunRecord, RunStore, record_run
 from acceptance.runs import calls_about, read_calls
-from acceptance.stages import OFF_PIPELINE_CALL_LABELS, call_label_order
+from acceptance.stages import call_label_order
 from tests.support import FakeJev, _fake_response, _supplied_enum, client_dispatching
 from tests.test_stage_attribution import _benchmark_imports, _product_modules
 
@@ -132,8 +132,10 @@ def test_the_scan_catches_a_call_site_that_passes_no_subjects(tmp_path):
 
 
 def test_no_call_into_benchmark_from_the_pipeline_omits_its_subjects():
-    """`requirement/carry.py` runs `align_obligations` on a review's behalf from
-    inside `benchmark/`, which the scan above skips, so it names subjects here."""
+    """A call a review makes from inside `benchmark/`, which the scan above
+    skips, names subjects here. No product module imports from `benchmark/`
+    since `requirement/carry.py` was removed (#466), which ran `align_obligations`
+    on a review's behalf; this stays as the tripwire for the next one."""
     offenders = []
     for path in _product_modules():
         imported = _benchmark_imports(path)
@@ -425,9 +427,8 @@ def two_checks(loan_repo, tmp_path, monkeypatch):
 # Call labels a `check` run cannot issue today, each covered below by driving
 # its stage function under `record_run`: no stage raises an open question until
 # #439, and the coding-agent edit builder runs only when a coding agent is
-# configured. The per-requirement decomposition and its summary pass are off
-# the pipeline since #449.
-_NOT_REACHED_BY_CHECK = {OPEN_QUESTION_STAGE, AGENT_STAGE, *OFF_PIPELINE_CALL_LABELS}
+# configured.
+_NOT_REACHED_BY_CHECK = {OPEN_QUESTION_STAGE, AGENT_STAGE}
 
 
 def test_every_call_a_check_run_makes_names_its_subjects(two_checks):

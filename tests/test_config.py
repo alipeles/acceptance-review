@@ -92,11 +92,11 @@ def test_the_seed_is_part_of_the_request_so_changing_it_invalidates_transcripts(
     produced under different settings."""
     from acceptance.config import RunConfig
     from acceptance.llm import request_key
-    from acceptance.requirement.obligations import _Decomposition
+    from acceptance.requirement.linking import _Verdicts
 
     messages = [{"role": "system", "content": "x"}, {"role": "user", "content": "y"}]
-    seeded = RunConfig(seed=1).build_client().build_request(messages, _Decomposition)
-    other = RunConfig(seed=2).build_client().build_request(messages, _Decomposition)
+    seeded = RunConfig(seed=1).build_client().build_request(messages, _Verdicts)
+    other = RunConfig(seed=2).build_client().build_request(messages, _Verdicts)
 
     assert seeded["seed"] == 1
     assert request_key(seeded) != request_key(other)
@@ -132,10 +132,10 @@ def test_provenance_reports_the_controls_the_provider_honoured():
     """A review that ran against a provider which threw our seed away must not
     report that seed as in force — that overstates its reproducibility (§13.6),
     and M-B0.4's variance disclosure reads exactly this field."""
-    from acceptance.requirement.obligations import _Decomposition
+    from acceptance.requirement.linking import _Verdicts
 
     client = _dropping_client()
-    client.complete([{"role": "user", "content": "decompose"}], _Decomposition)
+    client.complete([{"role": "user", "content": "decompose"}], _Verdicts)
 
     provenance = provenance_for(client)
 
@@ -152,12 +152,12 @@ def test_the_default_model_applies_neither_seed_nor_temperature():
     would put a temperature on every Claude request and get each one refused."""
     from acceptance.config import DEFAULT_MODEL, DEFAULT_SEED
     from acceptance.llm import _litellm_effective_controls
-    from acceptance.requirement.obligations import _Decomposition
+    from acceptance.requirement.linking import _Verdicts
     from tests.support import client_finding_nothing
 
     client = client_finding_nothing(temperature=0.0, seed=DEFAULT_SEED)
     client._completion_fn.effective_controls = _litellm_effective_controls
-    client.complete([{"role": "user", "content": "decompose"}], _Decomposition)
+    client.complete([{"role": "user", "content": "decompose"}], _Verdicts)
 
     provenance = provenance_for(client)
 
@@ -188,29 +188,29 @@ def test_provenance_reports_the_partition_size_the_run_actually_used():
     """Read off the calls, not off configuration — the same rule as the other
     controls (#160). A review that reported a configured partition size while
     its calls ran unpartitioned would describe a run that did not happen."""
-    from acceptance.requirement.obligations import _Decomposition
+    from acceptance.requirement.linking import _Verdicts
     from tests.support import client_finding_nothing
 
     client = client_finding_nothing()
     client.complete(
         [{"role": "user", "content": "batch 1"}],
-        _Decomposition,
+        _Verdicts,
         {"size": 7},
-        stage="decompose",
+        stage="obligation linking",
     )
 
-    assert provenance_for(client).request_partition_sizes == {"decompose": 7}
+    assert provenance_for(client).request_partition_sizes == {"obligation linking": 7}
 
 
 def test_provenance_of_an_unpartitioned_run_reports_no_partition_size():
     """An EMPTY mapping means "no partitioned call was made", which is a
     different claim from a partition of size one — the same distinction
     controls_in_force draws between "ignored" and "nothing observed"."""
-    from acceptance.requirement.obligations import _Decomposition
+    from acceptance.requirement.linking import _Verdicts
     from tests.support import client_finding_nothing
 
     client = client_finding_nothing()
-    client.complete([{"role": "user", "content": "unpartitioned"}], _Decomposition)
+    client.complete([{"role": "user", "content": "unpartitioned"}], _Verdicts)
 
     assert provenance_for(client).request_partition_sizes == {}
 

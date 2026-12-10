@@ -28,7 +28,7 @@ def _obligation(
     return Obligation(
         id=obligation_id,
         description=f"{obligation_id} behavior",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance=importance,
         explicit=True,
         observable_behavior="...",
@@ -186,7 +186,7 @@ def _boundary_obligation(obligation_id: str, evidence_class: str | None = None) 
     return Obligation(
         id=obligation_id,
         description=f"The change does not alter {obligation_id}",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="...",
@@ -272,7 +272,7 @@ def _requiring(obligation_id: str, required: RequiredEvidence) -> Obligation:
     return Obligation(
         id=obligation_id,
         description=f"{obligation_id} behavior",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",

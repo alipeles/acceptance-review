@@ -88,7 +88,7 @@ def _reviewer_obligation(description: str) -> Obligation:
     return Obligation(
         id=description.lower().replace(" ", "-"),
         description=description,
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",

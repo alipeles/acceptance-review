@@ -1,18 +1,14 @@
 """Obligation de-duplication, as linking rather than deletion (#144).
 
-Derivation accounts for each requirement on its own and performs no linking at
-all (#204, DR-204): every obligation it produces is named by exactly one
-requirement, and a requirement stated under both Constraints and Completion
-expectations therefore yields two obligations saying nearly the same thing. That
-is the correct output of that stage — the alternative, letting derivation link,
-lost requirement content outright (#223) — and this is the pass that resolves it.
+Synthesis merges restatements itself, and this is the residual pass over what it
+left (`docs/decomposition-redesign.md` §5 step 8, #449). It used to run over the
+per-requirement decomposition, which accounted for each requirement on its own
+and performed no linking at all (#204, DR-204); that path was removed at #466.
 
 **The output is a link, not a deletion.** Recognising that two obligations state
-one requirement makes one of them the survivor and points the other
-requirement's disposition at it, so the merged obligation ends up named by every
-requirement that stated it. Nothing is discarded: the survivor carries the union
-of the source spans, so it still traces to every piece of task text that produced
-it, and both requirements keep a disposition naming a real obligation.
+one requirement makes one of them the survivor. Nothing is discarded: the
+survivor carries the union of the source spans and of the claims, so it still
+traces to every piece of task text that produced it.
 
 **Bias toward under-merging, and it is load-bearing here.** Two obligations about
 the same area of a change are not necessarily the same requirement. Leaving a
@@ -66,12 +62,7 @@ from acceptance.llm import ModelClient, StrictResponseModel
 from acceptance.partition import partition
 from acceptance.request_blocks import Block, BlockKind, assemble
 from acceptance.requirement.ledger import LedgerEntry, MergeDecision
-from acceptance.requirement.obligations import Decomposition
-from acceptance.review_state import (
-    Obligation,
-    RequirementDisposition,
-    RequirementMap,
-)
+from acceptance.review_state import Obligation
 from acceptance.supplied_ids import UnusableAnswer, UnusableAnswerLog, constrain, scan
 
 _STAGE = "obligation linking"
@@ -158,12 +149,11 @@ class _Verdicts(StrictResponseModel):
 
 def _can_state_one_requirement(left: Obligation, right: Obligation) -> bool:
     """False for a pair that cannot be the same requirement whatever the model
-    thinks: two obligations of different types, or a scope exclusion paired
-    with anything that is not one (DR-310).
+    thinks: two obligations of different types (DR-310).
 
     A merge keeps the earlier obligation's fields and only gains the other's
     source spans, so merging across types silently retypes one of them. The
-    sharpest case is #232 (DR-232): a test demand and the behaviour it tests.
+    sharpest case is #232 (DR-232): a test deliverable and the behaviour it tests.
     That one is enforced here rather than asked for in the prompt, because the
     prompt's own criteria point the wrong way on the pair: the test that asserts
     X is also the evidence for X, so "the same test would demonstrate both"
@@ -177,17 +167,14 @@ def _can_state_one_requirement(left: Obligation, right: Obligation) -> bool:
     OTHER merge in that component. Both of this bundle's Gate 1 runs 2 and 5 lost
     real merges exactly that way.
 
-    A scope exclusion absorbed into a Constraint would lose `satisfied_by_absence`
-    and its code-only evidence, and be owed tests and judged as work to do again.
-    That is keyed on the parse's mark, not on `type`. And two exclusions may
-    merge whatever their types: the model chooses `type`, and gave exclusions
-    both `invariant` and `boundary` in one run, so requiring a match there would
-    stop an exclusion stated twice from merging.
+    A scope exclusion absorbed into any other obligation would lose
+    `satisfied_by_absence` and its code-only evidence, and be owed tests and
+    judged as work to do again. Since DR-437 a scope exclusion is exactly the
+    `scope_exclusion` type (the `Obligation` model enforces it), so the type
+    match covers that case too. Before, exclusions came typed `invariant` or
+    `boundary` at the model's choice, and this guard keyed them on
+    `satisfied_by_absence` instead.
     """
-    if left.satisfied_by_absence != right.satisfied_by_absence:
-        return False
-    if left.satisfied_by_absence:
-        return True
     return left.type is right.type
 
 
@@ -243,8 +230,8 @@ def _pairs(
       farther apart than the threshold are not asked (#259).
 
     Both are optional and default off, so a caller that wants the complete sweep
-    gets it. `link_duplicate_obligations` is where the product's defaults are
-    applied.
+    gets it. The pipeline applies the product's defaults through
+    `link_synthesized_obligations`.
     """
     # Ordered by the DISTANCE between the two obligations, not by the first of
     # them: (0,1),(1,2),(2,3)… then (0,2),(1,3)… and so on.
@@ -308,18 +295,6 @@ def _embed(obligations: Sequence[Obligation], client: ModelClient) -> dict[str, 
         subjects=CallSubjects.of(obligations=[obligation.id for obligation in obligations]),
     )
     return {obligation.id: vector for obligation, vector in zip(obligations, vectors)}
-
-
-def _requirement_sources(decomposition: Decomposition) -> dict[str, str]:
-    """Each obligation's source label on the per-requirement path."""
-    owner: dict[str, str] = {}
-    for disposition in decomposition.requirement_map.dispositions:
-        for obligation_id in disposition.obligation_ids:
-            owner.setdefault(obligation_id, disposition.requirement_id)
-    return {
-        obligation.id: f"requirement {owner.get(obligation.id, 'unknown')}"
-        for obligation in decomposition.obligations
-    }
 
 
 def _claim_sources(obligations: Sequence[Obligation]) -> dict[str, str]:
@@ -464,65 +439,6 @@ def _merged_obligations(
     return merged
 
 
-def _relinked_map(requirement_map: RequirementMap, survivor_of: dict[str, str]) -> RequirementMap:
-    """The same map, with every disposition pointing at surviving obligations.
-
-    This is where the many-to-one link becomes real: two requirements that
-    stated one requirement now name the same obligation id, which is itself the
-    record that a merge happened (DR-202 decision 2). No disposition loses its
-    last obligation, because a cluster always keeps one member.
-    """
-    dispositions: list[RequirementDisposition] = []
-    for disposition in requirement_map.dispositions:
-        relinked: list[str] = []
-        for obligation_id in disposition.obligation_ids:
-            survivor = survivor_of.get(obligation_id, obligation_id)
-            if survivor not in relinked:
-                relinked.append(survivor)
-        dispositions.append(disposition.model_copy(update={"obligation_ids": relinked}))
-    return requirement_map.model_copy(update={"dispositions": dispositions})
-
-
-def link_duplicate_obligations(
-    decomposition: Decomposition,
-    client: ModelClient,
-    unusable_answers: UnusableAnswerLog | None = None,
-    pair_batch_size: int = DEFAULT_LINK_PAIR_BATCH_SIZE,
-    distance_threshold: float | None = None,
-    prior: LedgerEntry | None = None,
-) -> Decomposition:
-    """Link the obligations that state the same requirement.
-
-    Sweeps the admissible pairs, in batches, and merges only cliques the model
-    confirmed outright. Returns the input unchanged when there is nothing to
-    compare — fewer than two obligations means no call is made at all.
-
-    `distance_threshold` turns on #259's prefilter and defaults to **off**, so
-    calling this directly gives the complete sweep. The product default lives in
-    `RunConfig.link_distance_threshold` and reaches here through the pipeline,
-    the same way the batch sizes do.
-    """
-    linked = _link(
-        decomposition.obligations,
-        _requirement_sources(decomposition),
-        client,
-        unusable_answers,
-        pair_batch_size,
-        distance_threshold,
-        prior,
-    )
-    if linked is None:
-        return decomposition
-    obligations, survivor_of, decisions = linked
-    return decomposition.model_copy(
-        update={
-            "obligations": obligations,
-            "requirement_map": _relinked_map(decomposition.requirement_map, survivor_of),
-            "merge_decisions": decisions,
-        }
-    )
-
-
 @dataclass(frozen=True)
 class Linked:
     """Synthesized obligations after linking, and the merge decisions behind them."""
@@ -542,8 +458,7 @@ def link_synthesized_obligations(
     """Link synthesized obligations that state the same requirement (#449).
 
     The residual de-duplication of `docs/decomposition-redesign.md` §5 step 8.
-    The same sweep as the per-requirement path, with each obligation labelled by
-    the claims it cites rather than by a requirement. A merge keeps the union of
+    Each obligation is labelled by the claims it cites. A merge keeps the union of
     the cluster's claims, so a claim cited only by an absorbed obligation is
     still cited afterwards.
 
@@ -575,7 +490,7 @@ def _link(
     distance_threshold: float | None,
     prior: LedgerEntry | None,
 ) -> tuple[list[Obligation], dict[str, str], list[MergeDecision]] | None:
-    """The sweep both paths share. `None` when there is nothing to change."""
+    """The sweep itself. `None` when there is nothing to change."""
     if len(obligations) < 2:
         return None
 

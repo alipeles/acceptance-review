@@ -151,7 +151,7 @@ def test_each_stage_is_accounted_for_separately_and_in_a_stable_order():
 def test_stages_are_reported_in_the_order_the_pipeline_runs_them():
     """Not alphabetically: the table is read as the review proceeds.
 
-    Alphabetical put `coverage classification` above `decompose` and split the
+    Alphabetical put `coverage classification` above decomposition and split the
     evidence stages apart, so a reader had to reassemble the sequence
     themselves. The calls are fed in deliberately jumbled order here, because an
     incremental re-run issues its live calls in a different sequence from the run
@@ -161,7 +161,7 @@ def test_stages_are_reported_in_the_order_the_pipeline_runs_them():
         [
             _call("declaration comparison", SERVED_FROM_PROVIDER),
             _call("coverage classification", SERVED_FROM_PROVIDER),
-            _call("decompose", SERVED_FROM_PROVIDER),
+            _call("synthesis", SERVED_FROM_PROVIDER),
             _call("test recommendation", SERVED_FROM_PROVIDER),
             _call("defect-to-test pair mapping", SERVED_FROM_PROVIDER),
             _call("obligation linking", SERVED_FROM_PROVIDER),
@@ -170,7 +170,7 @@ def test_stages_are_reported_in_the_order_the_pipeline_runs_them():
     )
 
     assert [stage.stage for stage in usage.stages] == [
-        "decompose",
+        "synthesis",
         "obligation linking",
         "defect enumeration",
         "defect-to-test pair mapping",
@@ -191,11 +191,11 @@ def test_a_stage_the_order_does_not_name_is_reported_last_rather_than_dropped():
     usage = summarize(
         [
             _call("a brand new stage", SERVED_FROM_PROVIDER, prompt_tokens=5),
-            _call("decompose", SERVED_FROM_PROVIDER, prompt_tokens=7),
+            _call("synthesis", SERVED_FROM_PROVIDER, prompt_tokens=7),
         ]
     )
 
-    assert [stage.stage for stage in usage.stages] == ["decompose", "a brand new stage"]
+    assert [stage.stage for stage in usage.stages] == ["synthesis", "a brand new stage"]
     assert usage.stages[1].prompt_tokens == 5
 
 
@@ -220,15 +220,11 @@ def test_every_pipeline_stage_appears_in_the_reported_order():
     from acceptance.mutation.verification import _MATCH_STAGE as VERIFICATION
     from acceptance.requirement.claims import UNIT_STAGE
     from acceptance.requirement.linking import _STAGE as LINKING
-    from acceptance.requirement.obligations import _STAGE as DECOMPOSE
-    from acceptance.requirement.summary import SUMMARY_STAGE
     from acceptance.requirement.synthesis import SYNTHESIS_STAGE
 
     declared = {
         UNIT_STAGE,
         SYNTHESIS_STAGE,
-        DECOMPOSE,
-        SUMMARY_STAGE,
         LINKING,
         OPEN_QUESTIONS,
         ENUMERATION,

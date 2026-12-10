@@ -17,12 +17,12 @@ unmatched and correctly costs precision.
 This is benchmark *measurement* infrastructure — it runs against known ground
 truth, not in the product's own review path.
 
-One exception, and it is why `stage` is a parameter rather than a constant here:
-`requirement/carry.py` reuses this function to match a reworded requirement to
-the prior run's wording. That call is part of a review, so its spend has to be
-attributed like any other (#264), and only the caller knows which stage it
-belongs to. A benchmark caller passes nothing and stays out of the review's
-per-stage footer, which is where it belongs.
+`stage` is a parameter rather than a constant because a review once reused this
+function, to match a reworded requirement to the prior run's wording on a
+continued run (`requirement/carry.py`, removed at #466). Such a call is part of
+a review, so its spend has to be attributed like any other (#264), and only the
+caller knows which stage it belongs to. A benchmark caller passes nothing and
+stays out of the review's per-stage footer, which is where it belongs.
 """
 
 from __future__ import annotations

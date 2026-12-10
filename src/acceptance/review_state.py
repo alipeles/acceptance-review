@@ -69,55 +69,19 @@ __all__ = [
 
 
 class ObligationType(str, Enum):
-    """§7.3 obligation types.
+    """§7.3 obligation types: the four of `docs/DR-437-obligation-types.md`.
 
-    `TEST_DEMAND` is the one addition to the spec's original nine, and it exists
-    because the distinction it carries was previously expressible only in free
-    text (#232, DR-232). A mandate saying "a test asserts that X" demands a
-    different thing from one saying "X": code that already does X, with nobody
-    having written the test, satisfies the second and violates the first.
-
-    With no type for it, derivation encoded the difference in the description or
-    lost it — and it lost it, repeatedly and unstably, which made an acceptance
-    criterion indistinguishable from the behavior it tests. Every consumer then
-    had to recover the distinction by reading English. Typing it is what lets
-    linking refuse the merge structurally rather than being asked to notice it.
+    Synthesis assigns one to every obligation it builds from claims (#437). They
+    replaced the ten per-requirement types (functional, boundary, ... test
+    demand) when the per-requirement path was removed (#466). What evidence each
+    type is owed is a rule the code applies from the type (`synthesis._EVIDENCE`);
+    the model is not asked for it.
     """
 
-    FUNCTIONAL = "functional"
-    BOUNDARY = "boundary"
-    ERROR_HANDLING = "error_handling"
-    INVARIANT = "invariant"
-    REGRESSION = "regression"
-    COMPATIBILITY = "compatibility"
-    EXPLANATION_OBSERVABILITY = "explanation_observability"
-    DOCS_CONFIG = "docs_config"
-    HUMAN_REVIEW = "human_review"
-    TEST_DEMAND = "test_demand"
-
-    # The four types synthesis assigns (#437, `docs/DR-437-obligation-types.md`).
-    # They replace the ten above, which the per-requirement path still produces
-    # until the issue that switches the pipeline over to synthesis deletes them.
     REQUESTED_BEHAVIOR = "requested_behavior"
     CONSTRAINT = "constraint"
     SCOPE_EXCLUSION = "scope_exclusion"
     TEST_DELIVERABLE = "test_deliverable"
-
-    @property
-    def synthesized(self) -> bool:
-        """One of the four types synthesis assigns."""
-        return self in SYNTHESIS_TYPES
-
-
-#: The types an obligation built from claims may carry (#437).
-SYNTHESIS_TYPES = frozenset(
-    {
-        ObligationType.REQUESTED_BEHAVIOR,
-        ObligationType.CONSTRAINT,
-        ObligationType.SCOPE_EXCLUSION,
-        ObligationType.TEST_DELIVERABLE,
-    }
-)
 
 
 class DefectType(str, Enum):
@@ -233,7 +197,6 @@ class DefectSet(_Model):
     # The obligation's own text, as the identity a later run matches on. Not the
     # id: obligation ids are model-chosen and move when a requirement is
     # reworded, so keying on one would carry a set onto a different obligation.
-    # Same reason `RequirementDerivation` keys on requirement text.
     obligation_text: str = ""
     # What this set is valid under: the determinism controls, the stage-logic
     # version, this obligation's text, and `region_digests` below.
@@ -926,8 +889,8 @@ class Obligation(_Model):
     observable_behavior: str
     source_spans: list[TextSpan] = Field(default_factory=list)
     # The claims that support this obligation (#436). Filled by synthesis (#437);
-    # obligations from the per-requirement path leave it empty and cite their
-    # text through `source_spans` instead.
+    # an obligation derived from a resolved open question leaves it empty and
+    # cites its text through `source_spans` instead.
     claims: list[Reference] = Field(default_factory=list)
     # Where the obligation's authority comes from (`docs/decomposition-redesign.md`
     # §2). Synthesis sets `stated`; the clarification issue (#442) adds the two
@@ -946,19 +909,15 @@ class Obligation(_Model):
         return value
 
     @model_validator(mode="after")
-    def _synthesized_obligation_is_supported(self) -> Obligation:
-        """An obligation built from claims cites at least one, and a scope
-        exclusion is exactly the obligation satisfied by work not done.
+    def _scope_exclusion_is_satisfied_by_absence(self) -> Obligation:
+        """A scope exclusion is exactly the obligation satisfied by work not done.
 
-        Keyed on the type because the per-requirement path still produces
-        obligations with no claims, under the old ten types. Once the switch-over
-        deletes those, this is the rule for every obligation (#437).
+        That a synthesized obligation cites at least one claim is checked where
+        synthesis builds it (`synthesis.py`), not here: an obligation derived
+        from a resolved open question (`coverage/open_questions.py`) traces to
+        the question's source spans and cites no claim (#466).
         """
-        if self.type.synthesized and not self.claims:
-            raise ValueError(f"obligation {self.id!r} cites no claim")
-        if self.type.synthesized and (
-            (self.type is ObligationType.SCOPE_EXCLUSION) != self.satisfied_by_absence
-        ):
+        if (self.type is ObligationType.SCOPE_EXCLUSION) != self.satisfied_by_absence:
             raise ValueError(
                 f"obligation {self.id!r}: a scope exclusion, and only a scope "
                 "exclusion, is satisfied by absence"
@@ -990,8 +949,8 @@ class Obligation(_Model):
     # would otherwise be measured on (#266).
     required_evidence: RequiredEvidence = RequiredEvidence.CODE_AND_TESTS
     # Why fewer than both kinds are required. Empty when both are, and required
-    # to be non-empty otherwise — see `requirement/obligations.py`, which drops
-    # a reasonless narrowing back to CODE_AND_TESTS. This is the whole of what
+    # to be non-empty otherwise — synthesis sets both from the obligation's type
+    # (`requirement/synthesis.py::_EVIDENCE`). This is the whole of what
     # makes the narrowing auditable: a reader who thinks a test IS owed here
     # needs a specific sentence to disagree with, and "no reason given" is
     # indistinguishable from the model skipping the question.
@@ -1548,9 +1507,9 @@ class Review(_Model):
     # moves while this is only being *recorded* has some other cause.
     #
     # An obligation with no entry at all is different from one with an empty
-    # entry, and both occur: a `test_demand` obligation is excluded from
-    # enumeration entirely (DR-313 decision 2, because the enumerator may not
-    # see tests and such an obligation is about a test), while an obligation
+    # entry, and both occur: only a `requested_behavior` obligation is
+    # enumerated (DR-437; a `test_deliverable` is about a test, which the
+    # enumerator may not see, DR-313 decision 2), while an obligation
     # with no plausible static defect gets an entry whose `reason` says so.
     defect_sets: list[DefectSet] = Field(default_factory=list)
     # One entry per (defect, test) pair the stage judged, and one per pair the
