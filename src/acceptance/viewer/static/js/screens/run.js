@@ -8,6 +8,7 @@
 import { getJSON } from '../api.js';
 import { h } from '../dom.js';
 import { kind, legend } from '../kinds.js';
+import { keepCurrent } from '../poll.js';
 import { EXPLAIN, grouped, screen as format } from './run-format.js';
 
 // Step number, step, given → produced, timeline, wall time, calls, tokens, spend.
@@ -84,12 +85,15 @@ function axisHead(ax) {
 
 function barCell(row) {
   if (!row.bar) return h('span', { class: 'run-track' });
-  const label = `${kind(row.work).label}, ${row.wall} on the clock`;
+  const label = row.current
+    ? `${kind(row.work).label}, running for ${row.wall} so far`
+    : `${kind(row.work).label}, ${row.wall} on the clock`;
   return h(
     'span',
     { class: 'run-track', role: 'img', 'aria-label': label },
     h('span', {
       class: `run-bar kind-${row.work}`,
+      'data-open': row.current ? true : undefined,
       style: { left: `${row.bar.left}%`, width: `${row.bar.width}%` },
     }),
   );
@@ -105,14 +109,19 @@ function stageRow(row) {
   const classes = ['table-row', 'run-row'];
   if (row.skipped) classes.push('is-skipped');
   if (row.failed) classes.push('is-failed');
+  if (row.current) classes.push('is-current');
+  if (row.upcoming) classes.push('is-upcoming');
+  // A step still to come has nothing to open, so it is not a link.
   return h(
-    'a',
+    row.href ? 'a' : 'div',
     {
       class: classes.join(' '),
       role: 'row',
-      href: row.href,
-      'data-link': true,
+      href: row.href || undefined,
+      'data-link': row.href ? true : undefined,
       'data-stage': row.name,
+      'data-state': row.current ? 'running' : row.upcoming ? 'upcoming' : undefined,
+      'data-calls-so-far': row.current ? String(row.callsSoFar) : undefined,
       style: { gridTemplateColumns: COLUMNS },
     },
     h('span', { class: 'mono cell-sub' }, String(row.n)),
@@ -174,10 +183,34 @@ function untimedTable(timeline) {
     h('div', { role: 'table', style: { minWidth: '820px' } }, headRow, body));
 }
 
+let generation = 0;
+
 export async function renderRun(screen, params) {
-  const view = await getJSON(`/api/runs/${encodeURIComponent(params.id)}`);
-  const { header, timeline } = format(view);
-  document.title = `${header.crumb} · acceptance`;
+  const mine = ++generation;
+  const path = location.pathname;
+  const read = () => getJSON(`/api/runs/${encodeURIComponent(params.id)}`);
+  const first = draw(screen, await read());
+  // A run still going is read again until it ends (poll.js, #463). Not
+  // awaited by the shell, so the screen is drawn at once.
+  keepCurrent({
+    first,
+    read,
+    draw: (view) => draw(screen, view),
+    watched: (drawn) => drawn.watched,
+    still: () => mine === generation && location.pathname === path,
+  });
+}
+
+function draw(screen, view) {
+  const nodes = document.createDocumentFragment();
+  const drawn = format(view);
+  build(nodes, drawn);
+  screen.replaceChildren(nodes);
+  return drawn;
+}
+
+function build(screen, { header, timeline }) {
+  document.title = `${header.running ? 'running · ' : ''}${header.crumb} · acceptance`;
 
   screen.append(head(header));
   // The way into the Compare screen (#464), for every run.

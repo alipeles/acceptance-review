@@ -98,6 +98,7 @@ from acceptance.stage_outputs import (
     SynthesisOutput,
 )
 from acceptance.supplied_ids import UnusableAnswerLog
+from acceptance.ui_address import run_address
 
 
 class CliError(Exception):
@@ -598,6 +599,18 @@ def _report_failed_run(runs: RunStore, run_id: str) -> None:
         return
     print(f"run {run_id} (failed; its record is in {runs.path_for(run_id)})", file=sys.stderr)
     _report_usage(runs, run_id)
+
+
+def _announce_viewer(run_id: str) -> None:
+    """When `acceptance ui` is running here, say on stderr where to watch this run (#463).
+
+    Reads one small file the viewer leaves (`ui_address`); sends nothing to the
+    viewer and never waits on it. stderr, like the run id, so stdout stays
+    byte-identical between two runs over the same input.
+    """
+    address = run_address(run_id)
+    if address is not None:
+        print(f"run {run_id}: watch it at {address}", file=sys.stderr)
 
 
 def _report_run(run_id: str, continued_from: str | None, result: DecomposeResult) -> None:
@@ -1306,6 +1319,7 @@ def main(argv: list[str] | None = None) -> int:
         warn_missing_keys(client)
         runs = RunStore()
         run_id = new_run_id()
+        _announce_viewer(run_id)
         try:
             review = run_check(
                 args.task,
@@ -1384,6 +1398,7 @@ def main(argv: list[str] | None = None) -> int:
         warn_missing_keys(client)
         runs = RunStore()
         run_id = new_run_id()
+        _announce_viewer(run_id)
         try:
             result, unusable, run_id = run_decompose(
                 args.task, config, args.continue_from, client=client, runs=runs, run_id=run_id

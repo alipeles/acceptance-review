@@ -15,6 +15,39 @@ export const FILTERS = [
   { id: 'failed', label: 'Failed', test: (entry) => entry.run.status === 'failed' },
 ];
 
+// A run's status as it stands now: the read layer's `status`, which is the
+// stored one except that a run stored as running whose process is gone is
+// `interrupted` (#463). An entry from before that field falls back to the
+// stored status.
+export function status(entry) {
+  return entry.status || entry.run.status;
+}
+
+export function isRunning(entry) {
+  return status(entry) === 'running';
+}
+
+// True while the run is going and its process is known to be alive, so the
+// screen keeps reading it again. A run stored as running whose process
+// cannot be checked (one recorded before process ids were, or on another
+// machine) is not watched: it would be read again for ever.
+export function isWatched(entry) {
+  return isRunning(entry) && entry.process_alive === true;
+}
+
+// Seconds from a stored ISO time to `now` (a Date or milliseconds). Python
+// writes six digits of fraction, which `Date` does not promise to read, so
+// the fraction is taken apart here, as run-format.js's `instant` does; the
+// elapsed time and the time axis then agree.
+export function since(iso, now = new Date()) {
+  const match = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)$/.exec(iso || '');
+  if (!match) return null;
+  const whole = Date.parse(`${match[1]}${match[3] || 'Z'}`);
+  if (Number.isNaN(whole)) return null;
+  const when = whole + (match[2] ? Number(`0.${match[2]}`) * 1000 : 0);
+  return Math.max(0, (Number(now) - when) / 1000);
+}
+
 export function filterCounts(entries) {
   const counts = {};
   for (const f of FILTERS) counts[f.id] = entries.filter(f.test).length;
@@ -81,6 +114,20 @@ const VERDICT_TONES = {
 export function result(entry) {
   const run = entry.run;
   const text = entry.result;
+  const now = status(entry);
+  if (now === 'running') {
+    if (entry.process_alive === null && run.pid !== undefined && run.pid !== null) {
+      return { text, tone: 'running', detail: 'Started on another machine; cannot tell if it is still going' };
+    }
+    if (entry.process_alive === null || entry.process_alive === undefined) {
+      return { text, tone: 'running', detail: 'Still going, or ended without a record' };
+    }
+    return { text, tone: 'running', detail: entry.stage ? `In ${entry.stage}` : 'Starting' };
+  }
+  if (now === 'interrupted' && run.status === 'running') {
+    const where = entry.stage ? `Interrupted in ${entry.stage}` : 'Interrupted before its first step';
+    return { text, tone: 'fail', detail: `${where}: its process ended without recording an end` };
+  }
   if (run.status === 'failed') {
     const where = run.error && run.error.stage
       ? `Stopped at ${run.error.stage}`
@@ -92,7 +139,6 @@ export function result(entry) {
     const where = run.error && run.error.stage ? `Interrupted at ${run.error.stage}` : 'Interrupted';
     return { text, tone: 'fail', detail: where };
   }
-  if (run.status === 'running') return { text, tone: 'plain', detail: 'Still going, or ended without a record' };
   const verdict = run.outcome && run.outcome.verdict;
   if (verdict === 'no_material_gaps') {
     return { text, tone: 'ok', detail: 'at the achievable evidence tier' };
@@ -103,8 +149,9 @@ export function result(entry) {
 
 // { live, replayed, livePct, text } or, for a run recorded before totals
 // existed, { missing: true, text }.
-export function modelCalls(run) {
-  const totals = run.totals;
+export function modelCalls(run, soFar = null) {
+  // A run still going has no stored totals yet; its figures so far stand in.
+  const totals = run.totals || soFar;
   if (!totals) return { missing: true, text: 'not recorded for this run' };
   const live = totals.provider_calls;
   const replayed = totals.replayed_calls;
@@ -136,15 +183,23 @@ export function money(value) {
 // Every cell of one row, as text, in the column order of RUN_COLUMNS.
 export function row(entry, now = new Date()) {
   const run = entry.run;
-  const totals = run.totals;
+  const running = isRunning(entry);
+  // A run still going, or one whose process died, has no stored totals; its
+  // figures as far as it got stand in.
+  const soFar = entry.totals_so_far || null;
+  const totals = run.totals || soFar;
   return {
     started: started(run.started_at, now),
     command: run.command,
     task: task(entry),
     revisions: revisions(run),
     result: result(entry),
-    model_calls: modelCalls(run),
-    time: seconds(entry.wall_seconds),
+    model_calls: modelCalls(run, soFar),
+    // A run whose process is known to be alive: how long it has been going,
+    // at `now`. One that cannot be checked gets no time, rather than one that
+    // grows for ever.
+    time: seconds(running && entry.process_alive === true
+      ? since(run.started_at, now) : entry.wall_seconds),
     spent: money(totals ? totals.run_spend_usd : null),
     evidence_cost: money(totals ? totals.evidence_cost_usd : null),
   };
