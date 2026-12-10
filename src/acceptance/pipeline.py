@@ -459,9 +459,11 @@ def run_review(
         step.produced(parsed_block_count(parsed))
         step.output(parsed)
     # Claims (#436): every unit of the mandate, decided as background or not,
-    # and a verbatim claim from each one that is not.
+    # and a verbatim claim from each one that is not. A continued run carries
+    # the decision about every unit it has already seen and asks only about the
+    # rest (#443); synthesis below always re-runs.
     with log.stage("unit classification") as step:
-        claim_set = build_claims(parsed, client, unusable)
+        claim_set = build_claims(parsed, client, unusable, prior=ledger_prior)
         step.given(len(claim_set.units))
         step.produced(len(claim_set.claims))
         step.output(claim_set)
@@ -476,9 +478,9 @@ def run_review(
     # claim. `ledger_prior` is a DIFFERENT kind of prior from `prior` above, and
     # the two are deliberately not merged: `prior` is a stored Review, selected by
     # git ancestry, carrying JUDGEMENTS; `ledger_prior` is a ledger entry named by
-    # the operator. Since #449 it carries merge decisions, defect sets and pair
-    # verdicts, each keyed on content, and no longer the obligation set (#443
-    # rebuilds that carry over claims).
+    # the operator. It carries unit decisions (above, #443), merge decisions,
+    # defect sets and pair verdicts, each keyed on content — never the
+    # obligation set, which synthesis rebuilds from the claims every run.
     with log.stage("obligation linking") as step:
         step.given(len(synthesis.obligations))
         linked = link_synthesized_obligations(

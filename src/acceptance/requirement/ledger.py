@@ -8,8 +8,11 @@ to read.
 
 It used to hold each requirement's obligations as well, so a continued run
 could carry the decomposition of every requirement whose text was unchanged.
-That per-requirement carry left with the per-requirement path (#466); #443
-rebuilds carry over claims.
+That per-requirement carry left with the per-requirement path (#466). Since
+#443 it holds the run's claims instead — each unit of the mandate and the
+decision about it — so a continued run asks only about the units it has not
+seen, and the obligation set the run ended with, so the next run can report
+what changed. Synthesis is never carried; it re-runs over the claims.
 
 **Why a ledger and not the review store.** `ReviewStore` writes one file per
 reviewed revision and overwrites it in place, and an uncommitted run stores under
@@ -46,6 +49,7 @@ from pydantic import Field
 
 from acceptance.model_base import PersistableModel
 from acceptance.review_state import (
+    ClaimSet,
     DefectSet,
     Obligation,
     PairVerdict,
@@ -122,6 +126,19 @@ class LedgerEntry(PersistableModel):
     # obligation id, so rewording a requirement moves every id beneath it and a
     # position-keyed carry would hand a verdict to the wrong pair.
     pair_verdicts: list[PairVerdict] = Field(default_factory=list)
+    # The run's claims, every unit and its decision included, so `--continue`
+    # carries each unit's decision instead of asking again (#443). `None` on an
+    # entry written before #443, which reads as "nothing to carry": every unit
+    # is asked about, the conservative direction the fields above take.
+    claim_set: ClaimSet | None = None
+    # `claims.py::unit_carry_key` as it stood when those decisions were made. A
+    # different key today — another model, seed, prompt or stage logic — carries
+    # none of them.
+    claim_carry_key: str = ""
+    # The obligation set the run ended with, after linking, so a later run can
+    # report what it added, removed or reworded since this one (#443). Read
+    # with `claim_set`, because an obligation cites claims by this run's ids.
+    obligations: list[Obligation] = Field(default_factory=list)
 
     def decisions_by_pair(self) -> dict[tuple[str, str], bool]:
         """Every merge decision this run holds, keyed by fingerprint pair."""

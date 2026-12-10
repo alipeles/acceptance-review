@@ -37,6 +37,7 @@ from acceptance.evidence.discovery import TestDiscoveryResult
 from acceptance.model_base import PersistableModel
 from acceptance.mutation.attempt import MutationAttempt
 from acceptance.mutation.baseline import SetAsideTest
+from acceptance.requirement.changes import ObligationChanges
 from acceptance.requirement.ledger import MergeDecision
 from acceptance.requirement.task_file import ParsedTaskFile
 from acceptance.review_state import (
@@ -167,6 +168,9 @@ class ResultStorageOutput(PersistableModel):
     review_path: str | None = None
     # The ledger entry written, named by its run id; None when none was.
     ledger_run_id: str | None = None
+    # What the obligation set added, removed or reworded since the continued
+    # run (#443); None when no run was continued or it recorded no claims.
+    obligation_changes: ObligationChanges | None = None
 
 
 # The model each step's output file parses back into.

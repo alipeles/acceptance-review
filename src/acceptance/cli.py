@@ -55,7 +55,8 @@ from acceptance.pipeline import parsed_block_count, run_review
 from acceptance.recommendation import lookup as lookup_recommendation
 from acceptance.recommendation import render as render_recommendation
 from acceptance.report import render_report
-from acceptance.requirement.claims import build_claims
+from acceptance.requirement.changes import ObligationChanges, changes_since, render_changes
+from acceptance.requirement.claims import build_claims, unit_carry_key
 from acceptance.requirement.ledger import LedgerEntry, LedgerStore, MergeDecision, new_run_id
 from acceptance.requirement.linking import link_synthesized_obligations
 from acceptance.requirement.synthesis import synthesize
@@ -381,10 +382,12 @@ def _check(
         recorder.save(REVIEW_FILE, ReviewStore.serialize(review))
         written = 1
         ledger_run_id = None
+        claim_set = review.claim_set if review.claim_set is not None else ClaimSet()
         if ledger is not None and sink:
             merge_decisions, defect_sets, pair_verdicts = sink[0]
-            # No per-requirement derivations since #449: synthesis is not carried
-            # (#443 rebuilds carry over claims). What carries is keyed on content.
+            # Synthesis is never carried; the claims are (#443), and so is every
+            # judgement keyed on content. The obligation set is kept so the next
+            # run can report what changed.
             ledger.write(
                 LedgerEntry(
                     run_id=run_id,
@@ -393,12 +396,21 @@ def _check(
                     merge_decisions=list(merge_decisions),
                     defect_sets=list(defect_sets),
                     pair_verdicts=list(pair_verdicts),
+                    claim_set=claim_set,
+                    claim_carry_key=unit_carry_key(client),
+                    obligations=list(review.obligation_map),
                 )
             )
             written += 1
             ledger_run_id = run_id
         step.produced(written)
-        step.output(ResultStorageOutput(review_path=str(review_path), ledger_run_id=ledger_run_id))
+        step.output(
+            ResultStorageOutput(
+                review_path=str(review_path),
+                ledger_run_id=ledger_run_id,
+                obligation_changes=changes_since(ledger_prior, claim_set, review.obligation_map),
+            )
+        )
     return review
 
 
@@ -439,6 +451,9 @@ class DecomposeResult(PersistableModel):
     obligations: list[Obligation] = Field(default_factory=list)
     uncited_claims: list[UncitedClaim] = Field(default_factory=list)
     merge_decisions: list[MergeDecision] = Field(default_factory=list)
+    # What `obligations` added, removed or reworded since the continued run
+    # (#443). None when no run was continued, or it recorded no claims.
+    changes: ObligationChanges | None = None
 
 
 def run_decompose(
@@ -456,10 +471,11 @@ def run_decompose(
     confirms is the set every later stage judges.
 
     Returns this run's identifier alongside the result. Every run mints one and
-    records its merge decisions, so a later run can name it with `--continue`.
-    Since #449 that carries merge decisions only, keyed on obligation content;
-    the obligation set itself is re-synthesized every run until #443. Naming an
-    unknown run is not an error: carry defaults to fresh.
+    records its claims, obligations and merge decisions, so a later run can name
+    it with `--continue`. That carries each unit's decision (#443) and the merge
+    decisions, keyed on content; synthesis re-runs every time, and the result
+    lists what the obligation set added, removed or reworded since the continued
+    run. Naming an unknown run is not an error: carry defaults to fresh.
 
     With `runs`, the run writes its record there as it goes, as `run_check`'s
     does (#452). `run_id` is accepted so the caller can find that record when
@@ -525,7 +541,9 @@ def _decompose(
     # could not be reconciled, so nothing was merged" (#144).
     unusable = UnusableAnswerLog()
     with log.stage("unit classification") as step:
-        claim_set = build_claims(parsed, client, unusable)
+        # A continued run carries the decision about every unit it has already
+        # seen and asks only about the rest (#443).
+        claim_set = build_claims(parsed, client, unusable, prior=prior)
         step.given(len(claim_set.units))
         step.produced(len(claim_set.claims))
         step.output(claim_set)
@@ -554,6 +572,7 @@ def _decompose(
         obligations=linked.obligations,
         uncited_claims=synthesis.uncited,
         merge_decisions=linked.merge_decisions,
+        changes=changes_since(prior, claim_set, linked.obligations),
     )
     with log.stage("result storage") as step:
         step.reading("input reading", "unit classification", "synthesis", "obligation linking")
@@ -563,12 +582,15 @@ def _decompose(
                 parent_run_id=continue_from,
                 task_digest=task_digest(text),
                 merge_decisions=list(linked.merge_decisions),
+                claim_set=claim_set,
+                claim_carry_key=unit_carry_key(client),
+                obligations=list(linked.obligations),
             )
         )
         # Kept per run, as `check` keeps its review (#455).
         recorder.save(DECOMPOSE_RESULT_FILE, canonical_json(result.to_dict()) + "\n")
         step.produced(1)
-        step.output(ResultStorageOutput(ledger_run_id=run_id))
+        step.output(ResultStorageOutput(ledger_run_id=run_id, obligation_changes=result.changes))
     return result, unusable
 
 
@@ -598,11 +620,32 @@ def _report_failed_run(runs: RunStore, run_id: str) -> None:
     _report_usage(runs, run_id)
 
 
+_NOTHING_COMPARED = (
+    "the continued run was not found or recorded no claims, "
+    "so no claims were carried and no obligations compared"
+)
+
+
+def _report_obligation_changes(changes: ObligationChanges | None) -> None:
+    """`check`'s list of what the obligation set changed since the continued run.
+
+    On stderr, beside the run id, because the §16 report on stdout is rendered
+    from the stored review alone and the comparison is between two runs, not
+    part of reviewing this change (#443).
+    """
+    if changes is None:
+        print(f"  {_NOTHING_COMPARED}", file=sys.stderr)
+        return
+    print(render_changes(changes), end="", file=sys.stderr)
+
+
 def _report_run(run_id: str, continued_from: str | None, result: DecomposeResult) -> None:
     """What this run was, on stderr: its id and what it merged."""
     print(f"run {run_id}", file=sys.stderr)
     if continued_from:
         print(f"  continuing {continued_from}", file=sys.stderr)
+        if result.changes is None:
+            print(f"  {_NOTHING_COMPARED}", file=sys.stderr)
     print(
         f"  obligations: {len(result.synthesized)} synthesized, "
         f"{len(result.obligations)} after linking",
@@ -681,6 +724,10 @@ def render_synthesis(result: DecomposeResult) -> str:
                 )
             )
         lines.append("")
+    # Last, and only on a continued run (#443): what synthesis changed since the
+    # run this one continues, each entry with the claims it cites.
+    if result.changes is not None:
+        lines.append(render_changes(result.changes))
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -965,18 +1012,19 @@ def build_parser() -> argparse.ArgumentParser:
     # Distinct from `--since`, and the two answer different questions. `--since`
     # names a stored REVIEW to build judgements on, selected over git ancestry.
     # `--continue` names a RUN whose recorded judgements to reuse. A review can
-    # want either, both, or neither. It carried each requirement's obligations
-    # until the per-requirement path was removed (#466); #443 rebuilds carry over
-    # claims.
+    # want either, both, or neither. Since #443 it carries claims, and the
+    # obligation set is re-synthesized over them and compared with the
+    # continued run's.
     check.add_argument(
         "--continue",
         dest="continue_from",
         default=None,
         metavar="RUN_ID",
         help=(
-            "Run id to continue: reuse its merge decisions, defect sets and pair "
-            "verdicts where they still apply. Obligations are not carried; they are "
-            "synthesized afresh."
+            "Run id to continue: reuse its claims (asking only about lines it has not "
+            "seen), merge decisions, defect sets and pair verdicts where they still "
+            "apply. Obligations are synthesized afresh, and what they added, removed or "
+            "reworded since that run is listed on stderr."
         ),
     )
     # The execution tier (M8.4) has no flag. Whether running the project's tests
@@ -1028,8 +1076,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="RUN_ID",
         help=(
-            "Run id to continue: reuse its merge decisions where they still apply. "
-            "Obligations are not carried; they are synthesized afresh."
+            "Run id to continue: reuse its claims (asking only about lines it has not "
+            "seen) and its merge decisions where they still apply. Obligations are "
+            "synthesized afresh, and the report lists what they added, removed or "
+            "reworded since that run."
         ),
     )
 
@@ -1276,6 +1326,7 @@ def main(argv: list[str] | None = None) -> int:
         client = config.build_client()
         warn_missing_keys(client)
         runs = RunStore()
+        ledger = LedgerStore()
         run_id = new_run_id()
         try:
             review = run_check(
@@ -1288,7 +1339,7 @@ def main(argv: list[str] | None = None) -> int:
                 client=client,
                 since=args.since,
                 continue_from=args.continue_from,
-                ledger=LedgerStore(),
+                ledger=ledger,
                 run_id=run_id,
                 execution=ExecutionSettings(sandbox=sandbox),
                 runs=runs,
@@ -1324,6 +1375,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run {run_id}", file=sys.stderr)
         if args.continue_from:
             print(f"  continuing {args.continue_from}", file=sys.stderr)
+            _report_obligation_changes(
+                changes_since(
+                    ledger.read_if_present(args.continue_from),
+                    review.claim_set if review.claim_set is not None else ClaimSet(),
+                    review.obligation_map,
+                )
+            )
         print(f"  continue this run with: --continue {run_id}", file=sys.stderr)
         _report_usage(runs, run_id)
         return 0
