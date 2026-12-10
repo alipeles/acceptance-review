@@ -23,6 +23,7 @@ from pathlib import Path
 
 from pydantic import Field
 
+from acceptance import compare_text
 from acceptance.change.diff import extract_change_set, extract_working_tree_change_set
 from acceptance.config import (
     DEFAULT_EMBEDDING_MODEL,
@@ -1161,6 +1162,16 @@ def build_parser() -> argparse.ArgumentParser:
         "defects, its rating, its coverage and what is still needed. With no ID, list the "
         "run's obligations.",
     )
+    focus.add_argument(
+        "--compare",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="OTHER_ID",
+        help="Compare with another run of the same command: whether the inputs match, which "
+        "obligations and ratings changed, and each step's time, calls and spend. With no "
+        "OTHER_ID, list the runs offered, natural pairs first.",
+    )
     shown.add_argument("--json", action="store_true", help="Emit the structure as JSON.")
 
     setter = subparsers.add_parser(
@@ -1287,6 +1298,10 @@ def run_runs_command(args: argparse.Namespace, runs: Runs | None = None) -> int:
             model, text = runs.obligations(args.run_id), render_obligations
         elif args.obligation is not None:
             model, text = runs.obligation(args.run_id, args.obligation), render_obligation
+        elif getattr(args, "compare", None) == "":
+            model, text = runs.compare_choices(args.run_id), compare_text.render_choices
+        elif getattr(args, "compare", None) is not None:
+            model, text = runs.compare(args.run_id, args.compare), compare_text.render
         else:
             model, text = runs.run(args.run_id), render_run
     except (RunNotFound, RunFormatError) as exc:

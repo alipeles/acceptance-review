@@ -214,6 +214,10 @@ function build(screen, { header, timeline }, view) {
   document.title = `${header.running ? 'running · ' : ''}${header.crumb} · acceptance`;
 
   screen.append(head(header));
+  // The way into the Compare screen (#464), for every run.
+  screen.lastChild.querySelector('.run-head-title').append(h('a', {
+    href: `/runs/${encodeURIComponent(view.summary.run.run_id)}/compare`, 'data-link': true, class: 'run-compare-link',
+  }, 'Compare with another run →'));
   screen.lastChild.append(tabBar(view.summary.run, 'pipeline'));
   if (header.error) screen.append(stoppedNotice(header.error));
 

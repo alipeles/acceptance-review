@@ -1431,6 +1431,21 @@ class Runs:
             open_questions=_open_questions(directory),
         )
 
+    def compare(self, run_id: str, other_id: str) -> Any:
+        """Two runs of one command side by side (#464): their inputs, what
+        changed in the obligations and their ratings, and each step's time,
+        calls and spend. Returns `runs_compare.RunComparison`."""
+        from acceptance import runs_compare
+
+        return runs_compare.compare(self, run_id, other_id)
+
+    def compare_choices(self, run_id: str) -> Any:
+        """The runs offered to compare `run_id` with, natural pairs first.
+        Returns `runs_compare.CompareChoices`."""
+        from acceptance import runs_compare
+
+        return runs_compare.choices(self, run_id)
+
     def _follow(self, view: ObligationView, directory: Path) -> ObligationView:
         """`view` with the Obligation screen's chain filled in (#461): each of
         the six steps, the step and calls that produced it, and the stored
