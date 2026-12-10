@@ -67,7 +67,11 @@ def test_the_cli_has_no_way_to_bind_another_host():
     assert vars(args) == {"command": "ui", "port": 9123}
 
 
-def test_serve_prints_the_address_it_listens_on(monkeypatch, capsys):
+def test_serve_prints_the_address_it_listens_on(monkeypatch, capsys, tmp_path):
+    # `serve` leaves its address in `.acceptance/ui.json` while it runs (#463);
+    # kept out of this repository's own.
+    monkeypatch.chdir(tmp_path)
+
     class FakeServer:
         server_address = ("127.0.0.1", 4321)
 

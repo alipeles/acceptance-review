@@ -14,6 +14,7 @@ from acceptance.runs import (
     CallRecord,
     ObligationView,
     RunList,
+    RunProgress,
     RunView,
     StageDetail,
     StageView,
@@ -53,13 +54,15 @@ def render_run_list(listing: RunList) -> str:
         result = entry.result
         if run.error is not None and run.error.stage:
             result += f" in {run.error.stage}"
+        elif entry.stage:
+            result += f" in {entry.stage}"
         rows.append(
             (
                 run.run_id,
                 run.started_at[:19].replace("T", " "),
                 run.command,
                 result,
-                _calls(run.totals),
+                _calls(run.totals or entry.totals_so_far),
                 _seconds(entry.wall_seconds),
                 _money(run.totals.run_spend_usd if run.totals else None),
                 _money(run.totals.evidence_cost_usd if run.totals else None),
@@ -111,6 +114,31 @@ _STAGE_HEADER = (
 )
 
 
+def _progress_lines(progress: RunProgress | None, pid: int | None) -> list[str]:
+    """Where a run that has not ended stands (#463); nothing for one that has."""
+    if progress is None:
+        return []
+    lines = []
+    if progress.status == "running":
+        if progress.process_alive is None:
+            lines.append(
+                "  process:     not checkable (none recorded, or another machine); "
+                "it may have died without recording an end"
+            )
+        if progress.current is not None:
+            current = progress.current
+            lines.append(
+                f"  in step:     {current.name} (since {current.started_at}, "
+                f"{current.calls} model calls so far)"
+            )
+        if progress.upcoming:
+            lines.append(f"  to come:     {', '.join(s.name for s in progress.upcoming)}")
+    elif progress.status == "interrupted" and pid is not None and progress.process_alive is False:
+        where = f" in {progress.last_stage}" if progress.last_stage else ""
+        lines.append(f"  interrupted{where}: its process ({pid}) ended without recording an end")
+    return lines
+
+
 def render_run(view: RunView) -> str:
     summary = view.summary
     run = summary.run
@@ -130,6 +158,7 @@ def render_run(view: RunView) -> str:
     if run.error is not None:
         where = f" in {run.error.stage}" if run.error.stage else ""
         lines.append(f"  stopped{where}: {run.error.type}: {run.error.message}")
+    lines += _progress_lines(view.progress, run.pid)
     lines += [
         f"  model calls: {_calls(totals)}",
         f"  tokens:      {totals.prompt_tokens:,} in, {totals.completion_tokens:,} out",

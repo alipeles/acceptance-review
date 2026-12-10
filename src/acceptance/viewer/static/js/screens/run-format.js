@@ -8,7 +8,7 @@
 // before this run (evidence cost less spend). Stored words (the result, a
 // step's name, the reason a step did nothing, an error) are shown as stored.
 
-import { money, result as runResult, revisions, seconds } from './runs-format.js';
+import { money, result as runResult, revisions, seconds, since } from './runs-format.js';
 
 const DASH = '—';
 
@@ -64,7 +64,35 @@ export function startedAt(iso) {
 
 // --- the header ---------------------------------------------------------------
 
-export function header(view) {
+// A run's status as it stands now (#463): the read layer's `progress.status`,
+// which is the stored status except that a run stored as running whose
+// process is gone is `interrupted`.
+export function status(view) {
+  return view.progress ? view.progress.status : view.summary.run.status;
+}
+
+// True while the screen should keep reading the run again: it is going and
+// its process is known to be alive.
+export function isWatched(view) {
+  return status(view) === 'running' && Boolean(view.progress) && view.progress.process_alive === true;
+}
+
+// What the outcome box says for a run still going: the step it is in and how
+// long the run has been going, at `now`.
+function going(view, now) {
+  const progress = view.progress;
+  const run = view.summary.run;
+  if (!progress || progress.process_alive !== true) {
+    return run.pid !== null && run.pid !== undefined
+      ? 'Started on another machine; cannot tell if it is still going'
+      : 'Still going, or ended without a record';
+  }
+  const elapsed = duration(since(run.started_at, now));
+  const step = progress.current ? `In ${progress.current.name}` : 'Between steps';
+  return `${step} · ${elapsed} so far`;
+}
+
+export function header(view, now = Date.now()) {
   const summary = view.summary;
   const run = summary.run;
   const meta = [
@@ -81,8 +109,11 @@ export function header(view) {
   }
   meta.push({ text: `mode ${run.mode}` });
 
-  const shown = runResult({ run, result: summary.result, format_supported: true });
-  const error = stopped(run);
+  const state = status(view);
+  const shown = runResult({ run, result: summary.result, format_supported: true, status: state });
+  const error = stopped(run, view.progress);
+  if (state === 'running') shown.detail = going(view, now);
+  const live = isWatched(view);
   return {
     crumb: `${run.command} ${run.run_id.slice(0, 8)}`,
     title: run.task_path || 'no task file',
@@ -90,12 +121,24 @@ export function header(view) {
     // A run that stopped says where and why once, in `error`, not twice.
     result: { ...shown, detail: error ? '' : shown.detail, rationale: summary.rationale || '' },
     error,
-    totals: totals(summary),
+    running: state === 'running',
+    totals: totals(summary, live ? since(run.started_at, now) : null),
   };
 }
 
 // For a run that did not complete: where it stopped and the error, as stored.
-export function stopped(run) {
+// A run stored as running whose process is gone (#463) stopped in the last
+// step it reached, and recorded no error.
+export function stopped(run, progress = null) {
+  if (run.status === 'running' && progress && progress.status === 'interrupted') {
+    return {
+      stage: progress.last_stage,
+      where: progress.last_stage
+        ? `Interrupted in ${progress.last_stage}`
+        : 'Interrupted before its first step',
+      error: 'Its process ended without recording an end, so no error was recorded.',
+    };
+  }
   if (run.status !== 'failed' && run.status !== 'interrupted') return null;
   const error = run.error;
   const where = error && error.stage
@@ -108,11 +151,17 @@ export function stopped(run) {
   };
 }
 
-export function totals(summary) {
+// `elapsed` is how long a run still going has been going; null otherwise.
+export function totals(summary, elapsed = null) {
   const t = summary.totals;
-  const wall = duration(summary.wall_seconds);
-  let wallSub = 'no live model call in this run';
-  if (t.call_seconds !== null && t.call_seconds !== undefined) {
+  const going = elapsed !== null;
+  const wall = duration(going ? elapsed : summary.wall_seconds);
+  let wallSub = going ? 'so far; the run is still going' : 'no live model call in this run';
+  if (going) {
+    if (t.call_seconds !== null && t.call_seconds !== undefined) {
+      wallSub = `so far; ${duration(t.call_seconds)} inside finished model calls`;
+    }
+  } else if (t.call_seconds !== null && t.call_seconds !== undefined) {
     const inCalls = duration(t.call_seconds);
     wallSub = inCalls === wall
       ? 'all of it inside model calls'
@@ -121,29 +170,30 @@ export function totals(summary) {
   }
   // Evidence cost less spend: what the replayed answers cost when recorded.
   const earlier = t.evidence_cost_usd - t.run_spend_usd;
+  const soFar = going ? ' so far' : '';
   return [
     { key: 'wall', label: 'Wall time', value: wall, sub: wallSub },
     {
       key: 'spent',
-      label: 'Spent this run',
+      label: `Spent this run${soFar}`,
       value: money(t.run_spend_usd),
       sub: `Anthropic ${money(t.anthropic_run_spend_usd)} · other ${money(t.other_run_spend_usd)}`,
     },
     {
       key: 'evidence',
-      label: 'Evidence cost',
+      label: `Evidence cost${soFar}`,
       value: money(t.evidence_cost_usd),
       sub: t.replayed_calls ? `includes ${money(earlier)} recorded earlier` : 'all of it spent this run',
     },
     {
       key: 'calls',
-      label: 'Model calls',
+      label: `Model calls${soFar}`,
       value: count(t.calls),
       sub: `${count(t.provider_calls)} live · ${count(t.replayed_calls)} replayed`,
     },
     {
       key: 'tokens',
-      label: 'Tokens',
+      label: `Tokens${soFar}`,
       value: `${compact(t.prompt_tokens)} in`,
       sub: `${compact(t.completion_tokens)} out`,
     },
@@ -259,16 +309,105 @@ function bar(line, start, span) {
 // { timed: true, axis, rows } for a run with `stages.jsonl`, or
 // { timed: false, why, rows } with one row per call label for a run recorded
 // before steps were timed.
-export function timeline(view) {
+//
+// For a run still going (#463), the finished steps are followed by the step
+// it is in, its bar running to `now`, and the steps still to come, greyed,
+// in order. For a run whose process died, by the step it was in.
+export function timeline(view, now = Date.now()) {
   const runId = view.summary.run.run_id;
   if (view.stages === null || view.stages === undefined) return untimed(view.summary);
   const run = view.summary.run;
+  const watched = isWatched(view);
   const start = instant(run.started_at);
   const ends = view.stages.map((s) => instant(s.line.ended_at)).filter((v) => v !== null);
-  const end = Math.max(instant(run.ended_at) ?? start, ...ends);
+  const end = Math.max(instant(run.ended_at) ?? start, ...ends, ...(watched ? [now] : []));
   const span = start === null ? 0 : (end - start) / 1000;
+  const rows = finishedRows(view, runId, start, span);
+  const progress = view.progress;
+  if (progress && progress.status !== 'completed') {
+    const current = progress.current;
+    if (current) rows.push(currentRow(current, rows.length + 1, runId, progress, start, span, now));
+    if (progress.status === 'running') {
+      for (const step of progress.upcoming) rows.push(upcomingRow(step, rows.length + 1));
+    }
+  }
+  return { timed: true, axis: axis(span), rows };
+}
 
-  const rows = view.stages.map((stage, i) => {
+// The kind of work an unfinished step's bar is drawn as.
+function stepWork(step) {
+  if (step.kind === 'sandboxed tests') return 'sandboxed';
+  if (step.kind !== 'model') return 'local';
+  if (step.usage && step.usage.provider_calls > 0) return 'live';
+  if (step.usage && step.usage.replayed_calls > 0) return 'replayed';
+  return 'local';
+}
+
+function currentRow(step, n, runId, progress, start, span, now) {
+  const usage = step.usage || { provider_calls: 0, replayed_calls: 0 };
+  const going = progress.status === 'running';
+  const live = going && progress.process_alive === true;
+  const from = instant(step.started_at);
+  let shownBar = null;
+  if (live && from !== null && start !== null && span) {
+    const left = Math.min(100, Math.max(0, (100 * (from - start)) / 1000 / span));
+    shownBar = { left, width: Math.max(0, 100 - left) };
+  }
+  const calls = `${count(step.calls)} ${step.calls === 1 ? 'call' : 'calls'} completed so far`;
+  return {
+    n,
+    name: step.name,
+    phase: step.phase || '',
+    // An interrupted step is drawn as a failed one, which adds its status.
+    kind: going ? `${step.kind || 'step'} · running` : step.kind || 'step',
+    work: stepWork(step),
+    io: going ? calls : `interrupted here · ${calls.replace(' so far', '')}`,
+    skipped: false,
+    failed: !going,
+    current: going,
+    upcoming: false,
+    status: going ? 'running' : 'interrupted',
+    // The count of lines in `calls.jsonl` the read layer attributes to it.
+    callsSoFar: step.calls,
+    bar: shownBar,
+    wall: live ? duration(since(step.started_at, now)) : '',
+    wallSub: live ? 'so far' : '',
+    calls: callsText(usage),
+    tokens: usage.provider_calls || usage.replayed_calls
+      ? `${count(usage.prompt_tokens)} / ${count(usage.completion_tokens)}`
+      : '',
+    ...spend(usage),
+    href: `/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(step.name)}`,
+  };
+}
+
+function upcomingRow(step, n) {
+  return {
+    n,
+    name: step.name,
+    phase: step.phase || '',
+    kind: step.kind || '',
+    work: stepWork(step),
+    io: 'not started',
+    skipped: false,
+    failed: false,
+    current: false,
+    upcoming: true,
+    status: 'not started',
+    bar: null,
+    wall: '',
+    wallSub: '',
+    calls: '',
+    tokens: '',
+    spent: '',
+    spentSub: '',
+    // Not a link: a step that has not started has nothing to show.
+    href: null,
+  };
+}
+
+function finishedRows(view, runId, start, span) {
+  return view.stages.map((stage, i) => {
     const line = stage.line;
     const skipped = line.skipped_because || '';
     return {
@@ -292,7 +431,6 @@ export function timeline(view) {
       href: `/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(line.name)}`,
     };
   });
-  return { timed: true, axis: axis(span), rows };
 }
 
 export const UNTIMED_WHY = 'This run was recorded before each step’s start and end were '
@@ -331,6 +469,8 @@ export const EXPLAIN = 'Wall time is how long a step took on the clock. The time
   + 'step sent calls side by side. For a replayed step it is how long the calls took when they '
   + 'were recorded, since a replayed call takes no time in this run.';
 
-export function screen(view) {
-  return { header: header(view), timeline: timeline(view) };
+// `now` (milliseconds) is when the screen is drawn; a parameter so tests are
+// fixed. It matters only for a run still going.
+export function screen(view, now = Date.now()) {
+  return { header: header(view, now), timeline: timeline(view, now), watched: isWatched(view) };
 }

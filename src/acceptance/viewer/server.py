@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from acceptance.runs import Runs
+from acceptance.ui_address import remove_address, write_address
 from acceptance.viewer.api import ApiContext, NotFound, Unreadable, dispatch
 
 if TYPE_CHECKING:  # `importlib.resources.abc` is 3.11+; the floor is 3.10.
@@ -161,12 +162,20 @@ def serve(port: int = DEFAULT_PORT, out=None) -> int:
         print(f"acceptance: error: cannot listen on {HOST}:{port}: {exc}", file=sys.stderr)
         return 1
     host, bound_port = server.server_address[:2]
-    print(f"acceptance ui: http://{host}:{bound_port}/  (read-only; Ctrl-C to stop)", file=out)
+    url = f"http://{host}:{bound_port}/"
+    print(f"acceptance ui: {url}  (read-only; Ctrl-C to stop)", file=out)
     out.flush()
+    # So `check` and `decompose` can print where to watch their run (#463).
+    # The only file the viewer writes, and it is not run data.
+    try:
+        write_address(url)
+    except OSError:
+        pass
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        remove_address()
     return 0
