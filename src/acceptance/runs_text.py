@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+from acceptance import stage_text
 from acceptance.runs import (
     CallDetail,
     CallRecord,
@@ -157,21 +158,9 @@ def _call_line(call: CallRecord) -> str:
 
 
 def render_stage(detail: StageDetail) -> str:
-    lines = [f"run {detail.run_id}, step {detail.name}"]
-    if detail.stage is None:
-        lines.append("  No line for this step in the run record.")
-    else:
-        lines += _table(_STAGE_HEADER, [_stage_row(detail.stage)])
-        if detail.stage.line.reads:
-            lines.append(f"  read the outputs of: {', '.join(detail.stage.line.reads)}")
-    if detail.output is None:
-        lines.append("  output: none saved")
-    else:
-        lines.append("  output:")
-        lines += ["    " + line for line in json.dumps(detail.output.output, indent=2).splitlines()]
-    lines.append(f"  calls: {len(detail.calls)}")
-    lines += [_call_line(call) for call in detail.calls]
-    return "\n".join(lines)
+    """One step, for reading: the same sections, in the same words, as the
+    viewer's Stage screen (`viewer/static/js/screens/stage-format.js`)."""
+    return stage_text.render(detail)
 
 
 def render_call(detail: CallDetail) -> str:

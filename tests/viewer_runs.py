@@ -21,15 +21,47 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
+from acceptance.defects.pair_mapping import PairMappingResult
 from acceptance.llm import SERVED_FROM_PROVIDER, SERVED_FROM_RECORDING
+from acceptance.requirement.task_file import parse_task_file
+from acceptance.review_state import (
+    Claim,
+    ClaimSet,
+    Defect,
+    DefectSet,
+    DefectType,
+    MandateUnit,
+    Obligation,
+    ObligationType,
+    PairJudge,
+    PairVerdict,
+    Reference,
+    TextSpan,
+    UnitDecision,
+    UnjudgedCause,
+    UnjudgedPair,
+)
 from acceptance.run_record import RunError, RunRecord
 from acceptance.runs import StageLine
-from acceptance.stage_outputs import StageOutputFile
+from acceptance.stage_outputs import (
+    OUTPUT_MODELS,
+    DefectEnumerationOutput,
+    HeldBack,
+    InputReadingOutput,
+    LinkingOutput,
+    PriorRunLookupOutput,
+    ResultStorageOutput,
+    StageOutputFile,
+    SynthesisOutput,
+)
 from acceptance.stages import STAGE_BY_NAME, output_file
 from acceptance.usage import summarize
 
@@ -57,6 +89,11 @@ class Calls:
     seconds: float = 0.0
     recorded: float | None = None
     embedding: bool = False
+    # What call `i` was asked about (`CallSubjects`, dumped); None for no subjects.
+    about: Callable[[int], dict[str, Any]] | None = None
+    # How many live calls were in flight at once. Live calls get start and end
+    # times from it, laid out in waves from the step's start.
+    parallel: int = 1
 
 
 @dataclass
@@ -69,6 +106,8 @@ class Step:
     calls: list[Calls] = field(default_factory=list)
     skipped: str | None = None
     status: str = "completed"
+    # What the step handed over, written to `outputs/<step>.json`.
+    output: BaseModel | None = None
 
 
 def _split(total: float, n: int, index: int) -> float | int:
@@ -78,11 +117,12 @@ def _split(total: float, n: int, index: int) -> float | int:
     return total / n
 
 
-def _call_lines(step: Step) -> list[dict[str, Any]]:
+def _call_lines(step: Step, started: datetime | None = None) -> list[dict[str, Any]]:
     lines = []
     for group in step.calls:
         label = group.label or STAGE_BY_NAME[step.name].calls[0]
         recorded = group.recorded if group.recorded is not None else group.seconds
+        each = group.seconds / group.n
         for i in range(group.n):
             usage: dict[str, Any] = {"cost_usd": _split(group.cost, group.n, i)}
             if group.prompt:
@@ -101,11 +141,23 @@ def _call_lines(step: Step) -> list[dict[str, Any]]:
             }
             if not group.embedding:
                 line["controls"] = {"temperature": 0.0}
+            if group.live and started is not None:
+                begin = started + timedelta(seconds=step.start + (i // group.parallel) * each)
+                line["started_at"] = begin.isoformat()
+                line["ended_at"] = (begin + timedelta(seconds=each)).isoformat()
+            if group.about is not None:
+                line["subjects"] = group.about(i)
             lines.append(line)
     return lines
 
 
-def _stage_line(step: Step, started: datetime, calls: list[dict[str, Any]]) -> StageLine:
+def _stage_line(
+    step: Step,
+    started: datetime,
+    calls: list[dict[str, Any]],
+    with_output: list[str] | None = None,
+) -> StageLine:
+    """`with_output` names the earlier steps that saved an output, for `reads`."""
     spec = STAGE_BY_NAME[step.name]
     live = [c["seconds"] for c in calls if c["seconds"] is not None]
     recorded = [c["recorded_seconds"] for c in calls if c["recorded_seconds"] is not None]
@@ -127,8 +179,8 @@ def _stage_line(step: Step, started: datetime, calls: list[dict[str, Any]]) -> S
             "given": counted(step.given, spec.given),
             "produced": counted(step.produced, spec.produces),
             "skipped_because": step.skipped,
-            "output": None,
-            "reads": [],
+            "output": output_file(step.name) if step.output is not None else None,
+            "reads": [r for r in spec.reads if r in (with_output or [])],
         }
     )
 
@@ -148,16 +200,30 @@ def _write(root: Path, run: ScreenRun) -> None:
     started = datetime.fromisoformat(record.started_at)
     calls: list[dict[str, Any]] = []
     lines: list[str] = []
+    with_output: list[str] = []
     for step in run.steps:
-        step_calls = _call_lines(step)
+        step_calls = _call_lines(step, started)
         calls += step_calls
-        lines.append(_stage_line(step, started, step_calls).model_dump_json())
+        lines.append(_stage_line(step, started, step_calls, with_output).model_dump_json())
+        if step.output is not None:
+            _write_output(directory, step.name, step.output)
+            with_output.append(step.name)
     record = record.model_copy(update={"totals": summarize(calls).totals()})
     (directory / "run.json").write_text(record.model_dump_json(indent=2) + "\n")
     (directory / "calls.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
     (directory / "stages.jsonl").write_text("".join(line + "\n" for line in lines))
     if run.rationale is not None:
         _write_verdict(directory, record.outcome["verdict"], run.rationale)
+
+
+def _write_output(directory: Path, name: str, model: BaseModel) -> None:
+    """A step's output in its envelope, checked to parse back into its model."""
+    saved = StageOutputFile(stage=name, output=model.model_dump(mode="json"))
+    if name in OUTPUT_MODELS:
+        saved.parsed()
+    path = directory / output_file(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(saved.model_dump_json() + "\n")
 
 
 def _write_verdict(directory: Path, verdict: str, rationale: str) -> None:
@@ -169,6 +235,119 @@ def _write_verdict(directory: Path, verdict: str, rationale: str) -> None:
     path = directory / output_file("verdict")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(saved) + "\n")
+
+
+# --- step outputs for the Stage screen (#459) ----------------------------------
+
+# The mockup's obligations owed a test, and the one held back from enumeration.
+_SCALE_OBLIGATIONS = (
+    "usage-table-covers-every-measurement-call",
+    "instability-measurement-prints-usage-table",
+    "live-and-replayed-calls-reported-separately",
+    "table-printed-after-measurement-finishes",
+    "anthropic-credits-reported-separately",
+    "usage-table-same-format-as-check",
+    "provider-routing-by-recorded-provider",
+    "no-usage-in-review-state",
+)
+_SCALE_HELD_BACK = "no-change-to-check-or-decompose-output"
+_FIRST_DEFECTS = (
+    "The table is built from the last repeat only, so calls made by earlier repeats are missing.",
+    "Replayed calls are dropped before the table is built.",
+    "The table counts embedding calls under the wrong stage.",
+    "The table is printed before the last repeat's calls are recorded.",
+    "Calls to a provider other than Anthropic are left out of the table.",
+    "A call that failed once and was retried is counted twice.",
+)
+_DEFECT_TYPES = (
+    DefectType.SCOPE_TOO_NARROW,
+    DefectType.MISSING_CASE,
+    DefectType.NOT_WIRED,
+    DefectType.CONDITION_INVERTED,
+    DefectType.QUALIFIER_IGNORED,
+)
+_SCALE_TESTS = tuple(f"tests/test_usage.py::test_case_{n:03d}" for n in range(137))
+
+
+def _scale_defects() -> list[DefectSet]:
+    sets = []
+    for k, obligation in enumerate(_SCALE_OBLIGATIONS):
+        texts = (
+            _FIRST_DEFECTS
+            if k == 0
+            else tuple(
+                f"The behaviour {obligation} names is wrong in case {j + 1}." for j in range(5)
+            )
+        )
+        sets.append(
+            DefectSet(
+                obligation_id=obligation,
+                defects=[
+                    Defect(
+                        id=f"{obligation}/d{j + 1}",
+                        obligation_id=obligation,
+                        type=_DEFECT_TYPES[j % len(_DEFECT_TYPES)],
+                        description=text,
+                    )
+                    for j, text in enumerate(texts)
+                ],
+            )
+        )
+    return sets
+
+
+def _scale_enumeration() -> DefectEnumerationOutput:
+    return DefectEnumerationOutput(
+        defect_sets=_scale_defects(),
+        held_back=[HeldBack(obligation_id=_SCALE_HELD_BACK, reason="requires no test evidence")],
+    )
+
+
+def _scale_defect_ids() -> list[str]:
+    return [d.id for s in _scale_defects() for d in s.defects]
+
+
+def _scale_pairs() -> PairMappingResult:
+    """35 verdicts: every obligation's last defect survives, the rest are killed;
+    and the remaining defects' pairs left unjudged, as the prefilter left them."""
+    ids = _scale_defect_ids()
+    verdicts = []
+    for n, defect_id in enumerate(ids[:35]):
+        last = defect_id.endswith(("/d5", "/d6"))
+        verdicts.append(
+            PairVerdict(
+                defect_id=defect_id,
+                test_id=_SCALE_TESTS[n],
+                kills=not last,
+                reason="" if not last else "the test never builds a table from a replayed call",
+                judged_by=PairJudge.MODEL if n % 3 else PairJudge.JEV,
+            )
+        )
+    unjudged = [
+        UnjudgedPair(
+            defect_id=defect_id,
+            test_id=_SCALE_TESTS[40 + n],
+            cause=UnjudgedCause.PREFILTERED,
+            reason="no path from the test to the defect's region",
+        )
+        for n, defect_id in enumerate(ids[35:])
+    ]
+    return PairMappingResult(verdicts=verdicts, unjudged=unjudged)
+
+
+def _about_obligation(i: int) -> dict[str, Any]:
+    return {"whole": None, "items": [{"kind": "obligation", "id": _SCALE_OBLIGATIONS[i % 8]}]}
+
+
+def _about_pair(i: int) -> dict[str, Any]:
+    ids = _scale_defect_ids()
+    return {
+        "whole": None,
+        "items": [
+            {"kind": "defect", "id": ids[i % len(ids)]},
+            {"kind": "test", "id": _SCALE_TESTS[i % len(_SCALE_TESTS)]},
+        ],
+    }
 
 
 def _check_at_scale() -> ScreenRun:
@@ -193,7 +372,13 @@ def _check_at_scale() -> ScreenRun:
         steps=[
             Step("input reading", 0.0, 0.05, produced=2),
             Step("diff resolution", 0.05, 0.45, produced=6),
-            Step("prior run lookup", 0.45, 0.47, produced=1),
+            Step(
+                "prior run lookup",
+                0.45,
+                0.47,
+                produced=1,
+                output=PriorRunLookupOutput(continued_run_id="27526bbc2830607e"),
+            ),
             Step("task file parsing", 0.47, 0.52, produced=21),
             Step(
                 "unit classification",
@@ -243,7 +428,19 @@ def _check_at_scale() -> ScreenRun:
                 61.7,
                 given=9,
                 produced=41,
-                calls=[Calls(8, True, prompt=64159, completion=14446, cost=0.285, seconds=218.0)],
+                calls=[
+                    Calls(
+                        8,
+                        True,
+                        prompt=64159,
+                        completion=14446,
+                        cost=0.285,
+                        seconds=218.0,
+                        about=_about_obligation,
+                        parallel=8,
+                    )
+                ],
+                output=_scale_enumeration(),
             ),
             Step("test discovery", 61.7, 62.5, given=6, produced=137),
             Step(
@@ -273,9 +470,21 @@ def _check_at_scale() -> ScreenRun:
                         completion=32740,
                         cost=0.2867,
                         seconds=530.0,
+                        about=_about_pair,
+                        parallel=4,
                     ),
-                    Calls(35, True, prompt=216621, completion=10885, cost=0.4499, seconds=159.0),
+                    Calls(
+                        35,
+                        True,
+                        prompt=216621,
+                        completion=10885,
+                        cost=0.4499,
+                        seconds=159.0,
+                        about=_about_pair,
+                        parallel=8,
+                    ),
                 ],
+                output=_scale_pairs(),
             ),
             Step("support derivation", 400.0, 400.3, given=9, produced=9),
             Step("test evidence extraction", 400.3, 400.9, given=137, produced=31),
@@ -602,7 +811,455 @@ def write_screen_states(root: Path, *, with_fixtures: bool = True) -> Path:
     return root
 
 
+# --- runs only the Stage screen's tests use (#459) -----------------------------
+
+MANDATE_466 = Path(__file__).resolve().parents[1] / "dogfood-logs" / "466-decompose-run1"
+
+# The 13 units of #466's mandate, as the owner's decompose run split them, with
+# a decision and a reason written for this fixture. One unit is `unsure` and
+# one undecided here, where the real run decided all 13, so both of those
+# groups are drawn.
+_UNITS_466 = (
+    ("Child of #435 (decomposition redesign).", "background", "Says where the issue sits."),
+    (
+        (
+            "Follows #449 (switch the pipeline over\nto synthesized obligations), which moved every "
+            "caller onto synthesis and left\nthe old per-requirement code in place but uncalled."
+        ),
+        "background",
+        "Describes how the code stands today.",
+    ),
+    (
+        (
+            "The owner split #449 in two\non 2026-11-03: #449 switches callers over, and this issue "
+            "deletes what is left."
+        ),
+        "background",
+        "History of how the work was split.",
+    ),
+    (
+        (
+            "Design doc `docs/decomposition-redesign.md` §5 step 3 and §6;\n"
+            "`docs/DR-437-obligation-types.md` (four obligation types replace ten);\n"
+            "`docs/DR-449-uncited-claims.md` (how claims that no obligation cites affect the\nverdict)."
+        ),
+        "background",
+        "Reference documents for the reader.",
+    ),
+    (
+        (
+            "Remove the per-requirement derivation: `requirement/obligations.py::decompose`,\n"
+            "the summary pass, and the requirement registry's role in decomposition."
+        ),
+        "feeds",
+        "An instruction to remove code.",
+    ),
+    (
+        "Remove\nthe `--continue` carry of obligations per requirement.",
+        "feeds",
+        "An instruction to remove the carry.",
+    ),
+    (
+        "#443 rebuilds carry over\nclaims, and until it lands `--continue` carries nothing.",
+        "unsure",
+        "Partly about another issue, partly the interim behaviour this one must leave.",
+    ),
+    (
+        (
+            "Remove the ten old\nvalues from `ObligationType`, and every branch that reads them, "
+            "including the\nper-type failure modes in `defects/taxonomy.py`."
+        ),
+        "feeds",
+        "An instruction to remove the old types.",
+    ),
+    (
+        (
+            'Edit spec §7.3 (requirement interpretation) so its "as built" paragraph\ndescribes '
+            "synthesis, and its type list is DR-437's four types with a pointer\nto DR-437."
+        ),
+        "feeds",
+        "An instruction to edit the spec.",
+    ),
+    (
+        (
+            "- No code path produces obligations directly from requirements or lines; the\n"
+            "  per-requirement functions and their tests are gone, not merely uncalled."
+        ),
+        "feeds",
+        "An acceptance criterion.",
+    ),
+    (
+        "`ObligationType` holds exactly the four types of DR-437.",
+        "feeds",
+        "An acceptance criterion.",
+    ),
+    (
+        (
+            "- `--continue` no longer carries obligations per requirement, and its help text\n"
+            "  says what it carries until #443 lands."
+        ),
+        "feeds",
+        "",
+    ),
+    (
+        (
+            '- Spec §7.3\'s "as built" paragraph describes synthesis, not per-requirement\n'
+            "  derivation, and lists the four types."
+        ),
+        "feeds",
+        "An acceptance criterion.",
+    ),
+)
+
+# The six obligations of `dogfood-logs/466-decompose-run1/output.log`: id,
+# description, what to look for, and the claims each cites.
+_OBLIGATIONS_466 = (
+    (
+        "remove-per-requirement-derivation",
+        (
+            "The per-requirement obligation derivation (`requirement/obligations.py::decompose`, the "
+            "summary pass, and the requirement registry's role in decomposition) is removed from the "
+            "codebase together with its tests, so no code path produces obligations directly from "
+            "requirements or lines."
+        ),
+        (
+            "Diff deletes `decompose`, the summary pass, and the registry's decomposition role; their "
+            "tests are deleted; no remaining code path generates obligations directly from "
+            "requirements or lines."
+        ),
+        (5, 10),
+    ),
+    (
+        "continue-no-per-requirement-carry",
+        (
+            "`--continue` no longer carries obligations per requirement and carries nothing until "
+            "#443 lands."
+        ),
+        (
+            "Running with `--continue` carries over no obligations from the prior run; the "
+            "per-requirement carry code is gone."
+        ),
+        (6, 7, 12),
+    ),
+    (
+        "continue-help-text",
+        (
+            "The `--continue` help text states what it carries until #443 lands, namely that it "
+            "carries nothing."
+        ),
+        "`--help` output for `--continue` describes what is carried until #443 lands.",
+        (7, 12),
+    ),
+    (
+        "obligation-type-four-values",
+        "`ObligationType` holds exactly the four types of DR-437, with the ten old values removed.",
+        (
+            "The `ObligationType` definition lists exactly four members matching DR-437; none of the "
+            "ten old values remain."
+        ),
+        (8, 11),
+    ),
+    (
+        "remove-old-type-branches",
+        (
+            "Every branch that reads the ten old obligation type values, including the per-type "
+            "failure modes in `defects/taxonomy.py`, is removed."
+        ),
+        (
+            "No references to the old type values remain in the code; `defects/taxonomy.py` has no "
+            "per-type failure modes keyed on them."
+        ),
+        (8,),
+    ),
+    (
+        "spec-7-3-updated",
+        (
+            'Spec §7.3 (requirement interpretation) has its "as built" paragraph describing '
+            "synthesis rather than per-requirement derivation, and its type list is DR-437's four "
+            "types with a pointer to DR-437."
+        ),
+        (
+            "Spec §7.3 text: the as-built paragraph describes synthesis, lists the four DR-437 "
+            "types, and references DR-437."
+        ),
+        (9, 13),
+    ),
+)
+
+
+def claim_set_466() -> ClaimSet:
+    """#466's mandate split into units, each with a decision, and the claims."""
+    source = (MANDATE_466 / "mandate.md").read_text(encoding="utf-8")
+    units, claims = [], []
+    heading = "Remove the per-requirement obligation path and the ten old obligation types"
+    for n, (text, decision, reason) in enumerate(_UNITS_466, start=1):
+        start = source.index(text)
+        span = TextSpan(start=start, end=start + len(text), text=text)
+        line = source.count("\n", 0, start) + 1
+        if text.startswith(("- ", "`ObligationType` holds")):
+            heading = "Acceptance"
+        unit = MandateUnit(
+            id=f"unit-{n:02d}",
+            heading=heading,
+            line=line,
+            span=span,
+            decision=UnitDecision(decision),
+            reason=reason,
+            decided=bool(reason),
+        )
+        units.append(unit)
+        if unit.feeds:
+            claims.append(Claim(id=f"claim-{n:02d}", unit_id=unit.id, line=line, span=span))
+    return ClaimSet(units=units, claims=claims)
+
+
+def synthesis_466() -> SynthesisOutput:
+    by_id = {c.id: c for c in claim_set_466().claims}
+    obligations = []
+    for oid, description, look_for, cited in _OBLIGATIONS_466:
+        refs = [f"claim-{n:02d}" for n in cited]
+        obligations.append(
+            Obligation(
+                id=oid,
+                description=description,
+                type=ObligationType.REQUESTED_BEHAVIOR,
+                importance="critical",
+                explicit=True,
+                observable_behavior=look_for,
+                claims=[Reference(kind="claim", id=r) for r in refs],
+                source_spans=[by_id[r].span for r in refs],
+            )
+        )
+    return SynthesisOutput(obligations=obligations)
+
+
+def _decompose_466() -> ScreenRun:
+    """A decompose run shaped on the owner's run over #466's mandate
+    (`dogfood-logs/466-decompose-run1/`): its steps, call figures and outputs."""
+    claims = claim_set_466().claims
+    obligations = [o[0] for o in _OBLIGATIONS_466]
+    return ScreenRun(
+        record=RunRecord(
+            run_id="24b336104d36c466",
+            command="decompose",
+            task_path="dogfood-logs/466-decompose-run1/mandate.md",
+            mode="record",
+            run_config=_CONFIG,
+            started_at="2026-12-10T15:32:50.557837+00:00",
+            ended_at="2026-12-10T15:33:11.865067+00:00",
+            status="completed",
+            outcome={"obligation_count": 6},
+        ),
+        steps=[
+            Step(
+                "input reading",
+                0.0,
+                0.002,
+                produced=1,
+                output=InputReadingOutput(task_text="(the mandate)"),
+            ),
+            Step(
+                "prior run lookup",
+                0.006,
+                0.007,
+                produced=0,
+                skipped="no continued run was found",
+                output=PriorRunLookupOutput(),
+            ),
+            Step(
+                "task file parsing",
+                0.008,
+                0.013,
+                produced=7,
+                output=parse_task_file((MANDATE_466 / "mandate.md").read_text(encoding="utf-8")),
+            ),
+            Step(
+                "unit classification",
+                0.015,
+                10.82,
+                given=13,
+                produced=len(claims),
+                calls=[
+                    Calls(
+                        1,
+                        True,
+                        prompt=1853,
+                        completion=778,
+                        cost=0.011486,
+                        seconds=10.79,
+                        about=lambda _: {"whole": "mandate", "items": []},
+                    )
+                ],
+                output=claim_set_466(),
+            ),
+            Step(
+                "synthesis",
+                10.82,
+                20.58,
+                given=len(claims),
+                produced=6,
+                calls=[
+                    Calls(
+                        1,
+                        True,
+                        prompt=3031,
+                        completion=1351,
+                        cost=0.0207735,
+                        seconds=9.75,
+                        about=lambda _: {
+                            "whole": "mandate",
+                            "items": [{"kind": "claim", "id": c.id} for c in claims],
+                        },
+                    )
+                ],
+                output=synthesis_466(),
+            ),
+            Step(
+                "obligation linking",
+                20.59,
+                21.3,
+                given=6,
+                produced=6,
+                calls=[
+                    Calls(
+                        1,
+                        True,
+                        model=_EMBEDDING,
+                        provider="voyage",
+                        prompt=374,
+                        cost=7.48e-06,
+                        seconds=0.71,
+                        embedding=True,
+                        about=lambda _: {
+                            "whole": None,
+                            "items": [{"kind": "obligation", "id": o} for o in obligations],
+                        },
+                    )
+                ],
+                output=LinkingOutput(obligations=synthesis_466().obligations),
+            ),
+            Step(
+                "result storage",
+                21.303,
+                21.306,
+                produced=1,
+                output=ResultStorageOutput(),
+            ),
+        ],
+    )
+
+
+MADE_UP_STAGE = "frobnication"
+MADE_UP_RUN = "f00dfacef00d0459"
+
+
+def _made_up_output() -> dict[str, Any]:
+    """A made-up step's output: every shape the generic viewer has to draw."""
+    return {
+        "summary": "Two widgets were frobnicated.\nOne was set aside.",
+        "threshold": 0.25,
+        "strict": True,
+        "note": None,
+        "tags": ["alpha", "beta"],
+        "widgets": [
+            {"id": "widget-1", "state": "frobnicated", "parts": [{"name": "gear", "count": 3}]},
+            {"id": "widget-2", "state": "set aside", "reason": "no gear to turn"},
+        ],
+        "empty_list": [],
+    }
+
+
+def write_made_up_stage(directory: Path) -> None:
+    """Add a step no `stages.STAGES` names to a run directory, as a later
+    version of the tool would record it: a line in `stages.jsonl`, an output
+    file in its envelope, and two calls under its own label."""
+    started = datetime.fromisoformat(read_run_json(directory)["started_at"])
+    line = StageLine.model_validate(
+        {
+            "name": MADE_UP_STAGE,
+            "kind": "model",
+            "status": "completed",
+            "started_at": (started + timedelta(seconds=1)).isoformat(),
+            "ended_at": (started + timedelta(seconds=3)).isoformat(),
+            "seconds": 2.0,
+            "calls": 2,
+            "call_seconds": 3.0,
+            "recorded_call_seconds": 3.0,
+            "given": {"count": 2, "noun": "widgets"},
+            "produced": {"count": 1, "noun": "frobnications"},
+            "output": output_file(MADE_UP_STAGE),
+            "reads": ["task file parsing"],
+        }
+    )
+    with (directory / "stages.jsonl").open("a") as stages:
+        stages.write(line.model_dump_json() + "\n")
+    saved = StageOutputFile(stage=MADE_UP_STAGE, output=_made_up_output())
+    path = directory / output_file(MADE_UP_STAGE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(saved.model_dump_json() + "\n")
+    with (directory / "calls.jsonl").open("a") as calls:
+        for i in range(2):
+            calls.write(
+                json.dumps(
+                    {
+                        "key": hashlib.sha256(f"{MADE_UP_STAGE}|{i}".encode()).hexdigest(),
+                        "stage": MADE_UP_STAGE,
+                        "served_from": SERVED_FROM_PROVIDER,
+                        "model": _SONNET,
+                        "provider": "anthropic",
+                        "seconds": 1.5,
+                        "recorded_seconds": 1.5,
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 20, "cost_usd": 0.001},
+                        "controls": {"temperature": 0.0},
+                        "subjects": {"whole": None, "items": [{"kind": "test", "id": f"w-{i}"}]},
+                    }
+                )
+                + "\n"
+            )
+
+
+def read_run_json(directory: Path) -> dict[str, Any]:
+    return json.loads((directory / "run.json").read_text())
+
+
+def _made_up_run() -> ScreenRun:
+    return ScreenRun(
+        record=RunRecord(
+            run_id=MADE_UP_RUN,
+            command="decompose",
+            task_path="current-task.md",
+            mode="record",
+            run_config=_CONFIG,
+            started_at="2026-12-10T09:00:00+00:00",
+            ended_at="2026-12-10T09:00:04+00:00",
+            status="completed",
+            outcome={"obligation_count": 0},
+        ),
+        steps=[
+            Step("input reading", 0.0, 0.01, produced=1),
+            Step("task file parsing", 0.01, 0.02, produced=2),
+        ],
+    )
+
+
+def stage_runs() -> list[ScreenRun]:
+    return [_decompose_466(), _made_up_run()]
+
+
+def write_stage_states(root: Path) -> Path:
+    """Every state the Stage screen draws, under `root`: the screens' runs and
+    fixtures, a decompose run shaped on #466's, and a run with a made-up step."""
+    write_screen_states(root)
+    for run in stage_runs():
+        _write(root, run)
+    write_made_up_stage(root / MADE_UP_RUN)
+    return root
+
+
 if __name__ == "__main__":
     import sys
 
-    write_screen_states(Path(sys.argv[1]))
+    if sys.argv[2:] == ["--stage-states"]:
+        write_stage_states(Path(sys.argv[1]))
+    else:
+        write_screen_states(Path(sys.argv[1]))

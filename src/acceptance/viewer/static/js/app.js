@@ -5,9 +5,11 @@ import { clear, h } from './dom.js';
 import { interceptLinks, navigate, resolve, route } from './router.js';
 import { renderRun } from './screens/run.js';
 import { renderRuns } from './screens/runs.js';
+import { renderStage } from './screens/stage.js';
 
 route('/runs', renderRuns, { nav: 'runs' });
 route('/runs/:id', renderRun, { nav: 'runs' });
+route('/runs/:id/stages/:name', renderStage, { nav: 'runs' });
 route('/', () => navigate('/runs', { replace: true }));
 
 function notFound(screen) {
