@@ -49,7 +49,11 @@ dependencies = [
 # releases, so an unpinned `pip install -e ".[dev]"` silently changes what CI
 # enforces — that is how 86 findings accumulated on an untouched tree (#239).
 # Bumping it is a deliberate commit that clears whatever the new release adds.
-dev = ["pytest", "ruff==0.16.2"]
+#
+# setuptools is here so `tests/test_viewer.py` can ask setuptools itself which
+# files a build would ship as package data, rather than re-implementing its
+# glob rules. A fresh venv (uv, or pip on Python 3.12+) has none.
+dev = ["pytest", "ruff==0.16.2", "setuptools>=68"]
 
 [project.scripts]
 acceptance = "acceptance.cli:main"
@@ -60,6 +64,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 # #372's pinned BugsInPy bug list: ids and a dataset commit, not derived content.
 "acceptance.benchmark.mutants" = ["pinned_bugs.json"]
+# #457's run viewer front end, served from inside the installed package.
+"acceptance.viewer" = ["static/*", "static/**/*"]
 
 [tool.ruff]
 target-version = "py310"
