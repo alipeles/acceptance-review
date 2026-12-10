@@ -1,0 +1,812 @@
+"""The one read layer over run records (#456).
+
+`acceptance.run_record` writes `.acceptance/runs/<run id>/` as a run goes. This
+module is the only code that reads those directories back, and the only code
+outside `llm.py` that looks a recording up by its key. Every surface goes
+through it: the `acceptance runs` and `acceptance run` commands, the viewer's
+HTTP API, and the later MCP server. Anything one of them shows is reachable from
+the CLI, and each command's `--json` is one of the models below, dumped.
+
+`Runs` answers six questions, each with a typed model:
+
+- `list` — the runs, newest first, filterable by command, outcome and task.
+  Reads each run's `run.json` and nothing else, so it stays cheap over a long
+  history; the figures it shows are the totals a run wrote there when it ended.
+- `run` — one run's summary (`RunSummary`) and its steps in order (`StageView`).
+- `stage` — one step: its line, its saved output, and the calls it made.
+- `call` — one call, joined to its recording. A recording deleted since is
+  reported as missing on that call (`CallDetail.recording_missing`), not raised.
+- `obligation` — one obligation: the claims it cites, its defects, how each was
+  judged, its coverage, its rating and its recommendations, and the calls
+  behind each.
+
+**Two money figures, never one.** They are defined once, in `acceptance.usage`,
+and every figure here comes from `usage.summarize`, the function the footer is
+rendered with: `run_spend_usd`, spend in this run, is what the run's LIVE calls
+cost; `evidence_cost_usd` is what all of its calls cost when they were recorded,
+replayed calls included at their recorded price. A run's totals therefore equal
+the footer that run printed, by construction rather than by a second sum.
+
+**Older directories.** `format_version` in `run.json` is what a reader branches
+on (`REQUIRED_FILES`). Version 1 covers every layout #452 to #455 wrote:
+`stages.jsonl` arrived with #453 and `outputs/` with #455 without the version
+moving, so in a version-1 directory every file but `run.json` is optional and a
+missing one loads as an absent part (`None`), never as an error. A version this
+reader does not know is still listed, marked unsupported, and refused by the
+other questions with `RunFormatError`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from acceptance.call_subjects import CallSubjects, SubjectKind, calls_about_obligation
+from acceptance.coverage.classify import ImplementationCoverage
+from acceptance.llm import DEFAULT_TRANSCRIPT_ROOT, SERVED_FROM_PROVIDER, TranscriptStore
+from acceptance.mutation.agent import AGENT_STAGE
+from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
+from acceptance.review_state import Claim, ClaimSet, DefectSet, Obligation, Review
+from acceptance.run_record import (
+    CALLS_FILE,
+    DECOMPOSE_RESULT_FILE,
+    DEFAULT_RUNS_ROOT,
+    REVIEW_FILE,
+    RUN_FILE,
+    STAGES_FILE,
+    RunError,
+    RunRecord,
+)
+from acceptance.stage_outputs import (
+    CoverageOutput,
+    DefectEnumerationOutput,
+    DefectTrace,
+    ExecutionTierOutput,
+    ObligationTrace,
+    RecommendationOutput,
+    StageOutputFile,
+)
+from acceptance.stages import (
+    OUTPUTS_DIRECTORY,
+    STAGE_BY_NAME,
+    STAGES,
+    output_file,
+    stage_for_call,
+)
+from acceptance.usage import RunTotals, StageUsage, render_per_label
+from acceptance.usage import render as render_usage
+from acceptance.usage import summarize as summarize_usage
+
+# The files each format version must hold. Every other file is optional and a
+# missing one is an absent part. See the module docstring.
+REQUIRED_FILES: dict[int, frozenset[str]] = {1: frozenset({RUN_FILE})}
+
+
+class RunNotFound(LookupError):
+    """No run, step, call or obligation by that name in the runs root."""
+
+
+class RunFormatError(ValueError):
+    """The run directory was written in a format this reader does not know, or
+    lacks a file its format requires."""
+
+
+# ---------------------------------------------------------------------------
+# Reading one directory. These are the primitives; `Runs` builds on them.
+# ---------------------------------------------------------------------------
+
+
+def _jsonl(path: Path) -> list[dict[str, Any]] | None:
+    if not path.is_file():
+        return None
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def read_run(directory: Path | str) -> RunRecord:
+    """`run.json`, parsed. Extra fields a newer writer added are kept."""
+    path = Path(directory) / RUN_FILE
+    return RunRecord.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def read_calls(directory: Path | str) -> list[dict[str, Any]]:
+    """The calls a run recorded, in the order they completed; empty when none."""
+    return _jsonl(Path(directory) / CALLS_FILE) or []
+
+
+def read_stages(directory: Path | str) -> list[dict[str, Any]]:
+    """The steps a run recorded, in the order they ran; empty when none."""
+    return _jsonl(Path(directory) / STAGES_FILE) or []
+
+
+def read_stage_output_file(directory: Path | str, stage: str) -> StageOutputFile | None:
+    """Step `stage`'s saved output with its envelope, or None if it saved none."""
+    path = Path(directory) / output_file(stage)
+    if not path.is_file():
+        return None
+    return StageOutputFile.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def read_stage_output(directory: Path | str, stage: str) -> BaseModel | None:
+    """Step `stage`'s saved output, parsed into its model, or None if it saved none."""
+    saved = read_stage_output_file(directory, stage)
+    return saved.parsed() if saved is not None else None
+
+
+def read_review(directory: Path | str) -> Review | None:
+    """The `Review` a `check` run saved, or None if it saved none."""
+    path = Path(directory) / REVIEW_FILE
+    if not path.is_file():
+        return None
+    return Review.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def read_defect_sets(directory: Path | str) -> list[DefectSet]:
+    """The defect sets a run enumerated; empty when it enumerated none."""
+    saved = read_stage_output(directory, "defect enumeration")
+    if not isinstance(saved, DefectEnumerationOutput):
+        return []
+    return list(saved.defect_sets)
+
+
+def calls_about(
+    directory: Path | str, obligation_id: str, defect_sets: Iterable[Any] | None = None
+) -> list[dict[str, Any]]:
+    """The calls a run made about one obligation, across stages, in call order.
+
+    Read off the run's `calls.jsonl`: each call's `subjects` (#454) name the
+    obligation or one of its defects. `defect_sets` connects a defect to its
+    obligation. Left out, they are read from the run's own saved defect
+    enumeration (#455), so the run directory alone answers the question.
+    """
+    if defect_sets is None:
+        defect_sets = read_defect_sets(directory)
+    return calls_about_obligation(read_calls(directory), obligation_id, defect_sets)
+
+
+def obligation_trace(directory: Path | str, obligation_id: str) -> ObligationTrace:
+    """For one obligation, read from the run directory alone: its enumerated
+    defects, how each was judged, and which defect each recommendation came from.
+
+    The question #149 was filed over. Assembled from the saved outputs of the
+    steps that decided each part — enumeration, the execution tier, pair
+    judgement and recommendation — so a wrong conclusion traces to its step.
+    """
+    defect_set = next(
+        (s for s in read_defect_sets(directory) if s.obligation_id == obligation_id), None
+    )
+    executed = read_stage_output(directory, "execution tier")
+    judged = read_stage_output(directory, "defect-to-test pair mapping")
+    recommended = read_stage_output(directory, "test recommendation")
+    attempts = executed.attempts if isinstance(executed, ExecutionTierOutput) else []
+    verdicts = list(executed.verdicts) if isinstance(executed, ExecutionTierOutput) else []
+    unjudged = []
+    if judged is not None:
+        verdicts += judged.verdicts
+        unjudged = judged.unjudged
+    recommendations = []
+    if isinstance(recommended, RecommendationOutput):
+        recommendations = recommended.prescribed.recommendations + recommended.carried
+    defects = [
+        DefectTrace(
+            defect=defect,
+            verdicts=[v for v in verdicts if v.defect_id == defect.id],
+            unjudged=[u for u in unjudged if u.defect_id == defect.id],
+            attempts=[a for a in attempts if a.defect_id == defect.id],
+            recommendations=[r for r in recommendations if r.defect_id == defect.id],
+        )
+        for defect in (defect_set.defects if defect_set is not None else [])
+    ]
+    return ObligationTrace(obligation_id=obligation_id, defect_set=defect_set, defects=defects)
+
+
+def render_footer(directory: Path | str) -> str:
+    """The usage footer the CLI prints on stderr, rendered from a run's record.
+
+    The CLI prints exactly this, so the footer and the record cannot disagree:
+    the per-stage table (#264), and beside it the per-defect one when a defect
+    reached the coding agent (#338).
+    """
+    calls = read_calls(directory)
+    lines = [render_usage(summarize_usage(calls))]
+    by_defect = render_per_label(calls, (DESCRIPTOR_STAGE, AGENT_STAGE), only_with=AGENT_STAGE)
+    if by_defect:
+        lines.append(by_defect)
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# The models every surface receives.
+# ---------------------------------------------------------------------------
+
+
+class CallRecord(BaseModel):
+    """One line of `calls.jsonl`, typed, with where it sits in the run.
+
+    Fields a call written before #453 or #454 lacks (its times, its subjects)
+    load as None. Extra fields a newer writer added are kept.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    # Its position in `calls.jsonl`, from 0.
+    index: int
+    # The call label it was issued under (`ModelClient.complete`'s `stage`).
+    stage: str
+    # The step of `stages.STAGES` whose calls carry that label, or None for a
+    # label no step issues.
+    step: str | None = None
+    key: str
+    # `provider` for a live call, `recording` for one replayed.
+    served_from: str
+    model: str | None = None
+    provider: str | None = None
+    usage: dict[str, Any] = Field(default_factory=dict)
+    # Provider time this run, live calls only.
+    seconds: float | None = None
+    # What the call took when it was recorded, replayed calls included.
+    recorded_seconds: float | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    subjects: CallSubjects | None = None
+    # The controls a completion ran under, from its transcript. Absent from an
+    # embedding, which sends none: `completion` says which it was.
+    controls: dict[str, Any] | None = None
+    completion: bool = True
+    label: str | None = None
+
+    @property
+    def live(self) -> bool:
+        return self.served_from == SERVED_FROM_PROVIDER
+
+
+class Counted(BaseModel):
+    count: int
+    noun: str
+
+
+class StageLine(BaseModel):
+    """One line of `stages.jsonl` (#453), typed. Extra fields are kept."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    kind: str
+    status: str
+    started_at: str | None = None
+    ended_at: str | None = None
+    # Wall clock, measured around the step.
+    seconds: float | None = None
+    calls: int = 0
+    call_seconds: float | None = None
+    recorded_call_seconds: float | None = None
+    given: Counted | None = None
+    produced: Counted | None = None
+    skipped_because: str | None = None
+    output: str | None = None
+    reads: list[str] = Field(default_factory=list)
+
+
+class StageView(BaseModel):
+    """One step of a run and its figures: its line, and its calls summarized by
+    `usage.summarize` with every call label the step issues counted under the
+    step's name."""
+
+    line: StageLine
+    usage: StageUsage
+
+
+class RunParts(BaseModel):
+    """Which parts of a run directory exist. Absent is a valid answer: an older
+    run, or one that failed before writing the part."""
+
+    calls: bool
+    stages: bool
+    # The steps with a saved output file, in step order.
+    outputs: list[str] = Field(default_factory=list)
+    review: bool
+    decompose_result: bool
+
+
+class RunListEntry(BaseModel):
+    """One run as the list shows it, read from its `run.json` alone.
+
+    `run.totals` holds the model-call figures the run wrote when it ended; it is
+    None for a run still going and for one recorded before #456. `run.error`
+    names the step a failed run stopped in.
+    """
+
+    run: RunRecord
+    # The run's result in a word: a check's verdict, a decompose run's
+    # obligation count, or, for a run that did not complete, its status.
+    result: str
+    wall_seconds: float | None = None
+    format_supported: bool
+
+
+class UnreadableRun(BaseModel):
+    run_id: str
+    reason: str
+
+
+class RunList(BaseModel):
+    runs: list[RunListEntry] = Field(default_factory=list)
+    # Directories under the runs root with no readable `run.json`.
+    unreadable: list[UnreadableRun] = Field(default_factory=list)
+
+
+class RunSummary(BaseModel):
+    """One run: what it was, how long it took, and what its calls cost.
+
+    `totals` and `by_label` are `usage.summarize` over `calls.jsonl`, exactly
+    what the footer the run printed was rendered from. `by_label` is the
+    footer's rows, one per call label.
+    """
+
+    run: RunRecord
+    result: str
+    wall_seconds: float | None = None
+    totals: RunTotals
+    by_label: list[StageUsage] = Field(default_factory=list)
+    parts: RunParts
+
+
+class RunView(BaseModel):
+    """`acceptance run <id>`: the summary, and the steps in the order they ran.
+    `stages` is None for a run directory without `stages.jsonl`."""
+
+    summary: RunSummary
+    stages: list[StageView] | None = None
+
+
+class StageDetail(BaseModel):
+    """`acceptance run <id> --stage <name>`."""
+
+    run_id: str
+    name: str
+    # None when the run has no line for the step (no `stages.jsonl`, or the
+    # step never ran).
+    stage: StageView | None = None
+    # The saved output with its envelope; None when the step saved none.
+    output: StageOutputFile | None = None
+    calls: list[CallRecord] = Field(default_factory=list)
+
+
+class Recording(BaseModel):
+    """A call's recording in `.acceptance/cache/transcripts/`, by its key."""
+
+    model_config = ConfigDict(extra="allow")
+
+    request: dict[str, Any] = Field(default_factory=dict)
+    # The schema the answer was constrained to; None for an embedding.
+    response_schema: dict[str, Any] | None = None
+    # The determinism controls the request asked for.
+    controls_requested: dict[str, Any] = Field(default_factory=dict)
+    # What the provider honoured; None when the recording does not say.
+    controls_applied: dict[str, Any] | None = None
+    response: Any = None
+    usage: dict[str, Any] = Field(default_factory=dict)
+    stop_reason: str | None = None
+
+
+class CallDetail(BaseModel):
+    """`acceptance run <id> --call <key>`: the call, joined to its recording.
+
+    A run can issue one request twice; `occurrences` lists every position in
+    `calls.jsonl` the key holds, and `call` is the first.
+    """
+
+    run_id: str
+    call: CallRecord
+    occurrences: list[int] = Field(default_factory=list)
+    recording_path: str
+    # True when the recording has been deleted since the run: the call is
+    # still returned, with the usage `calls.jsonl` holds for it.
+    recording_missing: bool
+    recording: Recording | None = None
+
+
+class Rating(BaseModel):
+    """An obligation's evidence rating, with the denominator it rests on."""
+
+    evidence_class: str | None = None
+    enumerated_defects: int = 0
+    covered_defects: int = 0
+    achieved_evidence_tier: str | None = None
+
+
+class StageCalls(BaseModel):
+    stage: str
+    calls: list[CallRecord] = Field(default_factory=list)
+
+
+class ObligationView(BaseModel):
+    """`acceptance run <id> --obligation <id>`: one obligation through the run.
+
+    Each part is None or empty when the run did not produce it — a decompose
+    run has no defects, a run that failed early has no coverage.
+    """
+
+    run_id: str
+    obligation_id: str
+    # The run's last word on the obligation: the saved review's copy, or else
+    # the copy in the latest step output that holds one.
+    obligation: Obligation | None = None
+    # Where `obligation` was read from: `review.json` or a step's name.
+    obligation_from: str | None = None
+    claims: list[Claim] = Field(default_factory=list)
+    trace: ObligationTrace
+    coverage: ImplementationCoverage | None = None
+    rating: Rating | None = None
+    # The calls about the obligation, its claims or its defects, grouped by the
+    # step that made them, in step order.
+    calls: list[StageCalls] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# The read layer.
+# ---------------------------------------------------------------------------
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _wall_seconds(record: RunRecord) -> float | None:
+    if record.ended_at is None:
+        return None
+    try:
+        started = datetime.fromisoformat(record.started_at)
+        ended = datetime.fromisoformat(record.ended_at)
+    except ValueError:
+        return None
+    return (ended - started).total_seconds()
+
+
+def _result(record: RunRecord) -> str:
+    if record.status != "completed":
+        return record.status
+    outcome = record.outcome or {}
+    if "verdict" in outcome:
+        return str(outcome["verdict"])
+    if "obligation_count" in outcome:
+        return f"{outcome['obligation_count']} obligations"
+    return record.status
+
+
+def _matches(record: RunRecord, command: str | None, outcome: str | None, task: str | None) -> bool:
+    if command is not None and record.command != command:
+        return False
+    if outcome is not None and outcome not in {
+        record.status,
+        _result(record),
+        str((record.outcome or {}).get("verdict")),
+    }:
+        return False
+    return not (
+        task is not None and task != record.task_digest and task not in (record.task_path or "")
+    )
+
+
+def _call_record(index: int, raw: dict[str, Any]) -> CallRecord:
+    step = stage_for_call(raw.get("stage") or "")
+    return CallRecord.model_validate(
+        {
+            **raw,
+            "index": index,
+            "step": step.name if step is not None else None,
+            "completion": "controls" in raw,
+        }
+    )
+
+
+def _step_usage(name: str, calls: list[CallRecord]) -> StageUsage:
+    raw = [c.model_dump(mode="json") | {"stage": name} for c in calls]
+    summarized = summarize_usage(raw).stages
+    return summarized[0] if summarized else StageUsage(stage=name)
+
+
+def _recording(raw: dict[str, Any]) -> Recording:
+    request = raw.get("request") or {}
+    return Recording(
+        **{k: v for k, v in raw.items() if k not in Recording.model_fields},
+        request=request,
+        response_schema=request.get("response_schema"),
+        controls_requested={
+            name: request[name]
+            for name in ("temperature", "seed", "reasoning_effort")
+            if name in request
+        },
+        controls_applied=raw.get("controls_applied"),
+        response=raw.get("response"),
+        usage=raw.get("usage") or {},
+        stop_reason=raw.get("stop_reason"),
+    )
+
+
+class Runs:
+    """Every run under `root`, and the recordings their calls were served from.
+
+    `transcripts` is where recordings are looked up. Left out, each run's own
+    `run_config.transcript_root` is used, which is where its calls went.
+    """
+
+    def __init__(
+        self, root: Path | str = DEFAULT_RUNS_ROOT, transcripts: Path | str | None = None
+    ) -> None:
+        self.root = Path(root)
+        self.transcripts = Path(transcripts) if transcripts is not None else None
+
+    # -- locating ---------------------------------------------------------
+
+    def directory(self, run_id: str) -> Path:
+        """The run's directory. Refuses an id that could name a path elsewhere."""
+        if not _SAFE_ID.match(run_id):
+            raise RunNotFound(f"no run {run_id!r}")
+        directory = self.root / run_id
+        if not (directory / RUN_FILE).is_file():
+            raise RunNotFound(f"no run {run_id!r} under {self.root}")
+        return directory
+
+    def _open(self, run_id: str) -> tuple[Path, RunRecord]:
+        directory = self.directory(run_id)
+        record = read_run(directory)
+        required = REQUIRED_FILES.get(record.format_version)
+        if required is None:
+            raise RunFormatError(
+                f"run {run_id} was written in format {record.format_version}; "
+                f"this reader knows {sorted(REQUIRED_FILES)}"
+            )
+        missing = sorted(name for name in required if not (directory / name).is_file())
+        if missing:
+            raise RunFormatError(f"run {run_id} lacks {', '.join(missing)}")
+        return directory, record
+
+    def _calls(self, directory: Path) -> list[CallRecord]:
+        return [_call_record(i, raw) for i, raw in enumerate(read_calls(directory))]
+
+    def _store(self, record: RunRecord) -> TranscriptStore:
+        if self.transcripts is not None:
+            return TranscriptStore(self.transcripts)
+        root = record.run_config.get("transcript_root") or DEFAULT_TRANSCRIPT_ROOT
+        return TranscriptStore(root)
+
+    # -- the questions ----------------------------------------------------
+
+    def list_runs(
+        self, *, command: str | None = None, outcome: str | None = None, task: str | None = None
+    ) -> RunList:
+        """Every run, newest first, reading only each run's `run.json`.
+
+        `command` matches `check` or `decompose`. `outcome` matches a run's
+        status (`completed`, `failed`, `interrupted`, `running`), its verdict,
+        or its result as listed. `task` matches the task file's digest, or any
+        part of its path.
+        """
+        listing = RunList()
+        if not self.root.is_dir():
+            return listing
+        for child in sorted(self.root.iterdir()):
+            if not child.is_dir():
+                continue
+            try:
+                record = read_run(child)
+            except FileNotFoundError:
+                listing.unreadable.append(UnreadableRun(run_id=child.name, reason="no run.json"))
+                continue
+            except (ValueError, ValidationError) as error:
+                listing.unreadable.append(
+                    UnreadableRun(run_id=child.name, reason=f"run.json unreadable: {error}")
+                )
+                continue
+            if not _matches(record, command, outcome, task):
+                continue
+            listing.runs.append(
+                RunListEntry(
+                    run=record,
+                    result=_result(record),
+                    wall_seconds=_wall_seconds(record),
+                    format_supported=record.format_version in REQUIRED_FILES,
+                )
+            )
+        listing.runs.sort(key=lambda entry: (entry.run.started_at, entry.run.run_id), reverse=True)
+        return listing
+
+    def summary(self, run_id: str) -> RunSummary:
+        directory, record = self._open(run_id)
+        usage = summarize_usage(read_calls(directory))
+        return RunSummary(
+            run=record,
+            result=_result(record),
+            wall_seconds=_wall_seconds(record),
+            totals=usage.totals(),
+            by_label=usage.stages,
+            parts=RunParts(
+                calls=(directory / CALLS_FILE).is_file(),
+                stages=(directory / STAGES_FILE).is_file(),
+                outputs=[
+                    stage.name
+                    for stage in STAGES
+                    if (directory / output_file(stage.name)).is_file()
+                ]
+                if (directory / OUTPUTS_DIRECTORY).is_dir()
+                else [],
+                review=(directory / REVIEW_FILE).is_file(),
+                decompose_result=(directory / DECOMPOSE_RESULT_FILE).is_file(),
+            ),
+        )
+
+    def stages(self, run_id: str) -> list[StageView] | None:
+        """The run's steps in the order they ran, each with its figures; None
+        when the directory has no `stages.jsonl`."""
+        directory, _ = self._open(run_id)
+        lines = _jsonl(directory / STAGES_FILE)
+        if lines is None:
+            return None
+        calls = self._calls(directory)
+        return [
+            StageView(
+                line=StageLine.model_validate(line),
+                usage=_step_usage(line["name"], [c for c in calls if c.step == line["name"]]),
+            )
+            for line in lines
+        ]
+
+    def run(self, run_id: str) -> RunView:
+        return RunView(summary=self.summary(run_id), stages=self.stages(run_id))
+
+    def stage(self, run_id: str, name: str) -> StageDetail:
+        """One step, named as `stages.STAGES` names it or by its output file's
+        slug (`defect-enumeration`)."""
+        directory, _ = self._open(run_id)
+        resolved = _resolve_stage(name)
+        views = self.stages(run_id) or []
+        view = next((v for v in views if v.line.name == resolved), None)
+        calls = [c for c in self._calls(directory) if c.step == resolved]
+        return StageDetail(
+            run_id=run_id,
+            name=resolved,
+            stage=view,
+            output=read_stage_output_file(directory, resolved),
+            calls=calls,
+        )
+
+    def call(self, run_id: str, key: str) -> CallDetail:
+        directory, record = self._open(run_id)
+        matching = [c for c in self._calls(directory) if c.key == key]
+        if not matching:
+            raise RunNotFound(f"run {run_id} made no call with recording key {key}")
+        store = self._store(record)
+        path = store.path_for(key)
+        raw = store.read(key) if _SAFE_ID.match(key) else None
+        return CallDetail(
+            run_id=run_id,
+            call=matching[0],
+            occurrences=[c.index for c in matching],
+            recording_path=str(path),
+            recording_missing=raw is None,
+            recording=_recording(raw) if raw is not None else None,
+        )
+
+    def obligation(self, run_id: str, obligation_id: str) -> ObligationView:
+        directory, _ = self._open(run_id)
+        obligation, source = _find_obligation(directory, obligation_id)
+        trace = obligation_trace(directory, obligation_id)
+        if obligation is None and trace.defect_set is None:
+            raise RunNotFound(f"run {run_id} holds no obligation {obligation_id!r}")
+
+        claim_ids = [ref.id for ref in obligation.claims] if obligation is not None else []
+        claim_set = read_stage_output(directory, "unit classification")
+        claims = []
+        if isinstance(claim_set, ClaimSet):
+            claims = [c for c in (claim_set.claim(i) for i in claim_ids) if c is not None]
+
+        coverage_output = read_stage_output(directory, "coverage classification")
+        coverage = None
+        if isinstance(coverage_output, CoverageOutput):
+            coverage = next(
+                (c for c in coverage_output.coverages if c.obligation_id == obligation_id), None
+            )
+
+        rating = None
+        if obligation is not None:
+            rating = Rating(
+                evidence_class=_value(obligation.evidence_class),
+                enumerated_defects=obligation.enumerated_defects,
+                covered_defects=obligation.covered_defects,
+                achieved_evidence_tier=_value(obligation.achieved_evidence_tier),
+            )
+
+        defect_ids = {d.defect.id for d in trace.defects}
+        about = [
+            c
+            for c in self._calls(directory)
+            if c.subjects is not None
+            and (
+                obligation_id in c.subjects.ids(SubjectKind.OBLIGATION)
+                or defect_ids.intersection(c.subjects.ids(SubjectKind.DEFECT))
+                or set(claim_ids).intersection(c.subjects.ids(SubjectKind.CLAIM))
+            )
+        ]
+        order = {stage.name: i for i, stage in enumerate(STAGES)}
+        steps = sorted({c.step or c.stage for c in about}, key=lambda s: (order.get(s, 99), s))
+        grouped = [
+            StageCalls(stage=step, calls=[c for c in about if (c.step or c.stage) == step])
+            for step in steps
+        ]
+        return ObligationView(
+            run_id=run_id,
+            obligation_id=obligation_id,
+            obligation=obligation,
+            obligation_from=source,
+            claims=claims,
+            trace=trace,
+            coverage=coverage,
+            rating=rating,
+            calls=grouped,
+        )
+
+
+def _value(item: Any) -> str | None:
+    if item is None:
+        return None
+    return str(getattr(item, "value", item))
+
+
+def _resolve_stage(name: str) -> str:
+    if name in STAGE_BY_NAME:
+        return name
+    for stage in STAGES:
+        if output_file(stage.name) == f"{OUTPUTS_DIRECTORY}/{name}.json":
+            return stage.name
+    raise RunNotFound(f"no step {name!r}; the steps are: {', '.join(STAGE_BY_NAME)}")
+
+
+def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | None, str | None]:
+    review = read_review(directory)
+    if review is not None:
+        for obligation in review.obligation_map:
+            if obligation.id == obligation_id:
+                return obligation, REVIEW_FILE
+    for stage in reversed(STAGES):
+        saved = read_stage_output(directory, stage.name)
+        for obligation in getattr(saved, "obligations", None) or []:
+            if isinstance(obligation, Obligation) and obligation.id == obligation_id:
+                return obligation, stage.name
+    return None, None
+
+
+__all__ = [
+    "CallDetail",
+    "CallRecord",
+    "ObligationView",
+    "Rating",
+    "Recording",
+    "RunError",
+    "RunFormatError",
+    "RunList",
+    "RunListEntry",
+    "RunNotFound",
+    "RunParts",
+    "RunSummary",
+    "RunView",
+    "Runs",
+    "StageCalls",
+    "StageDetail",
+    "StageLine",
+    "StageView",
+    "UnreadableRun",
+    "calls_about",
+    "obligation_trace",
+    "read_calls",
+    "read_defect_sets",
+    "read_review",
+    "read_run",
+    "read_stage_output",
+    "read_stage_output_file",
+    "read_stages",
+    "render_footer",
+]

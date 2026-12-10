@@ -18,10 +18,8 @@ from acceptance.llm import LLMError
 from acceptance.mutation.settings import ExecutionSettings
 from acceptance.requirement.ledger import LedgerStore
 from acceptance.review_store import ReviewStore
-from acceptance.run_record import (
-    DECOMPOSE_RESULT_FILE,
-    REVIEW_FILE,
-    RunStore,
+from acceptance.run_record import DECOMPOSE_RESULT_FILE, REVIEW_FILE, RunStore
+from acceptance.runs import (
     calls_about,
     obligation_trace,
     read_review,

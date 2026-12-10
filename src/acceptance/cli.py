@@ -74,7 +74,14 @@ from acceptance.run_record import (
     RunRecorder,
     RunStore,
     record_run,
-    render_footer,
+)
+from acceptance.runs import RunFormatError, RunNotFound, Runs, render_footer
+from acceptance.runs_text import (
+    render_call,
+    render_obligation,
+    render_run,
+    render_run_list,
+    render_stage,
 )
 from acceptance.serialization import canonical_json
 from acceptance.stage_outputs import (
@@ -1258,6 +1265,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit the structured coverage classifications as JSON.",
     )
 
+    listing = subparsers.add_parser(
+        "runs", help="List recorded runs, newest first, from .acceptance/runs/."
+    )
+    listing.add_argument("--command", dest="run_command", default=None, help="check or decompose.")
+    listing.add_argument(
+        "--outcome",
+        default=None,
+        help="A status (completed, failed, interrupted, running) or a verdict.",
+    )
+    listing.add_argument(
+        "--task", default=None, help="Part of the task file's path, or its digest."
+    )
+    listing.add_argument("--json", action="store_true", help="Emit the run list as JSON.")
+
+    shown = subparsers.add_parser("run", help="Show one recorded run.")
+    shown.add_argument(
+        "run_id", metavar="RUN_ID", help="The run id `check` or `decompose` printed."
+    )
+    focus = shown.add_mutually_exclusive_group()
+    focus.add_argument("--stage", default=None, help="Show one step: its output and its calls.")
+    focus.add_argument(
+        "--call", default=None, metavar="KEY", help="Show one call, joined to its recording."
+    )
+    focus.add_argument(
+        "--obligation", default=None, metavar="ID", help="Follow one obligation through the run."
+    )
+    shown.add_argument("--json", action="store_true", help="Emit the structure as JSON.")
+
     setter = subparsers.add_parser(
         "set-test-command",
         help="Set, for this repository, the command you run your tests with.",
@@ -1360,10 +1395,42 @@ def _report_test_command(config: SandboxConfig) -> None:
     print(f"environment variables passed to the tests: {names}", file=sys.stderr)
 
 
+def run_runs_command(args: argparse.Namespace, runs: Runs | None = None) -> int:
+    """`acceptance runs` and `acceptance run`, read through `acceptance.runs` alone.
+
+    `--json` prints the read layer's model exactly as dumped, so anything the
+    viewer shows is reachable here in the same shape.
+    """
+    runs = runs or Runs()
+    try:
+        if args.command == "runs":
+            model = runs.list_runs(command=args.run_command, outcome=args.outcome, task=args.task)
+            text = render_run_list
+        elif args.stage is not None:
+            model, text = runs.stage(args.run_id, args.stage), render_stage
+        elif args.call is not None:
+            model, text = runs.call(args.run_id, args.call), render_call
+        elif args.obligation is not None:
+            model, text = runs.obligation(args.run_id, args.obligation), render_obligation
+        else:
+            model, text = runs.run(args.run_id), render_run
+    except (RunNotFound, RunFormatError) as exc:
+        print(f"acceptance: error: {exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(model.model_dump_json(indent=2))
+    else:
+        print(text(model))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     load_env_file(Path.cwd())
+
+    if args.command in ("runs", "run"):
+        return run_runs_command(args)
 
     if args.command == "set-test-command":
         return run_set_test_command(

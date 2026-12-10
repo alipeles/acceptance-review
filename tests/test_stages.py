@@ -24,7 +24,8 @@ from acceptance.config import RunConfig
 from acceptance.llm import SERVED_FROM_RECORDING, Mode, TranscriptStore
 from acceptance.requirement.ledger import LedgerStore
 from acceptance.review_store import ReviewStore
-from acceptance.run_record import RunStore, read_calls, read_run, read_stages
+from acceptance.run_record import RunStore
+from acceptance.runs import read_calls, read_run, read_stages
 from acceptance.stages import (
     CHECK,
     DECOMPOSE,

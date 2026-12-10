@@ -167,6 +167,49 @@ class RunUsage(BaseModel):
     def replayed_calls(self) -> int:
         return sum(stage.replayed_calls for stage in self.stages)
 
+    def totals(self) -> RunTotals:
+        """The run's figures summed over every stage: the footer's last lines,
+        as one typed record (#456)."""
+        live_seconds = [s.call_seconds for s in self.stages if s.call_seconds is not None]
+        return RunTotals(
+            calls=self.provider_calls + self.replayed_calls,
+            provider_calls=self.provider_calls,
+            replayed_calls=self.replayed_calls,
+            prompt_tokens=sum(stage.prompt_tokens for stage in self.stages),
+            completion_tokens=sum(stage.completion_tokens for stage in self.stages),
+            run_spend_usd=self.run_spend_usd,
+            evidence_cost_usd=self.evidence_cost_usd,
+            anthropic_run_spend_usd=self.anthropic_run_spend_usd,
+            anthropic_evidence_cost_usd=self.anthropic_evidence_cost_usd,
+            other_run_spend_usd=self.other_run_spend_usd,
+            other_evidence_cost_usd=self.other_evidence_cost_usd,
+            call_seconds=sum(live_seconds) if live_seconds else None,
+        )
+
+
+class RunTotals(BaseModel):
+    """One run's model-call figures, summed over its stages (#456).
+
+    The same two money figures the footer prints, by the same names, from the
+    same `summarize`: `run_spend_usd` is what this run's LIVE calls cost (the
+    bill), `evidence_cost_usd` what every call cost when it was recorded,
+    replayed ones included. `call_seconds` sums live calls' provider time, as
+    the footer's time column does; it is not wall clock.
+    """
+
+    calls: int = 0
+    provider_calls: int = 0
+    replayed_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    run_spend_usd: float = 0.0
+    evidence_cost_usd: float = 0.0
+    anthropic_run_spend_usd: float = 0.0
+    anthropic_evidence_cost_usd: float = 0.0
+    other_run_spend_usd: float = 0.0
+    other_evidence_cost_usd: float = 0.0
+    call_seconds: float | None = None
+
 
 def _number(usage: Mapping[str, Any], name: str) -> float | None:
     """One numeric usage field, or None if it is missing or not a number.
