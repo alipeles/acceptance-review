@@ -9,6 +9,7 @@ import { getJSON } from '../api.js';
 import { h } from '../dom.js';
 import { kind, legend } from '../kinds.js';
 import { keepCurrent } from '../poll.js';
+import { tabBar } from '../tabs.js';
 import { EXPLAIN, grouped, screen as format } from './run-format.js';
 
 // Step number, step, given → produced, timeline, wall time, calls, tokens, spend.
@@ -37,7 +38,7 @@ function outcome(result) {
   );
 }
 
-function head(header) {
+export function head(header) {
   return h(
     'section',
     { class: 'run-head' },
@@ -204,12 +205,12 @@ export async function renderRun(screen, params) {
 function draw(screen, view) {
   const nodes = document.createDocumentFragment();
   const drawn = format(view);
-  build(nodes, drawn);
+  build(nodes, drawn, view);
   screen.replaceChildren(nodes);
   return drawn;
 }
 
-function build(screen, { header, timeline }) {
+function build(screen, { header, timeline }, view) {
   document.title = `${header.running ? 'running · ' : ''}${header.crumb} · acceptance`;
 
   screen.append(head(header));
@@ -217,6 +218,7 @@ function build(screen, { header, timeline }) {
   screen.lastChild.querySelector('.run-head-title').append(h('a', {
     href: `/runs/${encodeURIComponent(view.summary.run.run_id)}/compare`, 'data-link': true, class: 'run-compare-link',
   }, 'Compare with another run →'));
+  screen.lastChild.append(tabBar(view.summary.run, 'pipeline'));
   if (header.error) screen.append(stoppedNotice(header.error));
 
   if (timeline.timed) {

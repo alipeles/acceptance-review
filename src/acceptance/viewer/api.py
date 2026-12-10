@@ -82,6 +82,10 @@ def _obligations(ctx: ApiContext, params: dict[str, str], _query: dict[str, str]
     return _dump(ctx.runs.obligations(params["run_id"]))
 
 
+def _report(ctx: ApiContext, params: dict[str, str], _query: dict[str, str]) -> Any:
+    return _dump(ctx.runs.report(params["run_id"]))
+
+
 def _compare_choices(ctx: ApiContext, params: dict[str, str], _query: dict[str, str]) -> Any:
     return _dump(ctx.runs.compare_choices(params["run_id"]))
 
@@ -99,6 +103,7 @@ ROUTES: tuple[Route, ...] = (
     Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/stages/(?P<name>{_SEGMENT})$"), _stage),
     Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/calls/(?P<key>{_SEGMENT})$"), _call),
     Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/obligations$"), _obligations),
+    Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/report$"), _report),
     Route(
         re.compile(
             rf"^/api/runs/(?P<run_id>{_SEGMENT})/obligations/(?P<obligation_id>{_SEGMENT})$"

@@ -36,6 +36,7 @@ from acceptance.defects.support import DerivedSupport
 from acceptance.evidence_tier import EvidenceTier
 from acceptance.llm import SERVED_FROM_PROVIDER, SERVED_FROM_RECORDING
 from acceptance.mutation.attempt import MutationAttempt, MutationOutcomeKind
+from acceptance.requirement.declaration import declaration_absent_finding
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import (
     Claim,
@@ -45,6 +46,7 @@ from acceptance.review_state import (
     DefectType,
     MandateUnit,
     Obligation,
+    ObligationChange,
     ObligationType,
     OpenQuestion,
     PairJudge,
@@ -52,6 +54,7 @@ from acceptance.review_state import (
     Reference,
     RequiredEvidence,
     Review,
+    ReviewDelta,
     TestRecommendation,
     TextSpan,
     UnitDecision,
@@ -71,9 +74,11 @@ from acceptance.stage_outputs import (
     ResultStorageOutput,
     StageOutputFile,
     SynthesisOutput,
+    VerdictOutput,
 )
 from acceptance.stages import STAGE_BY_NAME, output_file, stage_for_call
 from acceptance.usage import summarize
+from acceptance.verdict import derive_verdict
 
 FIXTURE_RUNS = Path(__file__).resolve().parent / "fixtures" / "run-records" / "runs"
 
@@ -1866,6 +1871,123 @@ def write_obligation_states(root: Path) -> Path:
     return root
 
 
+# --- check runs for the Report tab (#462) ---------------------------------------
+
+REPORT_RUN = "462c4ec4a41c09e7"  # incomplete: findings, a recommendation, an open question
+CLARIFY_RUN = "462c1a51f1ca7e00"  # needs_clarification: the open question left open
+POSITIVE_RUN = "462b0a2d5e7f1c00"  # no_material_gaps, with its bound beside it
+
+
+def _report_review(
+    review: Review, prescribed: Any, *, positive: bool, question_open: bool
+) -> Review:
+    """The Obligation screen's run, changed into one of the Report tab's states.
+
+    The completion is derived by `verdict.derive_verdict`, the function the
+    pipeline derives it with, from the obligations, findings and questions
+    below, so each run's verdict, rationale and limitations are what a real
+    review over them would hold.
+    """
+    obligations = []
+    for o in review.obligation_map:
+        if positive and o.required_evidence.requires_tests:
+            o = o.model_copy(
+                update={
+                    "evidence_class": "strongly_supported",
+                    "covered_defects": o.enumerated_defects,
+                    "test_evidence": o.test_evidence or [_TEST],
+                    "achieved_evidence_tier": EvidenceTier.DEFECT_KILLED
+                    if o.id == "one-per-month"
+                    else EvidenceTier.STATIC,
+                }
+            )
+        obligations.append(o)
+    [question] = review.open_questions
+    if not question_open:
+        question = question.model_copy(
+            update={
+                "resolved": True,
+                "resolution_rationale": "The diff adds the remainder to the last payment, so "
+                "the last payment absorbs the rounding.",
+            }
+        )
+    findings = [*review.findings, declaration_absent_finding()]
+    update: dict[str, Any] = {
+        "obligation_map": obligations,
+        "open_questions": [question],
+        "findings": findings,
+        "completion": derive_verdict(
+            obligations, findings, [question], review.claim_set, review.uncited_claims
+        ),
+    }
+    if positive:
+        update |= {"recommendations": [], "unobtained_recommendations": [], "delta": None}
+    else:
+        # What this run's recommendation step prescribed, as it saved it: one
+        # for each obligation not strongly supported, and one asked for and
+        # not obtained.
+        update["recommendations"] = list(prescribed.recommendations)
+        update["unobtained_recommendations"] = list(prescribed.unobtained)
+        update["delta"] = ReviewDelta(
+            prior_reviewed_revision="1c0e2aa4" + "0" * 32,
+            previous_verdict="incomplete",
+            verdict=update["completion"].verdict.value,
+            obligation_changes=[
+                ObligationChange(
+                    obligation_id="one-per-month",
+                    description="The schedule has one payment per month",
+                    previous_coverage_status="addressed",
+                    coverage_status="addressed",
+                    previous_evidence_class="partially_supported",
+                    evidence_class="strongly_supported",
+                ),
+                ObligationChange(
+                    obligation_id=FINAL,
+                    description="The last payment clears the balance",
+                    previous_coverage_status="addressed",
+                    coverage_status="addressed",
+                    previous_evidence_class="partially_supported",
+                    evidence_class="indeterminate",
+                ),
+            ],
+        )
+    return review.model_copy(update=update)
+
+
+def write_report_states(root: Path) -> Path:
+    """Three check runs for the Report tab under `root`, beside the Obligation
+    screen's runs they are built from. Returns `root`."""
+    write_obligation_states(root)
+    source = root / OBLIGATION_RUN
+    review = Review.from_dict(json.loads((source / "review.json").read_text()))
+    prescribed = _load(source, "test recommendation").prescribed
+    for n, (run_id, positive, question_open) in enumerate(
+        [(REPORT_RUN, False, False), (CLARIFY_RUN, False, True), (POSITIVE_RUN, True, False)]
+    ):
+        directory = root / run_id
+        shutil.copytree(source, directory)
+        changed = _report_review(review, prescribed, positive=positive, question_open=question_open)
+        (directory / "review.json").write_text(json.dumps(changed.to_dict()) + "\n")
+        completion = changed.completion
+        _write_output(
+            directory,
+            "verdict",
+            VerdictOutput(findings=changed.findings, completion=completion, delta=changed.delta),
+        )
+        record = RunRecord.model_validate_json((directory / "run.json").read_text())
+        record = record.model_copy(
+            update={
+                "run_id": run_id,
+                "continues": OBLIGATION_RUN if not positive else None,
+                "started_at": f"2026-12-10T1{n}:00:00+00:00",
+                "ended_at": f"2026-12-10T1{n}:00:02.500000+00:00",
+                "outcome": {**(record.outcome or {}), "verdict": completion.verdict.value},
+            }
+        )
+        (directory / "run.json").write_text(record.model_dump_json(indent=2) + "\n")
+    return root
+
+
 # --- runs for the Compare screen (#464) -------------------------------------------
 #
 # Each is the fixture check copied and changed in one stated way, so the
@@ -2073,7 +2195,10 @@ if __name__ == "__main__":
         write_compare_states(Path(sys.argv[1]))
         sys.exit(0)
 
-    if sys.argv[2:] == ["--stage-states"]:
+    if sys.argv[2:] == ["--report-states"]:
+        write_call_states(Path(sys.argv[1]), Path(sys.argv[1]).parent / "transcripts")
+        write_report_states(Path(sys.argv[1]))
+    elif sys.argv[2:] == ["--stage-states"]:
         write_stage_states(Path(sys.argv[1]))
     elif sys.argv[2:3] == ["--call-states"]:
         write_call_states(Path(sys.argv[1]), Path(sys.argv[3]))

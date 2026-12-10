@@ -6,12 +6,15 @@ import { interceptLinks, navigate, resolve, route } from './router.js';
 import { renderCall } from './screens/call.js';
 import { renderCompare, renderCompareChoices } from './screens/compare.js';
 import { renderObligation, renderObligations } from './screens/obligation.js';
+import { renderReport, renderRunHome } from './screens/report.js';
 import { renderRun } from './screens/run.js';
 import { renderRuns } from './screens/runs.js';
 import { renderStage } from './screens/stage.js';
 
 route('/runs', renderRuns, { nav: 'runs' });
-route('/runs/:id', renderRun, { nav: 'runs' });
+route('/runs/:id', renderRunHome, { nav: 'runs' });
+route('/runs/:id/pipeline', renderRun, { nav: 'runs' });
+route('/runs/:id/report', renderReport, { nav: 'runs' });
 route('/runs/:id/stages/:name', renderStage, { nav: 'runs' });
 route('/runs/:id/calls/:ref', renderCall, { nav: 'runs' });
 route('/runs/:id/obligations', renderObligations, { nav: 'runs' });
