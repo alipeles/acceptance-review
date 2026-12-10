@@ -91,6 +91,18 @@ export function header(view) {
     result: { ...shown, detail: error ? '' : shown.detail, rationale: summary.rationale || '' },
     error,
     totals: totals(summary),
+    obligations: obligationsLink(summary),
+  };
+}
+
+// The way into the run's obligations (#461), when it saved any.
+function obligationsLink(summary) {
+  const parts = summary.parts;
+  const saved = parts.review || parts.outputs.some((o) => o === 'synthesis' || o === 'obligation linking');
+  if (!saved) return null;
+  return {
+    text: 'Follow an obligation from the task to its rating →',
+    href: `/runs/${encodeURIComponent(summary.run.run_id)}/obligations`,
   };
 }
 

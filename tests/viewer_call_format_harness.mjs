@@ -1,7 +1,8 @@
-// Runs the Call screen's formatting (call-format.js) outside a browser, for
-// tests/test_viewer_call_screen.py. No dependencies: plain Node.
+// Runs a screen's formatting module outside a browser, for
+// tests/test_viewer_call_screen.py and test_viewer_obligation_screen.py. Plain Node.
 //
-// argv[2]: path to call-format.js. stdin: a CallDetail as JSON.
+// argv[2]: path to a format module (call-format.js, obligation-format.js). argv[3],
+// optional: the function to run, `screen` unless named. stdin: its input as JSON.
 // stdout: {"screen": {...}, "accessed": [...field paths...]}.
 //
 // The detail is wrapped in a Proxy that records every field path the
@@ -32,5 +33,5 @@ function record(value, path) {
   });
 }
 
-const screen = format.screen(record(detail, ''));
+const screen = format[process.argv[3] || 'screen'](record(detail, ''));
 process.stdout.write(JSON.stringify({ screen, accessed: [...accessed].sort() }));
