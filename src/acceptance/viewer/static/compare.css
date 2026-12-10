@@ -1,0 +1,132 @@
+/* The Compare screen (screens/compare.js, #464). Kept apart from app.css so
+ * the screens being built at the same time do not edit the same lines. */
+
+.run-compare-link { font-size: 13px; font-weight: 500; }
+
+.compare-head { gap: 14px; }
+/* The shared title block grows along a row; in this column it must not. */
+.compare-head .run-head-title { flex: none; }
+.compare-picker { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+.compare-pick {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.compare-pick .mono { font-size: 12.5px; }
+.compare-pick-sub { font-size: 11.5px; color: var(--ink-3); }
+.compare-pick:hover { background: var(--hover); color: var(--ink); }
+.compare-pick.is-on { border-color: var(--ink); background: var(--ink); color: #FFFFFF; }
+.compare-pick.is-on .compare-pick-sub { color: var(--ink-4); }
+
+.compare-pair { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); align-items: stretch; }
+.compare-arrow { display: flex; align-items: center; justify-content: center; color: var(--ink-3); }
+.compare-run {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.compare-run .run-crumb { overflow-wrap: anywhere; }
+.compare-run-sub { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.compare-figures { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 4px; }
+.compare-figures > div, .compare-tiles > div { display: flex; flex-direction: column; }
+.compare-label { font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
+.compare-value { font-size: 17px; }
+.compare-value.is-zero { color: var(--ink-4); }
+.compare-result { margin-top: 3px; font-family: var(--mono); font-size: 12px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 3px; align-self: flex-start; }
+
+/* The one sentence at the top. Each kind has its own border, not colour alone. */
+.compare-headline { border-radius: 6px; padding: 12px 16px; font-size: 15px; }
+.compare-headline strong { font-weight: 600; }
+.headline-variance { border: 2px solid #C2570C; background: #FFF6ED; color: #5A2704; }
+.headline-inputs { border: 1px solid var(--ink); border-left: 6px solid var(--ink); background: var(--paper); color: var(--ink); }
+.headline-same { border: 1px solid #2F5BD0; background: #EEF2FD; color: #1E3F9E; }
+
+.compare-input {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1fr) 96px;
+  gap: 10px;
+  padding: 7px 18px;
+  border-bottom: 1px solid var(--rule-2);
+  font-size: 13px;
+  align-items: baseline;
+}
+.compare-input:last-child { border-bottom: none; }
+.compare-input .mono { font-size: 12.5px; overflow-wrap: anywhere; }
+.compare-input.is-different { background: #FFF6ED; }
+.compare-status { font-size: 12px; color: var(--ink-3); }
+.status-differs { color: #8A3B06; font-weight: 600; }
+
+.compare-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); border-bottom: 1px solid var(--rule-2); }
+.compare-tiles > div { padding: 10px 16px; border-right: 1px solid var(--rule-2); }
+.compare-tiles .compare-value { font-size: 18px; }
+
+.compare-diff-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.compare-badge { font-family: var(--mono); font-size: 12px; padding: 1px 7px; border-radius: 3px; border: 1px solid var(--line); background: var(--ground); }
+.badge-changed { border-color: #C2570C; background: #FFF6ED; color: #8A3B06; }
+.badge-added, .badge-removed { border-color: var(--ink-3); }
+.compare-sub { font-size: 12.5px; color: var(--ink-3); }
+.compare-reworded dd { font-size: 13.5px; }
+del { text-decoration: line-through; background: #ECEEF2; color: var(--ink-3); }
+ins { text-decoration: underline; text-decoration-thickness: 1px; background: #EEF2FD; color: #15317F; }
+
+/* Both chains side by side. The first step where they differ is outlined. */
+.compare-chain { border-left: none; border-right: none; border-radius: 0; }
+.compare-chain-inner { min-width: 860px; }
+.compare-step {
+  display: grid;
+  grid-template-columns: 30px 170px minmax(0, 1fr) minmax(0, 1fr) 150px;
+  gap: 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--rule-2);
+  font-size: 13px;
+  align-items: start;
+}
+.compare-step.table-head { padding: 8px 18px; }
+.compare-step.state-first-difference { outline: 2px solid var(--ink); outline-offset: -2px; background: #FFFFFF; }
+.compare-step.state-also-differs { background: #FAFBFC; }
+.compare-items { gap: 4px; }
+.compare-items li { overflow-wrap: anywhere; }
+.compare-items li.is-changed { border-left: 3px solid #C2570C; padding-left: 7px; }
+.compare-item-label { font-size: 12px; color: var(--ink-2); }
+.compare-item-value { font-weight: 600; }
+.compare-side { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.compare-calls { font-size: 12.5px; }
+.compare-mark { font-size: 12.5px; }
+.mark-same { color: var(--ink-3); }
+.mark-first { align-self: start; font-family: var(--mono); font-size: 12px; padding: 1px 7px; border-radius: 3px; background: var(--ink); color: #FFFFFF; }
+.mark-also { color: #8A3B06; }
+
+/* The steps' bar: replayed and live use the shared kinds; a call reused from
+ * an earlier review is an outlined empty box, since no call was made. */
+.compare-bar { display: flex; height: 8px; border-radius: 1px; overflow: hidden; background: #FFFFFF; border: 1px solid var(--rule); }
+.compare-bar > span { display: block; height: 100%; }
+.compare-reused { background: #FFFFFF; box-shadow: inset 0 0 0 1px var(--ink); }
+.compare-stage { padding: 8px 18px; font-size: 13px; }
+.compare-whole { font-weight: 600; }
+.change-down { color: #1E3F9E; }
+.change-up { color: #8A3B06; }
+.change-same { color: var(--ink-3); }
+.compare-foot { font-size: 12.5px; }
+
+@media (max-width: 640px) {
+  .compare-pair { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .compare-arrow { transform: rotate(90deg); height: 20px; }
+  .compare-input { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 8px 16px; }
+  .compare-input.table-head { display: none; }
+  .compare-input > [data-label]::before { content: attr(data-label) " "; font-family: var(--sans); font-size: 11px; color: var(--ink-3); }
+  .compare-chain-inner { min-width: 0; }
+  .compare-step { grid-template-columns: 26px minmax(0, 1fr); gap: 6px 10px; }
+  .compare-step.table-head { display: none; }
+  .compare-step > [data-label], .compare-step > .compare-mark { grid-column: 2; }
+  .compare-step > [data-label]::before { content: attr(data-label); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
+}

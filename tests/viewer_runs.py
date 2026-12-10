@@ -72,7 +72,7 @@ from acceptance.stage_outputs import (
     StageOutputFile,
     SynthesisOutput,
 )
-from acceptance.stages import STAGE_BY_NAME, output_file
+from acceptance.stages import STAGE_BY_NAME, output_file, stage_for_call
 from acceptance.usage import summarize
 
 FIXTURE_RUNS = Path(__file__).resolve().parent / "fixtures" / "run-records" / "runs"
@@ -1866,8 +1866,212 @@ def write_obligation_states(root: Path) -> Path:
     return root
 
 
+# --- runs for the Compare screen (#464) -------------------------------------------
+#
+# Each is the fixture check copied and changed in one stated way, so the
+# comparison's every difference is one the fixture made:
+#
+# - `COMPARE_RUN` continues the fixture check over the same inputs. Exactly two
+#   things differ: `equal-payments` is reworded and renamed
+#   `same-payment-each-month` (it cites the same claim), and `one-per-month`'s
+#   rating moves from partially to strongly supported because pair mapping now
+#   says a test kills `one-per-month/wrong-amount`. Its calls are replayed but
+#   for pair mapping's, asked again, and its renamed obligation's defect set is
+#   reused from an earlier review, so the enumeration call about it is not made.
+# - `REPLAY_FIRST` and `REPLAY_SECOND` are the fixture check with every call
+#   replayed, the second slower: identical results, only the time differs.
+# - `OTHER_HEAD` is the fixture check at another head under another tool
+#   version: the inputs differ, and the comparison says which.
+
+COMPARE_RUN = "464c0de5a1b2c3d4"
+REPLAY_FIRST = "464a11ce5eed0001"
+REPLAY_SECOND = "464a11ce5eed0002"
+OTHER_HEAD = "464d1ffe12e4ead0"
+RENAMED = "same-payment-each-month"
+REWORDED = "Each month's payment is the same amount"
+MOVED = "one-per-month"
+_OTHER_HEAD_SHA = "9c1e7d2b4a6f8e0d1c3b5a79e8f6d4c2b0a19283"
+
+
+def _walk(value: Any, change: Callable[[Any], Any]) -> Any:
+    """`value` with `change` applied to every dict and string inside it."""
+    if isinstance(value, dict):
+        return change({k: _walk(v, change) for k, v in value.items()})
+    if isinstance(value, list):
+        return [_walk(v, change) for v in value]
+    return change(value)
+
+
+def _rewrite(directory: Path, change: Callable[[Any], Any]) -> None:
+    """Apply `change` through every saved output, the review and the calls."""
+    for path in [*(directory / "outputs").glob("*.json"), directory / "review.json"]:
+        path.write_text(json.dumps(_walk(json.loads(path.read_text()), change)) + "\n")
+    calls = directory / "calls.jsonl"
+    lines = [_walk(json.loads(line), change) for line in calls.read_text().splitlines()]
+    calls.write_text("".join(json.dumps(c) + "\n" for c in lines))
+
+
+def _copy_run(root: Path, run_id: str, **fields: Any) -> Path:
+    directory = root / run_id
+    shutil.copytree(FIXTURE_RUNS / FIXTURE_CHECK, directory)
+    record = RunRecord.model_validate_json((directory / "run.json").read_text())
+    (directory / "run.json").write_text(
+        record.model_copy(update={"run_id": run_id, **fields}).model_dump_json(indent=2) + "\n"
+    )
+    return directory
+
+
+def _retime(directory: Path, *, scale: float, live: Callable[[dict], bool]) -> None:
+    """Every call replayed unless `live` says it was asked again; each step's
+    wall time multiplied by `scale`; the run's totals summed again."""
+    calls = [json.loads(line) for line in (directory / "calls.jsonl").read_text().splitlines()]
+    for call in calls:
+        if not live(call):
+            call["served_from"] = SERVED_FROM_RECORDING
+            call["seconds"] = None
+        else:
+            call["served_from"] = SERVED_FROM_PROVIDER
+            call["seconds"] = call.get("recorded_seconds")
+    (directory / "calls.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+    record = RunRecord.model_validate_json((directory / "run.json").read_text())
+    started = datetime.fromisoformat(record.started_at)
+    lines = []
+    at = 0.0
+    for raw in (directory / "stages.jsonl").read_text().splitlines():
+        line = json.loads(raw)
+        mine = [c for c in calls if (stage_for(c) == line["name"])]
+        seconds = (line.get("seconds") or 0.0) * scale
+        live_seconds = [c["seconds"] for c in mine if c["seconds"] is not None]
+        line |= {
+            "calls": len(mine),
+            "seconds": seconds,
+            "started_at": (started + timedelta(seconds=at)).isoformat(),
+            "ended_at": (started + timedelta(seconds=at + seconds)).isoformat(),
+            "call_seconds": sum(live_seconds) if live_seconds else None,
+        }
+        at += seconds
+        lines.append(json.dumps(line))
+    (directory / "stages.jsonl").write_text("".join(line + "\n" for line in lines))
+    ended = started + timedelta(seconds=at + 0.05)
+    (directory / "run.json").write_text(
+        record.model_copy(
+            update={"ended_at": ended.isoformat(), "totals": summarize(calls).totals()}
+        ).model_dump_json(indent=2)
+        + "\n"
+    )
+
+
+def stage_for(call: dict) -> str | None:
+    """The step a recorded call belongs to, by its label."""
+    step = stage_for_call(call.get("stage") or "")
+    return step.name if step is not None else None
+
+
+def _rename_and_reword(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.replace("equal-payments", RENAMED)
+    if isinstance(value, dict) and value.get("id") == RENAMED and "observable_behavior" in value:
+        return value | {"description": REWORDED}
+    return value
+
+
+def _move_rating(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    if value.get("defect_id") == f"{MOVED}/wrong-amount" and "kills" in value:
+        return value | {"kills": True, "judged_by": "jev", "jev_probability": 0.8}
+    if value.get("obligation_id") == MOVED and "evidence_class" in value and "covered" in value:
+        return value | {
+            "evidence_class": "strongly_supported",
+            "covered": 2,
+            "explanation": "Some candidate test would fail on 2 of 2 enumerated ways this "
+            "change could fail the criterion (static prediction).",
+        }
+    if value.get("id") == MOVED and value.get("evidence_class") is not None:
+        return value | {"evidence_class": "strongly_supported", "covered_defects": 2}
+    if isinstance(value.get("recommendations"), list):
+        kept = [r for r in value["recommendations"] if r.get("obligation_id") != MOVED]
+        value = value | {"recommendations": kept}
+    if "rationale" in value and "verdict" in value:
+        value = value | {
+            "rationale": f"1 obligation(s) with non-discriminating test evidence ({RENAMED})."
+        }
+    return value
+
+
+def _reuse_renamed_defects(directory: Path) -> None:
+    """The renamed obligation's defect set reused from an earlier review: its
+    enumeration call is not made."""
+    path = directory / output_file("defect enumeration")
+    saved = json.loads(path.read_text())
+    for defect_set in saved["output"]["defect_sets"]:
+        if defect_set["obligation_id"] == RENAMED:
+            defect_set["carried_from"] = "25e64fad92163c239f36caaf059b22568697dd39"
+    path.write_text(json.dumps(saved) + "\n")
+    calls = [json.loads(line) for line in (directory / "calls.jsonl").read_text().splitlines()]
+    kept = [
+        c
+        for c in calls
+        if not (
+            c["stage"] == "defect enumeration"
+            and any(i["id"] == RENAMED for i in (c.get("subjects") or {}).get("items") or [])
+        )
+    ]
+    (directory / "calls.jsonl").write_text("".join(json.dumps(c) + "\n" for c in kept))
+
+
+def write_compare_states(root: Path) -> Path:
+    """The fixture check and the four runs compared against it, under `root`."""
+    root.mkdir(parents=True, exist_ok=True)
+    if not (root / FIXTURE_CHECK).exists():
+        shutil.copytree(FIXTURE_RUNS / FIXTURE_CHECK, root / FIXTURE_CHECK)
+
+    directory = _copy_run(
+        root,
+        COMPARE_RUN,
+        continues=FIXTURE_CHECK,
+        arguments={"continue_from": FIXTURE_CHECK, "task": "task.md"},
+        started_at="2026-12-10T10:15:00+00:00",
+    )
+    _rewrite(directory, _rename_and_reword)
+    _rewrite(directory, _move_rating)
+    _reuse_renamed_defects(directory)
+    _retime(directory, scale=0.6, live=lambda c: c["stage"] == "defect-to-test pair mapping")
+
+    for run_id, started, scale in (
+        (REPLAY_FIRST, "2026-12-10T11:00:00+00:00", 1.0),
+        (REPLAY_SECOND, "2026-12-10T11:05:00+00:00", 1.7),
+    ):
+        _retime(
+            _copy_run(root, run_id, started_at=started, mode="replay"),
+            scale=scale,
+            live=lambda c: False,
+        )
+
+    record = RunRecord.model_validate_json((root / FIXTURE_CHECK / "run.json").read_text())
+    _retime(
+        _copy_run(
+            root,
+            OTHER_HEAD,
+            head=_OTHER_HEAD_SHA,
+            arguments=record.arguments | {"head": _OTHER_HEAD_SHA},
+            tool_version="0.2.0",
+            started_at="2026-12-10T12:00:00+00:00",
+        ),
+        scale=1.0,
+        live=lambda c: c["served_from"] == SERVED_FROM_PROVIDER,
+    )
+    return root
+
+
 if __name__ == "__main__":
     import sys
+
+    if sys.argv[2:] == ["--compare-states"]:
+        write_stage_states(Path(sys.argv[1]))
+        write_obligation_states(Path(sys.argv[1]))
+        write_compare_states(Path(sys.argv[1]))
+        sys.exit(0)
 
     if sys.argv[2:] == ["--stage-states"]:
         write_stage_states(Path(sys.argv[1]))
