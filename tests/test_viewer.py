@@ -3,7 +3,7 @@
 The Acceptance items this file covers are the ones that need no run data:
 the server binds to 127.0.0.1, no shipped front-end file loads anything from
 another host, and the front-end files are in the built package's data. The
-parity and Runs-screen items wait for #456, the read layer over run records.
+items over run data are in `tests/test_viewer_runs_screen.py`.
 """
 
 from __future__ import annotations
@@ -127,11 +127,12 @@ def test_static_paths_cannot_leave_the_static_directory(running, path):
     assert b"HOST" not in body
 
 
-def test_the_runs_route_is_an_empty_placeholder_until_the_read_layer(running):
+def test_a_repository_with_no_runs_lists_none(running):
+    """The viewer reads `<repo>/.acceptance/runs/`, which here does not exist."""
     status, headers, body = _request(running, "GET", "/api/runs")
     assert status == 200
     assert headers["Content-Type"] == "application/json"
-    assert json.loads(body) == {"runs": [], "placeholder": True}
+    assert json.loads(body) == {"runs": [], "unreadable": []}
 
 
 def test_an_unknown_api_path_is_a_404(running):

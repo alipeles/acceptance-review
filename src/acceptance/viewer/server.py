@@ -22,9 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from acceptance.viewer.api import ApiContext, NotFound, dispatch
+from acceptance.runs import Runs
+from acceptance.viewer.api import ApiContext, NotFound, Unreadable, dispatch
 
 if TYPE_CHECKING:  # `importlib.resources.abc` is 3.11+; the floor is 3.10.
     from importlib.resources.abc import Traversable
@@ -75,6 +76,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
     server_version = "acceptance-ui"
     sys_version = ""
     repo: Path = Path(".")
+    # The read layer's own default (`Runs().root`), so the location of run
+    # records is spelled only in `acceptance.runs` and `run_record`.
+    runs_root: Path = Runs().root
 
     def do_GET(self) -> None:
         self._answer(include_body=True)
@@ -88,13 +92,20 @@ class ViewerHandler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
 
     def _answer(self, *, include_body: bool) -> None:
-        path = unquote(urlsplit(self.path).path)
+        parts = urlsplit(self.path)
+        path = unquote(parts.path)
         if path == "/api" or path.startswith("/api/"):
+            query = {name: values[-1] for name, values in parse_qs(parts.query).items()}
+            context = ApiContext(repo=self.repo, runs=Runs(root=self.runs_root))
             try:
-                payload = dispatch(path, ApiContext(repo=self.repo))
-            except NotFound:
-                body = json.dumps({"error": "not found", "path": path}).encode()
+                payload = dispatch(path, context, query)
+            except NotFound as exc:
+                body = json.dumps({"error": "not found", "detail": str(exc)}).encode()
                 self._send(HTTPStatus.NOT_FOUND, body, ".json", include_body)
+                return
+            except Unreadable as exc:
+                body = json.dumps({"error": "unreadable run", "detail": str(exc)}).encode()
+                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, ".json", include_body)
                 return
             self._send(HTTPStatus.OK, json.dumps(payload).encode(), ".json", include_body)
             return
@@ -122,9 +133,20 @@ class ViewerHandler(BaseHTTPRequestHandler):
         """Quiet: a request log on stderr would bury the address line."""
 
 
-def make_server(port: int = DEFAULT_PORT, repo: Path | None = None) -> ThreadingHTTPServer:
-    """A server bound to 127.0.0.1. `port=0` picks a free one (used by tests)."""
-    handler = type("BoundViewerHandler", (ViewerHandler,), {"repo": repo or Path.cwd()})
+def make_server(
+    port: int = DEFAULT_PORT, repo: Path | None = None, runs_root: Path | None = None
+) -> ThreadingHTTPServer:
+    """A server bound to 127.0.0.1. `port=0` picks a free one (used by tests).
+
+    Run records are read from `runs_root`, by default the repository's
+    `.acceptance/runs/`, the directory `check` and `decompose` write to.
+    """
+    repo = repo or Path.cwd()
+    handler = type(
+        "BoundViewerHandler",
+        (ViewerHandler,),
+        {"repo": repo, "runs_root": runs_root or repo / Runs().root},
+    )
     server = ThreadingHTTPServer((HOST, port), handler)
     server.daemon_threads = True
     return server

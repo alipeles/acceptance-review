@@ -2,8 +2,8 @@
 
 *Relates to issue #457 (`acceptance ui`: a local read-only server, the app
 shell, and the Runs screen), under umbrella #451 (run record and run viewer).
-Status: accepted and built for the server and the shell; the Runs screen's data
-waits for #456, the read layer over run records. Track: checker.*
+Status: accepted and built: the server, the shell, and the Runs screen over
+#456's read layer (`acceptance.runs`). Track: checker.*
 
 ---
 
@@ -42,6 +42,30 @@ gains no Node toolchain, no `package.json` and no lockfile. Shared pieces are
 modules: `router.js` (history-API routing), `table.js` (the table component),
 `kinds.js` (the four kinds of work), `dom.js` (builds nodes; text is always set
 as text, never parsed as HTML, so stored wording reaches the screen unchanged).
+
+**The API is the read layer, dumped.** Each route in `viewer/api.py` calls
+one function of `acceptance.runs.Runs` (`list_runs`, `run`, `stage`, `call`,
+`obligation`) and returns its model's `model_dump(mode="json")`, unchanged.
+`/api/runs` is what `acceptance runs --json` prints. `RunNotFound` becomes 404
+and `RunFormatError` 422. The screens format; the API never reshapes.
+
+**What a cell says lives in one DOM-free module per screen**
+(`screens/runs-format.js` for Runs). The tests run that same module under
+Node through `tests/viewer_format_harness.mjs`, which imports nothing outside
+Node itself, so the repository still has no `package.json` and no build. The
+harness wraps each run in a Proxy that records every field the formatting
+reads, and the parity test checks each one is present in
+`acceptance runs --json`. On CI (`CI` set) a missing `node` fails these tests
+rather than skipping them; GitHub's Ubuntu runners ship Node.
+
+**Results are shown exactly as stored.** The Result cell is the read layer's
+`result`: a verdict's own value (`incomplete`, `no_material_gaps`), a
+decompose's `18 obligations`, or a status (`failed`). It is not reworded,
+title-cased or mapped to friendlier words, because any mapping is a second
+place where a bounded result could turn into "passed". A `no_material_gaps`
+row adds "at the achievable evidence tier" beneath it. The mockup drew results
+in capitals (`INCOMPLETE`, `NO MATERIAL GAPS`); that is the one visible
+departure from it, and it is the owner's call at sign-off.
 
 **The four kinds of work differ by pattern and label, not only colour.** Live
 model calls are solid blue, replayed calls diagonal hatching, sandboxed test
@@ -98,7 +122,7 @@ badly.
 
 ## Open
 
-- **The run-data routes.** `/api/runs` is a placeholder returning
-  `{"runs": [], "placeholder": true}` until #456 supplies the read layer. #456
-  replaces it with a thin wrapper that returns the read layer's structure
-  exactly; this module does not define what a run looks like.
+- **Screens 2 to 5.** The routes for one run, one stage, one call and one
+  obligation exist and are covered by the parity test; the screens that draw
+  them are #458 to #461. Until then a row's link opens the shell's "no screen
+  at this address" page.
