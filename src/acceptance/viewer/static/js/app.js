@@ -3,6 +3,7 @@
 import { getJSON } from './api.js';
 import { clear, h } from './dom.js';
 import { interceptLinks, navigate, resolve, route } from './router.js';
+import { renderCall } from './screens/call.js';
 import { renderRun } from './screens/run.js';
 import { renderRuns } from './screens/runs.js';
 import { renderStage } from './screens/stage.js';
@@ -10,6 +11,7 @@ import { renderStage } from './screens/stage.js';
 route('/runs', renderRuns, { nav: 'runs' });
 route('/runs/:id', renderRun, { nav: 'runs' });
 route('/runs/:id/stages/:name', renderStage, { nav: 'runs' });
+route('/runs/:id/calls/:ref', renderCall, { nav: 'runs' });
 route('/', () => navigate('/runs', { replace: true }));
 
 function notFound(screen) {

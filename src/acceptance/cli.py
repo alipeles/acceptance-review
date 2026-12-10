@@ -1090,7 +1090,11 @@ def build_parser() -> argparse.ArgumentParser:
     focus = shown.add_mutually_exclusive_group()
     focus.add_argument("--stage", default=None, help="Show one step: its output and its calls.")
     focus.add_argument(
-        "--call", default=None, metavar="KEY", help="Show one call, joined to its recording."
+        "--call",
+        default=None,
+        metavar="KEY_OR_N",
+        help="Show one call, by its recording key or its number in the run (from 1), "
+        "joined to its recording.",
     )
     focus.add_argument(
         "--obligation", default=None, metavar="ID", help="Follow one obligation through the run."

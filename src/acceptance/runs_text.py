@@ -6,9 +6,7 @@ itself: what the text shows is what `--json` would dump.
 
 from __future__ import annotations
 
-import json
-
-from acceptance import stage_text
+from acceptance import call_text, stage_text
 from acceptance.runs import (
     CallDetail,
     CallRecord,
@@ -164,33 +162,9 @@ def render_stage(detail: StageDetail) -> str:
 
 
 def render_call(detail: CallDetail) -> str:
-    call = detail.call
-    lines = [
-        f"run {detail.run_id}, call {call.key}",
-        f"  step:       {call.step or '—'} (label {call.stage})",
-        f"  served:     {'live' if call.live else 'replayed from its recording'}",
-        f"  model:      {call.model or '—'}",
-        f"  usage:      {json.dumps(call.usage, sort_keys=True)}",
-        f"  positions:  {', '.join(str(i) for i in detail.occurrences)}",
-        f"  recording:  {detail.recording_path}",
-    ]
-    if detail.recording_missing or detail.recording is None:
-        lines.append("  The recording is missing: it has been deleted since this run.")
-        return "\n".join(lines)
-    recording = detail.recording
-    lines.append(
-        f"  controls requested: {json.dumps(recording.controls_requested, sort_keys=True)}"
-    )
-    lines.append(f"  controls applied:   {json.dumps(recording.controls_applied, sort_keys=True)}")
-    if recording.stop_reason:
-        lines.append(f"  stop reason: {recording.stop_reason}")
-    for message in recording.request.get("messages") or []:
-        lines.append(f"\n--- {message.get('role', '?')} ---")
-        lines.append(str(message.get("content", "")))
-    lines.append("\n--- response ---")
-    response = recording.response
-    lines.append(response if isinstance(response, str) else json.dumps(response))
-    return "\n".join(lines)
+    """One call, for reading: the same sections, in the same words, as the
+    viewer's Call screen (`viewer/static/js/screens/call-format.js`)."""
+    return call_text.render(detail)
 
 
 def render_obligation(view: ObligationView) -> str:

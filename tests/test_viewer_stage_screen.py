@@ -307,8 +307,22 @@ def test_the_figures_at_the_mockups_scale(screens):
         "calls-time": "3m 38s, 8 at once",
         "tokens": "64,159 in · 14,446 out",
         "spent": "$0.2850",
-        "model": "anthropic/claude-sonnet-5-5 · temperature 0",
+        "model": "anthropic/claude-sonnet-5-5",
+        "controls": "temperature 0",
     }
+
+
+@pytest.mark.parametrize("case", [(D466, "synthesis"), (CHECK, "defect enumeration")])
+def test_the_controls_are_labelled_as_applied(screens, details, repo, case):
+    """The run record holds the controls as the provider applied them, so the
+    figure says so; a bare "seed none · temperature none" beside the model read
+    as if the run asked for nothing."""
+    figures = screens[case]["screen"]["header"]["figures"]
+    (control,) = [f for f in figures if f["key"] == "controls"]
+    assert control["label"] == "controls applied"
+    assert all("temperature" not in f["value"] for f in figures if f["key"] == "model")
+    text = _flat(_cli(repo, "run", case[0], "--stage", case[1]))
+    assert f"controls applied {control['value']}" in text
 
 
 @pytest.mark.parametrize(("run_id", "name"), CASES)

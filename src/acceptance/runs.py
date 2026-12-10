@@ -38,10 +38,12 @@ other questions with `RunFormatError`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -76,8 +78,10 @@ from acceptance.stage_outputs import (
     VerdictOutput,
 )
 from acceptance.stages import (
+    EMBEDDING_QUESTION,
     OUTPUTS_DIRECTORY,
     PURPOSES,
+    QUESTIONS,
     STAGE_BY_NAME,
     STAGES,
     output_file,
@@ -473,11 +477,82 @@ class Recording(BaseModel):
     stop_reason: str | None = None
 
 
+class SavedRecord(BaseModel):
+    """One item a call was asked about, as the run saved it (#460).
+
+    Read from the saved output of a step that ran before the call's step, by
+    the item's kind and id: never parsed back out of the prompt. `record` is
+    None when no earlier step saved one, and the call screen then points to the
+    messages, which hold what the model was actually given.
+    """
+
+    # A subject kind (`call_subjects.SubjectKind`), or `whole` for an input
+    # the call surveyed as a whole (`id` is then `mandate` or `change`).
+    kind: str
+    id: str
+    # The step whose saved output holds the record, and its number in the run.
+    stage: str | None = None
+    position: int | None = None
+    record: Any = None
+    # For a claim listed because an obligation the call was asked about cites
+    # it: that obligation's id. None for an item the call's subjects name.
+    cited_by: str | None = None
+
+
+class MessageSharing(BaseModel):
+    """Whether one message of a call's request is the same in every call
+    issued under the same label in the run: the stage's instructions are, its
+    data is not. Compared by content, over the recordings still on disk."""
+
+    # The message's position in `request.messages` (or `request.input`, for
+    # an embedding), from 0.
+    index: int
+    # Calls under this label in the run, and how many of their recordings
+    # could be read and compared (this call's included).
+    calls: int
+    compared: int
+    # True when every compared recording holds this exact message at this
+    # position; None when this call's is the only recording compared.
+    same_in_every_call: bool | None = None
+
+
+class CallLink(BaseModel):
+    """A call named from another call's screen."""
+
+    # Its number in the run, from 1 (`CallRecord.index` + 1).
+    number: int
+    key: str
+    step: str | None = None
+    subjects: CallSubjects | None = None
+
+
+class UsedBy(BaseModel):
+    """A later step that used what a call produced (#460).
+
+    Either its calls name something the call produced among their subjects
+    (`calls`, with the items they name in `named`), or the step read the
+    output of the call's own step (`reads_output`), or both.
+    """
+
+    stage: str
+    position: int | None = None
+    reads_output: bool = False
+    calls: list[CallLink] = Field(default_factory=list)
+    named: list[str] = Field(default_factory=list)
+
+
 class CallDetail(BaseModel):
-    """`acceptance run <id> --call <key>`: the call, joined to its recording.
+    """`acceptance run <id> --call <key or number>`: the call, joined to its
+    recording, and what the call screen (#460) shows around it.
 
     A run can issue one request twice; `occurrences` lists every position in
-    `calls.jsonl` the key holds, and `call` is the first.
+    `calls.jsonl` the key holds. Asked by key, `call` is the first of them;
+    asked by number, it is that one.
+
+    Everything past `recording` is built from the run record and the saved
+    step outputs, so it is there even when the recording has been deleted:
+    `fields`, `used_by` and `obligations` from the call's subjects, and
+    `produced` from its subjects and, when the recording is there, its answer.
     """
 
     run_id: str
@@ -488,6 +563,30 @@ class CallDetail(BaseModel):
     # still returned, with the usage `calls.jsonl` holds for it.
     recording_missing: bool
     recording: Recording | None = None
+    # The question the call answered, in words, with what it was asked about
+    # set in backticks (`stages.QUESTIONS`); None for a label no step issues.
+    question: str | None = None
+    # The call's step, its number in the run, and the step's calls in run order.
+    step_position: int | None = None
+    step_calls: int = 0
+    # This call's place among its step's calls, from 1.
+    position_in_step: int | None = None
+    previous: CallLink | None = None
+    next: CallLink | None = None
+    # The items the call was asked about, as the run saved them.
+    fields: list[SavedRecord] = Field(default_factory=list)
+    # One entry per message of the request; empty when the recording is gone.
+    message_sharing: list[MessageSharing] = Field(default_factory=list)
+    # The response parsed from the JSON string the recording stores; None for
+    # an embedding, a missing recording, or a response that does not parse
+    # (`answer_error` then says why).
+    answer: Any = None
+    answer_error: str | None = None
+    # The ids of what the call produced, for `used_by`.
+    produced: list[str] = Field(default_factory=list)
+    used_by: list[UsedBy] = Field(default_factory=list)
+    # The obligations the call bears on, where following it ends.
+    obligations: list[str] = Field(default_factory=list)
 
 
 class Rating(BaseModel):
@@ -801,21 +900,55 @@ class Runs:
             calls=calls,
         )
 
-    def call(self, run_id: str, key: str) -> CallDetail:
+    def call(self, run_id: str, ref: str) -> CallDetail:
+        """One call, by its recording key or by its number in the run (from
+        1, as every screen numbers calls)."""
         directory, record = self._open(run_id)
-        matching = [c for c in self._calls(directory) if c.key == key]
-        if not matching:
-            raise RunNotFound(f"run {run_id} made no call with recording key {key}")
+        calls = self._calls(directory)
+        if _is_number(ref):
+            number = int(ref)
+            if not 1 <= number <= len(calls):
+                raise RunNotFound(f"run {run_id} made {len(calls)} calls; there is no call {ref}")
+            chosen = calls[number - 1]
+        else:
+            chosen = next((c for c in calls if c.key == ref), None)
+            if chosen is None:
+                raise RunNotFound(f"run {run_id} made no call with recording key {ref}")
+        key = chosen.key
         store = self._store(record)
         path = store.path_for(key)
         raw = store.read(key) if _SAFE_ID.match(key) else None
+        recording = _recording(raw) if raw is not None else None
+
+        views = self.stages(run_id) or []
+        order = [v.line.name for v in views] or [stage.name for stage in STAGES]
+        positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+        step = chosen.step or chosen.stage
+        siblings = [c for c in calls if (c.step or c.stage) == step]
+        here = next(i for i, c in enumerate(siblings) if c.index == chosen.index)
+        answer, answer_error = _answer(chosen, recording)
+        outputs = _SavedOutputs(directory, order)
+        produced = _produced(chosen, answer, outputs.raw(step), sole=len(siblings) == 1)
         return CallDetail(
             run_id=run_id,
-            call=matching[0],
-            occurrences=[c.index for c in matching],
+            call=chosen,
+            occurrences=[c.index for c in calls if c.key == key],
             recording_path=str(path),
             recording_missing=raw is None,
-            recording=_recording(raw) if raw is not None else None,
+            recording=recording,
+            question=_question(chosen),
+            step_position=positions.get(step),
+            step_calls=len(siblings),
+            position_in_step=here + 1,
+            previous=_link(siblings[here - 1]) if here > 0 else None,
+            next=_link(siblings[here + 1]) if here + 1 < len(siblings) else None,
+            fields=_fields(chosen, outputs, step, positions),
+            message_sharing=_message_sharing(store, chosen, calls, recording),
+            answer=answer,
+            answer_error=answer_error,
+            produced=produced,
+            used_by=_used_by(chosen, produced, calls, views, order),
+            obligations=_followed_obligations(chosen, produced, outputs),
         )
 
     def obligation(self, run_id: str, obligation_id: str) -> ObligationView:
@@ -995,6 +1128,386 @@ def _distinct(values: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return seen
 
 
+# --- one call (#460) ------------------------------------------------------------
+
+
+def _is_number(ref: str) -> bool:
+    """A call number rather than a recording key: a recording key is 64 hex
+    digits, a call number a handful of decimal ones."""
+    return ref.isdigit() and len(ref) < 12
+
+
+def _link(call: CallRecord) -> CallLink:
+    return CallLink(
+        number=call.index + 1, key=call.key, step=call.step or call.stage, subjects=call.subjects
+    )
+
+
+_PLURALS = {
+    SubjectKind.OBLIGATION: "obligations",
+    SubjectKind.DEFECT: "defects",
+    SubjectKind.TEST: "tests",
+    SubjectKind.CLAIM: "claims",
+    SubjectKind.OPEN_QUESTION: "open questions",
+    SubjectKind.HUNK: "changed hunks",
+}
+
+
+def subjects_phrase(subjects: CallSubjects | None) -> str:
+    """What a call was asked about, as a phrase for its question: one item by
+    kind and id (the id in backticks), several by count, a whole input by name.
+    """
+    if subjects is None:
+        return "what it was given"
+    groups: dict[SubjectKind, list[str]] = {}
+    for item in subjects.items:
+        groups.setdefault(item.kind, []).append(item.id)
+    parts = [
+        f"{kind.value} `{ids[0]}`" if len(ids) == 1 else f"{len(ids):,} {_PLURALS[kind]}"
+        for kind, ids in groups.items()
+    ]
+    if not parts:
+        return f"the whole {subjects.whole.value}" if subjects.whole is not None else "nothing"
+    phrase = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+    if subjects.whole is not None and len(parts) == 1 and len(subjects.items) > 1:
+        return f"the {subjects.whole.value}'s {phrase}"
+    return phrase
+
+
+def _question(call: CallRecord) -> str | None:
+    template = QUESTIONS.get(call.stage) if call.completion else EMBEDDING_QUESTION
+    if template is None:
+        return None
+    return template.format(about=subjects_phrase(call.subjects))
+
+
+def _is_embedding(recording: Recording) -> bool:
+    return recording.request.get("kind") == "embedding" or "input" in recording.request
+
+
+def _answer(call: CallRecord, recording: Recording | None) -> tuple[Any, str | None]:
+    """The response parsed from the JSON string a completion's recording
+    stores. An embedding's response is its vectors, which are not an answer
+    to show as fields."""
+    if recording is None or _is_embedding(recording):
+        return None, None
+    response = recording.response
+    if not isinstance(response, str):
+        return response, None
+    try:
+        return json.loads(response), None
+    except ValueError as error:
+        return None, f"the stored response is not JSON: {error}"
+
+
+def message_texts(request: dict[str, Any]) -> list[str]:
+    """Each message of a recorded request as sent: a completion's `messages`,
+    or an embedding's `input`."""
+    if "messages" in request:
+        return [
+            m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content"))
+            for m in request.get("messages") or []
+        ]
+    return [i if isinstance(i, str) else json.dumps(i) for i in request.get("input") or []]
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@lru_cache(maxsize=32)
+def _recorded_digests(
+    root: str, keys: tuple[str, ...], _stamp: int
+) -> dict[str, tuple[str, ...] | None]:
+    """Each recording's message digests, by key; None for a missing one.
+
+    Kept between requests: comparing a step of 1,637 calls reads 1,637
+    recordings, and the call screens of that step all ask the same question.
+    `_stamp` is the store's modification time, so a recording written or
+    deleted since is seen.
+    """
+    store = TranscriptStore(root)
+    found: dict[str, tuple[str, ...] | None] = {}
+    for key in keys:
+        raw = store.read(key) if _SAFE_ID.match(key) else None
+        found[key] = (
+            None
+            if raw is None
+            else tuple(_digest(t) for t in message_texts(raw.get("request") or {}))
+        )
+    return found
+
+
+def _message_sharing(
+    store: TranscriptStore,
+    call: CallRecord,
+    calls: list[CallRecord],
+    recording: Recording | None,
+) -> list[MessageSharing]:
+    """For each message of the call's request, whether every call under the
+    same label in the run sent that exact message at that position."""
+    if recording is None:
+        return []
+    same = [c for c in calls if c.stage == call.stage and c.completion == call.completion]
+    keys = tuple(dict.fromkeys(c.key for c in same))
+    try:
+        stamp = store.root.stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    digests = _recorded_digests(str(store.root), keys, stamp)
+    present = [digests[c.key] for c in same if digests.get(c.key) is not None]
+    sharing = []
+    for index, text in enumerate(message_texts(recording.request)):
+        mine = _digest(text)
+        sharing.append(
+            MessageSharing(
+                index=index,
+                calls=len(same),
+                compared=len(present),
+                same_in_every_call=None
+                if len(present) <= 1
+                else all(len(d) > index and d[index] == mine for d in present if d is not None),
+            )
+        )
+    return sharing
+
+
+class _SavedOutputs:
+    """A run's saved step outputs as stored (plain JSON), read on demand, in
+    the order the run's steps ran."""
+
+    def __init__(self, directory: Path, order: list[str]) -> None:
+        self.directory = directory
+        self.order = order
+        self._read: dict[str, dict[str, Any] | None] = {}
+
+    def raw(self, step: str) -> dict[str, Any] | None:
+        if step not in self._read:
+            try:
+                saved = read_stage_output_file(self.directory, step)
+            except (ValueError, ValidationError):
+                saved = None
+            self._read[step] = saved.output if saved is not None else None
+        return self._read[step]
+
+    def before(self, step: str) -> list[str]:
+        """The steps that ran before `step`, latest first. All of the run's
+        steps for a step the order does not hold."""
+        earlier = self.order[: self.order.index(step)] if step in self.order else self.order
+        return list(reversed(earlier))
+
+    def obligations(self) -> list[dict[str, Any]]:
+        """The obligations as the latest step that saved a list of them holds them."""
+        for step in reversed(self.order):
+            found = (self.raw(step) or {}).get("obligations")
+            if found:
+                return list(found)
+        return []
+
+    def defect_sets(self) -> list[dict[str, Any]]:
+        return list((self.raw("defect enumeration") or {}).get("defect_sets") or [])
+
+
+def _found(
+    kind: str, item_id: str, step: str, record: Any, positions: dict[str, int]
+) -> SavedRecord:
+    return SavedRecord(
+        kind=kind, id=item_id, stage=step, position=positions.get(step), record=record
+    )
+
+
+def _find_saved(
+    kind: SubjectKind, item_id: str, outputs: _SavedOutputs, earlier: list[str], positions: dict
+) -> SavedRecord:
+    """One subject, as the latest earlier step that saved it holds it."""
+
+    def where(step: str) -> dict[str, Any] | None:
+        return outputs.raw(step) if step in earlier else None
+
+    if kind in (SubjectKind.OBLIGATION, SubjectKind.OPEN_QUESTION):
+        field = "obligations" if kind is SubjectKind.OBLIGATION else "open_questions"
+        for step in earlier:
+            for item in (outputs.raw(step) or {}).get(field) or []:
+                if item.get("id") == item_id:
+                    return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.CLAIM:
+        step = "unit classification"
+        for item in (where(step) or {}).get("claims") or []:
+            if item.get("id") == item_id:
+                return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.DEFECT:
+        step = "defect enumeration"
+        for defect_set in (where(step) or {}).get("defect_sets") or []:
+            for item in defect_set.get("defects") or []:
+                if item.get("id") == item_id:
+                    return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.TEST:
+        step = "test discovery"
+        for item in (where(step) or {}).get("tests") or []:
+            if item.get("test_id") == item_id:
+                return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.HUNK:
+        step = "diff resolution"
+        change = (where(step) or {}).get("change_set") or {}
+        for changed in change.get("files") or []:
+            for hunk in changed.get("hunks") or []:
+                if f"{changed.get('path')}#{hunk.get('header')}" == item_id:
+                    record = {k: v for k, v in changed.items() if k != "hunks"} | {"hunk": hunk}
+                    return _found(kind.value, item_id, step, record, positions)
+    return SavedRecord(kind=kind.value, id=item_id)
+
+
+# The step whose saved output holds each whole input, and the part of it that is the input.
+_WHOLE = {"mandate": ("input reading", None), "change": ("diff resolution", "change_set")}
+
+
+def _fields(
+    call: CallRecord, outputs: _SavedOutputs, step: str, positions: dict[str, int]
+) -> list[SavedRecord]:
+    """The items a call was asked about, each as the run saved it before the
+    call's step ran; an obligation followed by the claims it cites."""
+    subjects = call.subjects
+    if subjects is None:
+        return []
+    earlier = outputs.before(step)
+    records: list[SavedRecord] = []
+    if subjects.whole is not None:
+        name = subjects.whole.value
+        source, part = _WHOLE.get(name, (None, None))
+        saved = outputs.raw(source) if source in earlier else None
+        record = saved.get(part) if saved is not None and part else saved
+        records.append(
+            SavedRecord(
+                kind="whole",
+                id=name,
+                stage=source if record is not None else None,
+                position=positions.get(source) if record is not None else None,
+                record=record,
+            )
+        )
+    asked = {item.id for item in subjects.items}
+    for item in subjects.items:
+        found = _find_saved(item.kind, item.id, outputs, earlier, positions)
+        records.append(found)
+        if item.kind is SubjectKind.OBLIGATION and isinstance(found.record, dict):
+            for ref in found.record.get("claims") or []:
+                cited = ref.get("id")
+                if cited and cited not in asked:
+                    claim = _find_saved(SubjectKind.CLAIM, cited, outputs, earlier, positions)
+                    records.append(claim.model_copy(update={"cited_by": item.id}))
+    return records
+
+
+# Fields by which a saved record names the item it belongs to.
+_OWNER_KEYS = ("obligation_id", "unit_id", "defect_id")
+
+
+def _dicts(value: Any) -> Iterable[dict[str, Any]]:
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _dicts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _dicts(item)
+
+
+def _produced(
+    call: CallRecord, answer: Any, step_output: dict[str, Any] | None, sole: bool
+) -> list[str]:
+    """The ids of what a call produced: the items its answer gives an `id`,
+    and the records its step saved that belong to an item the call was asked
+    about or that its answer names (the defects of the obligation a defect
+    enumeration call was about; the claims built from the units a unit
+    classification call decided). When the call is its step's only call,
+    every item its step saved is its product, which holds even when the
+    recording, and so the answer, is gone."""
+    produced: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str) and value and value not in produced:
+            produced.append(value)
+
+    if sole:
+        for items in (step_output or {}).values():
+            for item in items if isinstance(items, list) else []:
+                if isinstance(item, dict):
+                    add(item.get("id"))
+
+    owners = {item.id for item in call.subjects.items} if call.subjects is not None else set()
+    for found in _dicts(answer):
+        add(found.get("id"))
+        owners.update(v for k in _OWNER_KEYS if isinstance(v := found.get(k), str))
+    for found in _dicts(step_output):
+        if isinstance(found.get("id"), str) and any(found.get(k) in owners for k in _OWNER_KEYS):
+            add(found["id"])
+    return produced
+
+
+def _used_by(
+    call: CallRecord,
+    produced: list[str],
+    calls: list[CallRecord],
+    views: list[StageView],
+    order: list[str],
+) -> list[UsedBy]:
+    """The later steps that used what the call produced: those whose calls
+    name it among their subjects, and those that read the call's step's output."""
+    step = call.step or call.stage
+    later = order[order.index(step) + 1 :] if step in order else []
+    positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+    wanted = set(produced)
+    entries: dict[str, UsedBy] = {}
+
+    def entry(name: str) -> UsedBy:
+        return entries.setdefault(name, UsedBy(stage=name, position=positions.get(name)))
+
+    for other in calls:
+        name = other.step or other.stage
+        if name not in later or other.subjects is None:
+            continue
+        named = [item.id for item in other.subjects.items if item.id in wanted]
+        if named:
+            used = entry(name)
+            used.calls.append(_link(other))
+            used.named += [n for n in named if n not in used.named]
+    for view in views:
+        if view.line.name in later and step in view.line.reads:
+            entry(view.line.name).reads_output = True
+    return sorted(entries.values(), key=lambda u: later.index(u.stage))
+
+
+def _followed_obligations(
+    call: CallRecord, produced: list[str], outputs: _SavedOutputs
+) -> list[str]:
+    """The obligations a call bears on: those it was asked about or produced,
+    the owners of the defects it was asked about or produced, and the
+    obligations that cite the claims it produced."""
+    obligations = outputs.obligations()
+    known = {o.get("id") for o in obligations}
+    owner = {
+        d.get("id"): s.get("obligation_id")
+        for s in outputs.defect_sets()
+        for d in s.get("defects") or []
+    }
+    known.update(s.get("obligation_id") for s in outputs.defect_sets())
+    citers: dict[str, list[str]] = {}
+    for o in obligations:
+        for ref in o.get("claims") or []:
+            citers.setdefault(ref.get("id"), []).append(o.get("id"))
+    asked = [item.id for item in call.subjects.items] if call.subjects is not None else []
+    found: list[str] = []
+    for item_id in [*asked, *produced]:
+        for candidate in [item_id if item_id in known else None, owner.get(item_id)]:
+            if candidate and candidate not in found:
+                found.append(candidate)
+    for item_id in produced:
+        for candidate in citers.get(item_id, []):
+            if candidate and candidate not in found:
+                found.append(candidate)
+    return found
+
+
 def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | None, str | None]:
     review = read_review(directory)
     if review is not None:
@@ -1011,8 +1524,10 @@ def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | 
 
 __all__ = [
     "CallDetail",
+    "CallLink",
     "CallRecord",
     "GivenInput",
+    "MessageSharing",
     "ObligationView",
     "Rating",
     "Recording",
@@ -1026,13 +1541,16 @@ __all__ = [
     "RunSummary",
     "RunView",
     "Runs",
+    "SavedRecord",
     "StageCalls",
     "StageDetail",
     "StageFigures",
     "StageLine",
     "StageView",
     "UnreadableRun",
+    "UsedBy",
     "calls_about",
+    "message_texts",
     "obligation_trace",
     "read_calls",
     "read_defect_sets",
@@ -1042,4 +1560,5 @@ __all__ = [
     "read_stage_output_file",
     "read_stages",
     "render_footer",
+    "subjects_phrase",
 ]
