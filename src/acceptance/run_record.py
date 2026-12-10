@@ -7,7 +7,9 @@ already mints:
   file, the revisions, the mode, the model configuration, the tool's version,
   when it started and ended, the run it continues, and how it ended. It is
   rewritten whole at each change (written to a temporary file and renamed), so a
-  reader never sees half of one.
+  reader never sees half of one. It also names the process writing the run and
+  the step the run most recently began (#463), which is how a reader tells a
+  run in progress from one whose process died without recording an end.
 - `calls.jsonl` holds one line per model call, appended as each call completes,
   in the order `ModelClient.observed_calls` holds them and with the same fields,
   including `subjects`, what the call was asked about (#454,
@@ -43,6 +45,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -99,6 +102,18 @@ class RunError(BaseModel):
     stage: str | None = None
 
 
+class StageStarted(BaseModel):
+    """The step a run most recently began, and when (#463).
+
+    A step's line reaches `stages.jsonl` only when the step ends, so without
+    this a reader could not tell which step a run in progress is in, nor, for
+    a run whose process died, the last step it reached.
+    """
+
+    name: str
+    started_at: str
+
+
 class RunRecord(BaseModel):
     """`run.json`. Extra fields are kept on read so a newer record still loads."""
 
@@ -130,6 +145,17 @@ class RunRecord(BaseModel):
     # over the calls the run appended to `calls.jsonl`, the same code the footer
     # uses. None while the run is going, and in a record written before #456.
     totals: RunTotals | None = None
+    # The process writing the record and the machine it runs on (#463), so a
+    # reader can tell a run still going from one whose process died without
+    # recording an end. None in a record written before #463, which a reader
+    # must not mistake for this process's id: neither has a default that
+    # names the reading process.
+    pid: int | None = None
+    host: str | None = None
+    # The step the run most recently began (#463). Rewritten as each step
+    # starts and left in place when the run ends, so it also names the last
+    # step a run reached. None before the first step, and before #463.
+    current_stage: StageStarted | None = None
 
 
 class RunStore:
@@ -172,8 +198,14 @@ class RunRecorder:
         self.stages = StageLog(
             sink=self._record_stage,
             output_sink=self._record_output if self.directory is not None else None,
+            start_sink=self._record_stage_start if self.directory is not None else None,
         )
         if self.directory is not None:
+            # Who is writing this run, so a reader can tell whether it is still
+            # going (#463). Only a recorder that writes sets it.
+            self.record = self.record.model_copy(
+                update={"pid": os.getpid(), "host": socket.gethostname()}
+            )
             if self.directory.exists():
                 # A collision means something minted one id twice; history is
                 # append-only, so that is an error rather than a clobber.
@@ -197,6 +229,10 @@ class RunRecorder:
 
     def _record_stage(self, line: Mapping[str, Any]) -> None:
         self._append(STAGES_FILE, line)
+
+    def _record_stage_start(self, name: str, started_at: str) -> None:
+        """Name the step the run has just begun in `run.json` (#463)."""
+        self.note(current_stage=StageStarted(name=name, started_at=started_at))
 
     def _record_output(self, name: str, output: BaseModel) -> None:
         """Write one finished step's output to `outputs/<step>.json`.

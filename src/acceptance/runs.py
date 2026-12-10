@@ -13,6 +13,11 @@ the CLI, and each command's `--json` is one of the models below, dumped.
   Reads each run's `run.json` and nothing else, so it stays cheap over a long
   history; the figures it shows are the totals a run wrote there when it ended.
 - `run` — one run's summary (`RunSummary`) and its steps in order (`StageView`).
+- `progress` — where a run stands (`RunProgress`, #463): the step it is in and
+  the calls that step has completed so far, the steps still to come, and
+  whether a run recorded as running is in fact `interrupted`, its process gone.
+  A run in progress may have a half-written last line in `calls.jsonl` or
+  `stages.jsonl`; it is left out until finished.
 - `stage` — one step: its line, its saved output, and the calls it made.
 - `call` — one call, joined to its recording. A recording deleted since is
   reported as missing on that call (`CallDetail.recording_missing`), not raised.
@@ -40,7 +45,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import socket
 from collections.abc import Iterable
 from datetime import datetime
 from enum import Enum
@@ -79,6 +86,7 @@ from acceptance.run_record import (
     STAGES_FILE,
     RunError,
     RunRecord,
+    RunStatus,
 )
 from acceptance.stage_outputs import (
     OUTPUT_MODELS,
@@ -101,6 +109,7 @@ from acceptance.stages import (
     STAGES,
     output_file,
     stage_for_call,
+    stages_for,
 )
 from acceptance.usage import RunTotals, StageUsage, render_per_label
 from acceptance.usage import render as render_usage
@@ -126,9 +135,64 @@ class RunFormatError(ValueError):
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]] | None:
+    """The lines of a `.jsonl` file, parsed; None when there is no file.
+
+    A run in progress appends to its files as it goes (#463), so the last line
+    may be caught half-written. A final line with no newline that does not
+    parse is that line, and is left out until it is finished; any other line
+    that does not parse is still an error.
+    """
     if not path.is_file():
         return None
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    # After a complete last line, `split` leaves an empty string; otherwise the
+    # final element is a line still being written.
+    unfinished = lines.pop()
+    parsed = [json.loads(line) for line in lines if line]
+    if unfinished:
+        try:
+            parsed.append(json.loads(unfinished))
+        except json.JSONDecodeError:
+            pass
+    return parsed
+
+
+def process_alive(pid: int | None, host: str | None) -> bool | None:
+    """Whether process `pid` on machine `host` is still running (#463).
+
+    None when this cannot be told: no process id was recorded (a run written
+    before #463), or the run was written on another machine, whose process ids
+    mean nothing here. A process that exists but belongs to someone else counts
+    as alive. A process id the system has since given to another process also
+    reads as alive; that is the limit of a process id as a signal.
+    """
+    if pid is None or pid <= 0:
+        return None
+    if host is not None and host != socket.gethostname():
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def run_status(record: RunRecord) -> tuple[RunStatus, bool | None]:
+    """A run's status as it stands now, and whether its process is alive.
+
+    The stored status, except that a run stored as `running` whose process is
+    gone is `interrupted`: it died without recording an end (#463). A running
+    run whose process cannot be checked stays `running`.
+    """
+    if record.status != "running":
+        return record.status, None
+    alive = process_alive(record.pid, record.host)
+    return ("interrupted" if alive is False else "running"), alive
 
 
 def read_run(directory: Path | str) -> RunRecord:
@@ -355,6 +419,18 @@ class RunListEntry(BaseModel):
     result: str
     wall_seconds: float | None = None
     format_supported: bool
+    # The run's status as it stands now (`run_status`): the stored one, except
+    # that a run stored as running whose process is gone is `interrupted`
+    # (#463). `process_alive` is None when that could not be checked.
+    status: RunStatus = "completed"
+    process_alive: bool | None = None
+    # For a run that has not ended: the step it is in, or, for one interrupted,
+    # the last step it reached, from `run.current_stage`. None otherwise.
+    stage: str | None = None
+    # For a run with no recorded end (still going, or interrupted with its
+    # process gone): its model-call figures so far, summed by `usage.summarize`
+    # over `calls.jsonl` as it stands. `run.totals` is written only at the end.
+    totals_so_far: RunTotals | None = None
 
 
 class UnreadableRun(BaseModel):
@@ -389,12 +465,49 @@ class RunSummary(BaseModel):
     parts: RunParts
 
 
+class StepInProgress(BaseModel):
+    """A step of a run that has not finished (#463): the one running now, the
+    one a dead run was in, or one still to come. Figures are as they stand."""
+
+    name: str
+    kind: str | None = None
+    phase: str | None = None
+    # When it began; None for a step still to come.
+    started_at: str | None = None
+    # Lines in `calls.jsonl` attributed to the step so far, and those calls
+    # summarized; zero and None for a step still to come.
+    calls: int = 0
+    usage: StageUsage | None = None
+
+
+class RunProgress(BaseModel):
+    """Where a run stands (#463).
+
+    `status` is `run_status`'s: the stored status, except that a run stored as
+    running whose process is gone is `interrupted`. For a running run,
+    `current` is the step it is in and `upcoming` the steps its command runs
+    that have not started, in order. For an interrupted run, `current` is the
+    step it was in when it stopped, when it had not finished it. A finished
+    step is in `RunView.stages`, never here.
+    """
+
+    status: RunStatus
+    process_alive: bool | None = None
+    current: StepInProgress | None = None
+    upcoming: list[StepInProgress] = Field(default_factory=list)
+    # The last step the run reached: the one it is in, or else the last one it
+    # finished. None before its first step.
+    last_stage: str | None = None
+
+
 class RunView(BaseModel):
     """`acceptance run <id>`: the summary, and the steps in the order they ran.
-    `stages` is None for a run directory without `stages.jsonl`."""
+    `stages` is None for a run directory without `stages.jsonl`. `progress`
+    says where a run stands, for one that is still going or died (#463)."""
 
     summary: RunSummary
     stages: list[StageView] | None = None
+    progress: RunProgress | None = None
 
 
 class GivenInput(BaseModel):
@@ -853,9 +966,12 @@ def _wall_seconds(record: RunRecord) -> float | None:
     return (ended - started).total_seconds()
 
 
-def _result(record: RunRecord) -> str:
-    if record.status != "completed":
-        return record.status
+def _result(record: RunRecord, status: str | None = None) -> str:
+    """The run's result in a word. `status` is the run's status as it stands
+    (`run_status`), when the caller has it; else the stored one."""
+    status = status or record.status
+    if status != "completed":
+        return status
     outcome = record.outcome or {}
     if "verdict" in outcome:
         return str(outcome["verdict"])
@@ -864,12 +980,18 @@ def _result(record: RunRecord) -> str:
     return record.status
 
 
-def _matches(record: RunRecord, command: str | None, outcome: str | None, task: str | None) -> bool:
+def _matches(
+    record: RunRecord,
+    command: str | None,
+    outcome: str | None,
+    task: str | None,
+    status: str | None = None,
+) -> bool:
     if command is not None and record.command != command:
         return False
     if outcome is not None and outcome not in {
-        record.status,
-        _result(record),
+        status or record.status,
+        _result(record, status),
         str((record.outcome or {}).get("verdict")),
     }:
         return False
@@ -989,14 +1111,23 @@ class Runs:
                     UnreadableRun(run_id=child.name, reason=f"run.json unreadable: {error}")
                 )
                 continue
-            if not _matches(record, command, outcome, task):
+            status, alive = run_status(record)
+            if not _matches(record, command, outcome, task, status):
                 continue
             listing.runs.append(
                 RunListEntry(
                     run=record,
-                    result=_result(record),
+                    result=_result(record, status),
                     wall_seconds=_wall_seconds(record),
                     format_supported=record.format_version in REQUIRED_FILES,
+                    status=status,
+                    process_alive=alive,
+                    stage=_stage_reached(record) if record.status == "running" else None,
+                    # Read only for a run with no recorded end, so a long history
+                    # of finished runs is still listed from `run.json` alone.
+                    totals_so_far=summarize_usage(read_calls(child)).totals()
+                    if record.status == "running"
+                    else None,
                 )
             )
         listing.runs.sort(key=lambda entry: (entry.run.started_at, entry.run.run_id), reverse=True)
@@ -1008,7 +1139,7 @@ class Runs:
         verdict = read_stage_output(directory, "verdict")
         return RunSummary(
             run=record,
-            result=_result(record),
+            result=_result(record, run_status(record)[0]),
             rationale=verdict.completion.rationale if isinstance(verdict, VerdictOutput) else None,
             wall_seconds=_wall_seconds(record),
             totals=usage.totals(),
@@ -1046,7 +1177,55 @@ class Runs:
         ]
 
     def run(self, run_id: str) -> RunView:
-        return RunView(summary=self.summary(run_id), stages=self.stages(run_id))
+        stages = self.stages(run_id)
+        return RunView(
+            summary=self.summary(run_id), stages=stages, progress=self.progress(run_id, stages)
+        )
+
+    def progress(self, run_id: str, stages: list[StageView] | None = None) -> RunProgress:
+        """Where the run stands (#463): its status as it stands now, the step it
+        is in with the calls that step has completed so far, and the steps
+        still to come.
+
+        Read off the files as they are at this moment, so two reads a second
+        apart can differ for a run still going. `stages` is the run's finished
+        steps when the caller has already read them.
+        """
+        directory, record = self._open(run_id)
+        if stages is None:
+            stages = self.stages(run_id)
+        finished = [view.line.name for view in stages or []]
+        status, alive = run_status(record)
+        started = record.current_stage
+        current = None
+        if started is not None and started.name not in finished and status != "completed":
+            calls = [c for c in self._calls(directory) if c.step == started.name]
+            known = STAGE_BY_NAME.get(started.name)
+            current = StepInProgress(
+                name=started.name,
+                kind=known.kind.value if known is not None else None,
+                phase=_phase(started.name),
+                started_at=started.started_at,
+                calls=len(calls),
+                usage=_step_usage(started.name, calls),
+            )
+        upcoming = []
+        if status == "running":
+            begun = {*finished, *([current.name] if current is not None else [])}
+            upcoming = [
+                StepInProgress(name=stage.name, kind=stage.kind.value, phase=stage.phase or None)
+                for stage in stages_for(record.command)
+                if stage.name not in begun
+            ]
+        if current is not None:
+            last = current.name
+        elif finished:
+            last = finished[-1]
+        else:
+            last = started.name if started is not None else None
+        return RunProgress(
+            status=status, process_alive=alive, current=current, upcoming=upcoming, last_stage=last
+        )
 
     def stage(self, run_id: str, name: str) -> StageDetail:
         """One step, named as `stages.STAGES` names it, by its output file's
@@ -1433,6 +1612,11 @@ class Runs:
                 or before.covered_defects != obligation.covered_defects
             )
         return prior
+
+
+def _stage_reached(record: RunRecord) -> str | None:
+    """The step a run most recently began, from `run.json` alone."""
+    return record.current_stage.name if record.current_stage is not None else None
 
 
 def _value(item: Any) -> str | None:
@@ -2132,6 +2316,7 @@ __all__ = [
     "RunListEntry",
     "RunNotFound",
     "RunParts",
+    "RunProgress",
     "RunSummary",
     "RunView",
     "Runs",
@@ -2142,11 +2327,13 @@ __all__ = [
     "StageFigures",
     "StageLine",
     "StageView",
+    "StepInProgress",
     "UnreadableRun",
     "UsedBy",
     "calls_about",
     "message_texts",
     "obligation_trace",
+    "process_alive",
     "read_calls",
     "read_defect_sets",
     "read_review",
@@ -2155,6 +2342,7 @@ __all__ = [
     "read_stage_output_file",
     "read_stages",
     "render_footer",
+    "run_status",
     "subjects_phrase",
     "tier_name",
 ]

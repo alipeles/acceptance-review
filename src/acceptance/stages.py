@@ -509,15 +509,21 @@ class StageLog:
     `output_sink` receives each completed step's name and the output it handed
     over, before the step's line goes to `sink`, so a line never names a file
     that is not yet written. With none, outputs are not serialized at all.
+
+    `start_sink` receives each step's name and start time as the step begins
+    (#463), so a reader can tell which step a run is in while it is going: a
+    step's line only reaches `sink` when the step ends.
     """
 
     def __init__(
         self,
         sink: Callable[[dict[str, Any]], None] | None = None,
         output_sink: Callable[[str, BaseModel], None] | None = None,
+        start_sink: Callable[[str, str], None] | None = None,
     ) -> None:
         self._sink = sink
         self._output_sink = output_sink
+        self._start_sink = start_sink
         self._lock = threading.Lock()
         self._open: OpenStage | None = None
         self.lines: list[dict[str, Any]] = []
@@ -552,6 +558,10 @@ class StageLog:
             open_stage = self._open
         status = "completed"
         try:
+            if self._start_sink is not None:
+                self._start_sink(name, open_stage.started_at)
+                # Restarted so a step's seconds are its own work, not the record's.
+                open_stage._clock = time.perf_counter()
             yield open_stage
         except BaseException:
             status = "failed"

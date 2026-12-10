@@ -6,8 +6,9 @@
 import { getJSON } from '../api.js';
 import { h } from '../dom.js';
 import { legend } from '../kinds.js';
+import { keepCurrent } from '../poll.js';
 import { table } from '../table.js';
-import { FILTERS, applyFilter, filterCounts, row } from './runs-format.js';
+import { FILTERS, applyFilter, filterCounts, isWatched, row } from './runs-format.js';
 
 export const RUN_COLUMNS = [
   { key: 'started', label: 'Started', width: '104px' },
@@ -88,8 +89,32 @@ function filterBar(entries, active) {
   );
 }
 
+let generation = 0;
+
 export async function renderRuns(screen) {
-  const listing = await getJSON('/api/runs');
+  const mine = ++generation;
+  const address = location.pathname + location.search;
+  const read = () => getJSON('/api/runs');
+  const first = draw(screen, await read());
+  // While a run in the list is still going, the list is read again until
+  // none is (poll.js, #463). Not awaited by the shell.
+  keepCurrent({
+    first,
+    read,
+    draw: (listing) => draw(screen, listing),
+    watched: (listing) => listing.runs.some(isWatched),
+    still: () => mine === generation && location.pathname + location.search === address,
+  });
+}
+
+function draw(screen, listing) {
+  const nodes = document.createDocumentFragment();
+  build(nodes, listing);
+  screen.replaceChildren(nodes);
+  return listing;
+}
+
+function build(screen, listing) {
   const entries = listing.runs;
   const active = new URLSearchParams(location.search).get('filter') || 'all';
   const shown = applyFilter(entries, active);
