@@ -8268,3 +8268,13 @@ the record.
 - **Why I didn't act:** nothing is wrong until the version is raised.
 - **Drafted fix:** when raising `FORMAT_VERSION` to 2, make the field required on read (no default), keeping the default only where a new record is created. A test reads a `run.json` with the field removed and expects it listed as unreadable.
 - **Status:** open
+
+### [2026-12-10] Defect (unverified): every model call in a run stores seed and temperature as empty
+- **Kind:** defect
+- **Found during:** #459 (the viewer's Stage screen), M12 batch
+- **Where:** the run record's `calls.jsonl`, written via `run_record.py`; the values come from `llm.py` / `providers.py`
+- **Severity:** should-fix if confirmed
+- **What's wrong:** In the owner's decompose run 24b336104d36c6c0 (over #466's issue text), every call stores `seed: null, temperature: null`, while the run's own settings in `run.json` say seed 0 and temperature 0.0. The viewer shows the stored values, so each step reads "seed none · temperature none". Either the call record copies these from the provider's response, which leaves them unset, or the values really are not sent. If the second, replay determinism depends on something other than what the run claims. Nobody has checked which.
+- **Why I didn't act:** outside #459's scope; the screen shows stored values as stored, by the owner's rule.
+- **Drafted fix:** read where the call record's controls are filled in. If they come from the response, fill them from the request as sent instead. If they are genuinely not sent, that is a determinism bug and is filed under #184 (determinism and reproducibility). A test records one call through a fake provider and checks the stored controls equal the run's settings.
+- **Status:** open
