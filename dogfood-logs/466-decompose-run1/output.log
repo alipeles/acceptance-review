@@ -1,0 +1,81 @@
+run 24b336104d36c6c0
+  obligations: 6 synthesized, 6 after linking
+  continue this run with: --continue 24b336104d36c6c0
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,853     778    0.0%   $0.0115   $0.0115          10.8s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,031   1,351    0.0%   $0.0208   $0.0208           9.7s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     374       0       —   $0.0000   $0.0000           0.7s
+  this run spent $0.0323 on 3 live call(s); the evidence cost $0.0323 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0323 this run, $0.0323 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 6 from 9 claim(s); 4 unit(s) set aside as background
+
+  remove-per-requirement-derivation  [requested_behavior/explicit, code_and_tests]
+     The per-requirement obligation derivation (`requirement/obligations.py::decompose`,
+     the summary pass, and the requirement registry's role in decomposition) is removed
+     from the codebase together with its tests, so no code path produces obligations
+     directly from requirements or lines.
+     look for: Diff deletes `decompose`, the summary pass, and the registry's
+     decomposition role; their tests are deleted; no remaining code path generates
+     obligations directly from requirements or lines.
+     < claim-05 (line 12): Remove the per-requirement derivation:
+       `requirement/obligations.py::decompose`, the summary pass, and the requirement
+       registry's role in decomposition.
+     < claim-10 (line 24): No code path produces obligations directly from requirements
+       or lines; the per-requirement functions and their tests are gone, not merely
+       uncalled.
+
+  continue-no-per-requirement-carry  [requested_behavior/explicit, code_and_tests]
+     `--continue` no longer carries obligations per requirement and carries nothing
+     until #443 lands.
+     look for: Running with `--continue` carries over no obligations from the prior run;
+     the per-requirement carry code is gone.
+     < claim-06 (line 13): Remove the `--continue` carry of obligations per requirement.
+     < claim-07 (line 14): #443 rebuilds carry over claims, and until it lands
+       `--continue` carries nothing.
+     < claim-12 (line 27): `--continue` no longer carries obligations per requirement,
+       and its help text says what it carries until #443 lands.
+
+  continue-help-text  [requested_behavior/explicit, code_and_tests]
+     The `--continue` help text states what it carries until #443 lands, namely that it
+     carries nothing.
+     look for: `--help` output for `--continue` describes what is carried until #443
+     lands.
+     < claim-07 (line 14): #443 rebuilds carry over claims, and until it lands
+       `--continue` carries nothing.
+     < claim-12 (line 27): `--continue` no longer carries obligations per requirement,
+       and its help text says what it carries until #443 lands.
+
+  obligation-type-four-values  [requested_behavior/explicit, code_and_tests]
+     `ObligationType` holds exactly the four types of DR-437, with the ten old values
+     removed.
+     look for: The `ObligationType` definition lists exactly four members matching
+     DR-437; none of the ten old values remain.
+     < claim-08 (line 15): Remove the ten old values from `ObligationType`, and every
+       branch that reads them, including the per-type failure modes in
+       `defects/taxonomy.py`.
+     < claim-11 (line 26): `ObligationType` holds exactly the four types of DR-437.
+
+  remove-old-type-branches  [requested_behavior/explicit, code_and_tests]
+     Every branch that reads the ten old obligation type values, including the per-type
+     failure modes in `defects/taxonomy.py`, is removed.
+     look for: No references to the old type values remain in the code;
+     `defects/taxonomy.py` has no per-type failure modes keyed on them.
+     < claim-08 (line 15): Remove the ten old values from `ObligationType`, and every
+       branch that reads them, including the per-type failure modes in
+       `defects/taxonomy.py`.
+
+  spec-7-3-updated  [requested_behavior/explicit, code_and_tests]
+     Spec §7.3 (requirement interpretation) has its "as built" paragraph describing
+     synthesis rather than per-requirement derivation, and its type list is DR-437's
+     four types with a pointer to DR-437.
+     look for: Spec §7.3 text: the as-built paragraph describes synthesis, lists the
+     four DR-437 types, and references DR-437.
+     < claim-09 (line 19): Edit spec §7.3 (requirement interpretation) so its "as built"
+       paragraph describes synthesis, and its type list is DR-437's four types with a
+       pointer to DR-437.
+     < claim-13 (line 29): Spec §7.3's "as built" paragraph describes synthesis, not
+       per-requirement derivation, and lists the four types.
+
