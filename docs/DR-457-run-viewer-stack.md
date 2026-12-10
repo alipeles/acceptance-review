@@ -122,7 +122,11 @@ badly.
 
 ## Open
 
-- **Screens 2 to 5.** The routes for one run, one stage, one call and one
-  obligation exist and are covered by the parity test; the screens that draw
-  them are #458 to #461. Until then a row's link opens the shell's "no screen
-  at this address" page.
+- **Screens 3 to 5.** The routes for one stage, one call and one obligation
+  exist and are covered by the parity test; the screens that draw them are
+  #459 to #461. Until then a step's link on the Run screen opens the shell's
+  "no screen at this address" page. Screen 2, one run, is #458: it follows the
+  pattern above (`screens/run-format.js` with no DOM, tested under Node by
+  `tests/viewer_run_format_harness.mjs`), and groups steps under the phase
+  `stages.Stage.phase` names, which the read layer passes on as
+  `StageView.phase`.

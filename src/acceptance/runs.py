@@ -71,6 +71,7 @@ from acceptance.stage_outputs import (
     ObligationTrace,
     RecommendationOutput,
     StageOutputFile,
+    VerdictOutput,
 )
 from acceptance.stages import (
     OUTPUTS_DIRECTORY,
@@ -295,10 +296,15 @@ class StageLine(BaseModel):
 class StageView(BaseModel):
     """One step of a run and its figures: its line, and its calls summarized by
     `usage.summarize` with every call label the step issues counted under the
-    step's name."""
+    step's name.
+
+    `phase` is the part of the pipeline the step belongs to (`stages.PHASES`),
+    for grouping the steps (#458); None for a step this version does not know.
+    """
 
     line: StageLine
     usage: StageUsage
+    phase: str | None = None
 
 
 class RunParts(BaseModel):
@@ -346,10 +352,15 @@ class RunSummary(BaseModel):
     `totals` and `by_label` are `usage.summarize` over `calls.jsonl`, exactly
     what the footer the run printed was rendered from. `by_label` is the
     footer's rows, one per call label.
+
+    `rationale` is the verdict's own one-sentence reason, exactly as the
+    verdict step saved it (`CompletionResult.rationale`); None for a run whose
+    verdict step saved no output, which includes every decompose run (#458).
     """
 
     run: RunRecord
     result: str
+    rationale: str | None = None
     wall_seconds: float | None = None
     totals: RunTotals
     by_label: list[StageUsage] = Field(default_factory=list)
@@ -618,9 +629,11 @@ class Runs:
     def summary(self, run_id: str) -> RunSummary:
         directory, record = self._open(run_id)
         usage = summarize_usage(read_calls(directory))
+        verdict = read_stage_output(directory, "verdict")
         return RunSummary(
             run=record,
             result=_result(record),
+            rationale=verdict.completion.rationale if isinstance(verdict, VerdictOutput) else None,
             wall_seconds=_wall_seconds(record),
             totals=usage.totals(),
             by_label=usage.stages,
@@ -651,6 +664,7 @@ class Runs:
             StageView(
                 line=StageLine.model_validate(line),
                 usage=_step_usage(line["name"], [c for c in calls if c.step == line["name"]]),
+                phase=_phase(line["name"]),
             )
             for line in lines
         ]
@@ -754,6 +768,13 @@ def _value(item: Any) -> str | None:
     if item is None:
         return None
     return str(getattr(item, "value", item))
+
+
+def _phase(name: str) -> str | None:
+    stage = STAGE_BY_NAME.get(name)
+    if stage is None or not stage.phase:
+        return None
+    return stage.phase
 
 
 def _resolve_stage(name: str) -> str:
