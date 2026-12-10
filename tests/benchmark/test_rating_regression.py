@@ -58,10 +58,10 @@ REAL_GAPS = {
 
 @pytest.fixture
 def corpus_worktrees(tmp_path):
-    """A root for materialized worktrees, deregistered from the main repo after.
+    """A root for materialized checkouts, each deleted after the test.
 
-    Worktree registration lives in this repository's `.git`, so deleting
-    tmp_path alone would leave stale entries accumulating across runs.
+    The checkouts are shared clones, so nothing is registered in this
+    repository and deleting them is all the cleanup there is (#446).
     """
     yield tmp_path
     for path in sorted(tmp_path.rglob("wt*")):
