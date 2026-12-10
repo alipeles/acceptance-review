@@ -512,8 +512,9 @@ def render(model: StageDetail) -> str:
         out.add("The run stopped in this step. What it produced before stopping was not saved.")
 
     given_lines = _Out()
-    if line and line.get("given") and not skipped:
-        given_lines.add(counted(line["given"]), "  ")
+    # The step's own count of what it was given heads the section; each line
+    # under it is one earlier step's output, so the count is not a line itself.
+    title = f"Given: {counted(line['given'])}" if line and line.get("given") else "Given"
     for g in detail["given"]:
         frm = f"from {g['position']} {g['stage']}" if g.get("position") else f"from {g['stage']}"
         what = (
@@ -546,7 +547,7 @@ def render(model: StageDetail) -> str:
         given_lines.add("This step read no earlier step’s output.", "  ")
     if given_lines.lines:
         out.add()
-        out.add("Given")
+        out.add(title)
         out.lines += given_lines.lines
 
     kind = view_for(detail)

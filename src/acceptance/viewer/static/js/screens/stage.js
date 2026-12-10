@@ -9,17 +9,13 @@
 import { getJSON } from '../api.js';
 import { clear, h } from '../dom.js';
 import { kind } from '../kinds.js';
-import { PAGE, SHOWN, SORTS, callPage, screen as format } from './stage-format.js';
+import { PAGE, SHOWN, SORTS, callPage, screen as format, spans } from './stage-format.js';
 
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
-// Stored prose with its `backticked` spans set in the code face. The text is
-// unchanged: every character, backticks included, is still there.
+// Stored prose with its `backticked` spans set in the code face, marks dropped.
 function rich(text) {
-  const parts = String(text).split(/(`[^`\n]+`)/);
-  return parts.filter(Boolean).map((part) => (part.length > 2 && part.startsWith('`') && part.endsWith('`')
-    ? h('code', { class: 'inline-code' }, part)
-    : part));
+  return spans(text).map((s) => (s.code ? h('code', { class: 'inline-code' }, s.text) : s.text));
 }
 
 function head(header) {
@@ -63,7 +59,6 @@ function block(...children) {
 
 function givenPanel(g) {
   const blocks = [];
-  if (g.headline) blocks.push(block(h('span', { class: 'cell-title' }, g.headline)));
   for (const input of g.inputs) {
     blocks.push(block(
       h('div', { class: 'given-line' },
@@ -91,7 +86,7 @@ function givenPanel(g) {
           h('span', { class: 'mono' }, item.id), h('span', { class: 'muted block' }, item.reason)))),
     ));
   }
-  return panel('Given', ...blocks);
+  return panel(g.title, ...blocks);
 }
 
 // --- tailored views ---------------------------------------------------------

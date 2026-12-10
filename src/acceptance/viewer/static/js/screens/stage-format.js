@@ -173,7 +173,9 @@ export function given(detail) {
     reused = { text: 'None reused from an earlier review: everything was produced in this run.', items: [] };
   }
   return {
-    headline: line && line.given ? counted(line.given) : '',
+    // What the step counted as given, in the panel's title; each input below
+    // is one earlier step's output, so the count is not a row of its own.
+    title: line && line.given ? `Given: ${counted(line.given)}` : 'Given',
     inputs,
     none: inputs.length ? '' : 'This step read no earlier step’s output.',
     reused,
@@ -557,4 +559,13 @@ export function screen(detail) {
     produced: produced(detail),
     calls: calls(detail),
   };
+}
+
+// Stored prose split into plain runs and `code` runs. A code run's text is
+// what sits between its two backticks: the marks only say "set in code".
+export function spans(text) {
+  return String(text).split(/(`[^`\n]+`)/).filter(Boolean).map((part) => (
+    part.length > 2 && part.startsWith('`') && part.endsWith('`')
+      ? { code: true, text: part.slice(1, -1) }
+      : { code: false, text: part }));
 }

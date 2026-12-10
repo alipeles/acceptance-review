@@ -600,3 +600,43 @@ def test_the_json_is_exactly_the_read_layer_structure(repo, details):
     runs = Runs(root=repo / ".acceptance" / "runs")
     for (run_id, name), detail in details.items():
         assert detail == runs.stage(run_id, name).model_dump(mode="json")
+
+
+# --- found at review: code marks and the given count ---------------------------
+
+
+def test_code_spans_are_drawn_without_their_backticks(details):
+    """Stored text holds each code span once, marked with single backticks.
+    The screen sets it in the code face and drops the marks."""
+    obligation = details[(D466, "synthesis")]["output"]["output"]["obligations"][1]
+    text = obligation["description"]
+    assert text.startswith("`--continue` ")
+    script = (
+        "const m = await import(process.argv[1]);"
+        "process.stdout.write(JSON.stringify(m.spans(process.argv[2])));"
+    )
+    out = subprocess.run(
+        [_node(), "--input-type=module", "-e", script, FORMAT_JS.as_uri(), text],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parts = json.loads(out.stdout)
+    assert parts[0] == {"code": True, "text": "--continue"}
+    assert all("`" not in p["text"] for p in parts)
+    assert "".join(p["text"] for p in parts) == text.replace("`", "")
+    # The screen draws code runs from that text, not from the marked original.
+    source = SCREEN_JS.read_text()
+    assert "s.code ? h('code', { class: 'inline-code' }, s.text)" in source
+
+
+def test_the_given_count_titles_the_panel_and_is_not_a_second_row(repo, screens):
+    given = screens[(D466, "synthesis")]["screen"]["given"]
+    assert given["title"] == "Given: 9 claims"
+    assert [(i["what"], i["from"]) for i in given["inputs"]] == [
+        ("9 claims", "from 4 unit classification")
+    ]
+    assert "headline" not in given
+    text = _cli(repo, "run", D466, "--stage", "synthesis")
+    section = text.split("Given: 9 claims\n", 1)[1].split("\n\n", 1)[0]
+    assert section.strip().splitlines() == ["9 claims  from 4 unit classification"]
