@@ -8290,3 +8290,53 @@ the record.
 - **Why I didn't act:** outside #462's scope; changing it changes what the stored review holds.
 - **Drafted fix:** as a sub-issue of #185 (findings model, verdict and presentation): title "coverage_gap findings name their obligation by description, not id". Body: fill `related_obligation` with the obligation id for `coverage_gap` as for every other kind; drop the either-match workaround in `runs_report.py`; a test builds a review with a coverage gap and checks `related_obligation` is an id present in the obligation set. Note that this changes stored reviews, so cached reviews written before the fix will differ on rerun.
 - **Status:** open
+
+### [2026-12-10] Filing (owner decision): "risky" becomes a label beside the disposition, and it blocks the verdict until the user dismisses it
+- **Kind:** filing — the decision is the owner's, made 2026-12-10 after the sample-invoice runs
+- **Found during:** sample-invoice example runs, `due-date` branch (run a528fd12008cab69)
+- **Where:** `UnrequestedChangeDisposition` in src/acceptance/review_state.py (line ~479); src/acceptance/coverage/disposition.py (prompt and fast-paths); src/acceptance/verdict.py (advisory rule, lines 23–27); DR-081
+- **Severity:** should-fix
+- **What's wrong:** today an unrequested change gets exactly one disposition: `in_service`, `separable` or `risky`. The owner's ruling: risk is a different axis from whether the change serves the mandate. A change can be in service and risky, or separable and risky. And under DR-081 no unrequested change moves the verdict, so the `due-date` branch, which silently raised the New York tax rate and edited a test to match, came out `no_material_gaps`.
+- **Owner's decision:** (1) `risky` becomes a separate yes/no label carried beside the disposition, which keeps only `in_service` and `separable`. (2) A change labelled risky blocks a positive verdict. (3) The user can dismiss the warning, and a dismissed one no longer blocks.
+- **Why I didn't act:** it changes the review-state schema, the disposition prompt (that stage's recordings must be re-recorded) and DR-081, so it needs its own issue and Decision Record; and only M11 and M12 are open by CLAUDE.md's pause.
+- **Drafted fix:** a sub-issue of #185 (findings model, verdict and presentation), plus `docs/DR-<issue>-risky-is-a-label.md` superseding the relevant part of DR-081. Title: "Risky is a label beside the disposition, and it blocks the verdict until dismissed". Body: Deliverable — `UnrequestedChangeDisposition` keeps `in_service` and `separable`; each unrequested-change finding gains a `risky` flag with its own rationale; the disposition step judges the two separately (the fast-paths that settle `in_service` no longer settle risk); `derive_verdict` treats an undismissed risky change as blocking; a dismissal mechanism the user controls that never edits `current-task.md` (open design point — recommend a small file under `.acceptance/` keyed by the change's location and content hash, so a changed hunk re-raises the warning; alternative rejected: a CLI flag per run, which leaves no record of who dismissed what); the report and Report tab show risky and dismissed states. Acceptance — the sample-invoice `due-date` review is not `no_material_gaps` until its tax-rate change is dismissed; an in-service change can carry the risky label; recordings for the disposition stage re-recorded and verified.
+- **Status:** open
+
+### [2026-12-10] Note for later (owner): flag risky changes whatever their source, on request
+- **Kind:** decision — parked by the owner, not for now
+- **Found during:** same discussion as the entry above
+- **Where:** coverage/ (unrequested-change detection and disposition)
+- **Severity:** nice-to-have
+- **What's wrong:** today only unrequested changes are judged for risk. A requested change can be risky in exactly the same way (an edit to public interface, dependencies or adjacent behaviour). Flagging those is not this tool's mandate, but the owner expects users to ask for it.
+- **Why I didn't act:** the owner asked for a note only.
+- **Drafted fix:** none yet. When taken up: an opt-in setting that runs the risk label over every changed region, requested or not, shown as advisory unless the user opts into blocking.
+- **Status:** open
+
+### [2026-12-10] Filing: a good change is flagged because the code that delivers it was not edited
+- **Kind:** filing
+- **Found during:** sample-invoice example runs, `volume-pricing` branch (run 3ddd7e7f555ae986)
+- **Where:** src/acceptance/coverage/ (coverage classification)
+- **Severity:** should-fix — it turns a correct change red
+- **What's wrong:** the obligation "the invoice subtotal and the receipt both show the discounted line totals" was rated `partially addressed`, so the verdict was `incomplete`, although a test rated strongly supported proves it (`tests/test_volume_pricing.py::test_subtotal_and_receipt_show_discounted_amount`). The subtotal and receipt already read `LineItem.total`, which is the one thing the branch changed, so their code is correctly absent from the diff. I believe coverage classification judges only the diff and cannot credit behaviour delivered through unchanged callers.
+- **Why I didn't act:** not part of any open task; coverage is outside M11/M12.
+- **Drafted fix:** a sub-issue of #185. Title: "Coverage cannot credit an obligation delivered through unchanged code". Body: reproduce with the sample-invoice `volume-pricing` branch (base c6d9f4a, head ba7517a); let coverage see the unchanged callers of changed symbols (or let strong test evidence over the obligation count toward `addressed`); Acceptance — that review rates the obligation `addressed` and the verdict is `no_material_gaps`, with the other four sample branches unchanged.
+- **Status:** open
+
+### [2026-12-10] Defect: no test draws the Run screen, so main shipped with it broken
+- **Kind:** defect
+- **Found during:** merging #483 and #484 (M12)
+- **Where:** src/acceptance/viewer/static/js/screens/run.js; tests/test_viewer_run_screen.py
+- **Severity:** should-fix
+- **What's wrong:** #483's squash put `view.summary.run.run_id` into `build()`, which is never given `view`. Every Run screen failed with "screen could not be drawn" on main until #484 merged (49879338). The suite tests the screens' pure formatting functions in Node but never runs a screen's drawing code, so all 2409 tests passed.
+- **Why I didn't act:** fixed by #484 already; the missing test is separate work.
+- **Drafted fix:** a sub-issue of #451 (run record and run viewer): one test per screen that loads it in headless Chrome against the committed fixtures and fails on any page error or the "screen could not be drawn" message. Chrome is not on CI today, so either add it to `ci.yml` or run the drawing code under a DOM shim in Node.
+- **Status:** open
+
+### [2026-12-10] Decision (UI note from owner): label runs with what the task is, not "task.md"
+- **Kind:** decision
+- **Found during:** owner using the viewer on the sample-invoice runs
+- **Where:** the Runs list and Run screen header; `acceptance.runs`
+- **Severity:** should-fix
+- **What's wrong:** every run in the list reads "task.md" plus a run id, which says nothing about what was reviewed. The owner asked for the issue title. The checker reads only the task file (local-only invariant, §3.1), so a title has to come from the task file.
+- **Recommendation:** (1) label each run with the first sentence of its Task section by default, falling back to the file name; no format change. (2) Optionally take a title from the file's top heading (`# Task: Volume pricing`). Part 2 changes the task-file format of spec §7.1, so it needs the owner's approval. Rejected: reading the title from an issue tracker, which would break the local-only invariant.
+- **Status:** open
