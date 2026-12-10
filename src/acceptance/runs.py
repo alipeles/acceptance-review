@@ -43,6 +43,7 @@ import json
 import re
 from collections.abc import Iterable
 from datetime import datetime
+from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -51,10 +52,24 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from acceptance.call_subjects import CallSubjects, SubjectKind, calls_about_obligation
 from acceptance.coverage.classify import ImplementationCoverage
+from acceptance.defects.support import DerivedSupport
+from acceptance.evidence_tier import EvidenceTier
 from acceptance.llm import DEFAULT_TRANSCRIPT_ROOT, SERVED_FROM_PROVIDER, TranscriptStore
 from acceptance.mutation.agent import AGENT_STAGE
+from acceptance.mutation.attempt import SETTLING_KINDS
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
-from acceptance.review_state import Claim, ClaimSet, DefectSet, Obligation, Review
+from acceptance.review_state import (
+    Claim,
+    ClaimSet,
+    DefectSet,
+    ExecutionDecision,
+    Obligation,
+    OpenQuestion,
+    Review,
+    TestRecommendation,
+    UnjudgedCause,
+    UnobtainedRecommendation,
+)
 from acceptance.run_record import (
     CALLS_FILE,
     DECOMPOSE_RESULT_FILE,
@@ -603,6 +618,142 @@ class StageCalls(BaseModel):
     calls: list[CallRecord] = Field(default_factory=list)
 
 
+# --- one obligation's chain, for the Obligation screen (#461) ----------------
+
+
+class ChainState(str, Enum):
+    """Whether one step of an obligation's chain is drawn, and if not, why."""
+
+    # The run holds what this step produced for the obligation.
+    SHOWN = "shown"
+    # The step has nothing to say about this obligation by design: a decompose
+    # run ends before it, or no test is owed. `ChainStep.note` says which.
+    NOT_APPLICABLE = "not applicable"
+    # The step should have produced something and the run holds nothing: it
+    # stopped first, or the step held the obligation back. `note` says which.
+    NOT_IN_RECORD = "not in record"
+
+
+class ChainStep(BaseModel):
+    """One of the six steps of an obligation's chain, top to bottom.
+
+    `stage` names the step of the run that produced it, and `calls` the calls
+    of that step that were about this obligation, its claims or its defects:
+    each is the "open the call" link. A step that made no model call (support
+    derivation is arithmetic) has none, and `kind` says so.
+    """
+
+    n: int
+    title: str
+    stage: str
+    # The step's place in the run's own step record, from 1; None when the run
+    # recorded no line for it.
+    position: int | None = None
+    # `local`, `model` or `sandboxed tests`, from the run's step record.
+    kind: str | None = None
+    state: ChainState = ChainState.SHOWN
+    note: str | None = None
+    calls: list[CallLink] = Field(default_factory=list)
+
+
+class ChainCalls(BaseModel):
+    """The calls one step made about one item."""
+
+    stage: str
+    position: int | None = None
+    calls: list[CallLink] = Field(default_factory=list)
+
+
+class SharedClaim(BaseModel):
+    """A claim this obligation cites, and the other obligations that cite it."""
+
+    claim_id: str
+    obligations: list[str] = Field(default_factory=list)
+
+
+class DefectState(str, Enum):
+    """What the run concluded about one defect, in `defects/support.py`'s terms.
+
+    A defect is `killed` when some verdict says a test fails on it; `unknown`
+    when it is not killed and a pair about it was offered to a judge and never
+    answered (or passed under an unverified edit), which is what that module
+    counts as unknown; `survived` otherwise — every verdict passes, or the
+    prefilter proved no test reaches it, or no test was paired with it.
+    """
+
+    KILLED = "killed"
+    SURVIVED = "survived"
+    UNKNOWN = "unknown"
+
+
+def tier_name(tier: EvidenceTier | int | None) -> str | None:
+    """A stored evidence tier by its name (`static`, `defect-killed`, ...)."""
+    if tier is None:
+        return None
+    return EvidenceTier(tier).name.lower().replace("_", "-")
+
+
+class DefectConclusion(BaseModel):
+    """One defect of the obligation, and what the run concluded about it.
+
+    `tier` is the stored tier of the verdict the conclusion rests on: for a
+    killed defect, the strongest tier among the verdicts that kill it; for a
+    survived one, the weakest among all its verdicts. None when no verdict
+    exists, so no tier was stored. It is never raised: a verdict made by
+    reading stays `static` whatever an unverified edit observed.
+    """
+
+    defect_id: str
+    state: DefectState
+    tier: str | None = None
+    # The tests a verdict says fail on it.
+    caught_by: list[str] = Field(default_factory=list)
+    # An edit was built and the tests run against it (outcome killed or survived).
+    edit_run: bool = False
+    # A test was read against it: a verdict by Jev or the model.
+    read: bool = False
+    # Unjudged pairs the rating counts as unknown (offered and not answered).
+    unanswered: int = 0
+    # The calls about this defect, by the step that made them.
+    calls: list[ChainCalls] = Field(default_factory=list)
+
+
+class RatingRule(BaseModel):
+    """One line of the rule `defects/support.py::_class_for` applies."""
+
+    when: str
+    gives: str
+    applies: bool = False
+
+
+class PriorRating(BaseModel):
+    """The obligation's rating in the run this one continues (`--continue`)."""
+
+    run_id: str
+    # False when the continued run is not under this runs root, or holds no
+    # obligation by this id.
+    found: bool = False
+    evidence_class: str | None = None
+    enumerated_defects: int | None = None
+    covered_defects: int | None = None
+    # Whether the rating moved; None when nothing was found to compare.
+    changed: bool | None = None
+
+
+class RecommendationStep(BaseModel):
+    """A test recommended for one surviving defect.
+
+    `confirmed` is whether the recommended test has been run against the
+    defect and seen to catch it. Nothing in a run does that yet, so it is
+    always False, and stored as such rather than left for a reader to assume.
+    """
+
+    recommendation: TestRecommendation
+    # Carried from the prior review rather than asked for in this run (#275).
+    carried: bool = False
+    confirmed: bool = False
+
+
 class ObligationView(BaseModel):
     """`acceptance run <id> --obligation <id>`: one obligation through the run.
 
@@ -624,6 +775,64 @@ class ObligationView(BaseModel):
     # The calls about the obligation, its claims or its defects, grouped by the
     # step that made them, in step order.
     calls: list[StageCalls] = Field(default_factory=list)
+
+    # --- the Obligation screen's chain (#461) ---------------------------------
+    command: str | None = None
+    task_path: str | None = None
+    # Its place among the run's obligations, from 1, and how many there are.
+    position: int | None = None
+    total: int = 0
+    previous: str | None = None
+    next: str | None = None
+    # The six steps, in order, each with the step that produced it and its calls.
+    steps: list[ChainStep] = Field(default_factory=list)
+    # Step 2: for each cited claim, the other obligations built from it.
+    shared_claims: list[SharedClaim] = Field(default_factory=list)
+    # Step 3: why enumeration held the obligation back, as stored.
+    enumeration_held_back: str | None = None
+    # Step 3: whether the run ran the project's tests, and why, as stored.
+    execution: ExecutionDecision | None = None
+    defects: list[DefectConclusion] = Field(default_factory=list)
+    # Step 4: the stored derivation, and the rule it applied.
+    support: DerivedSupport | None = None
+    rules: list[RatingRule] = Field(default_factory=list)
+    prior: PriorRating | None = None
+    # Step 5: why coverage held the obligation back, as stored.
+    coverage_held_back: str | None = None
+    # Step 6.
+    recommendations: list[RecommendationStep] = Field(default_factory=list)
+    unobtained: list[UnobtainedRecommendation] = Field(default_factory=list)
+    # The run's open questions whose text overlaps a claim this obligation cites.
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
+
+
+class ObligationLine(BaseModel):
+    """One obligation as the run's obligation list shows it."""
+
+    id: str
+    description: str
+    type: str
+    required_evidence: str
+    satisfied_by_absence: bool = False
+    # The stored rating and its denominator; None when the run rated nothing.
+    evidence_class: str | None = None
+    enumerated_defects: int = 0
+    covered_defects: int = 0
+    # Defects with an unanswered pair (`DerivedSupport.unknown`), when derived.
+    unknown_defects: int | None = None
+    achieved_evidence_tier: str | None = None
+    coverage_status: str | None = None
+
+
+class ObligationList(BaseModel):
+    """`acceptance run <id> --obligation` with no id: the run's obligations."""
+
+    run_id: str
+    command: str
+    # Where the list was read from: `review.json` or a step's name.
+    source: str | None = None
+    obligations: list[ObligationLine] = Field(default_factory=list)
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -977,7 +1186,7 @@ class Runs:
                 evidence_class=_value(obligation.evidence_class),
                 enumerated_defects=obligation.enumerated_defects,
                 covered_defects=obligation.covered_defects,
-                achieved_evidence_tier=_value(obligation.achieved_evidence_tier),
+                achieved_evidence_tier=tier_name(obligation.achieved_evidence_tier),
             )
 
         defect_ids = {d.defect.id for d in trace.defects}
@@ -997,7 +1206,7 @@ class Runs:
             StageCalls(stage=step, calls=[c for c in about if (c.step or c.stage) == step])
             for step in steps
         ]
-        return ObligationView(
+        view = ObligationView(
             run_id=run_id,
             obligation_id=obligation_id,
             obligation=obligation,
@@ -1008,6 +1217,222 @@ class Runs:
             rating=rating,
             calls=grouped,
         )
+        return self._follow(view, directory)
+
+    def obligations(self, run_id: str) -> ObligationList:
+        """The run's obligations, each with its stored rating, the defects
+        killed of those listed, and its coverage status; and the run's open
+        questions."""
+        directory, record = self._open(run_id)
+        obligations, source = _all_obligations(directory)
+        support = {s.obligation_id: s for s in _derived_support(directory)}
+        return ObligationList(
+            run_id=run_id,
+            command=record.command,
+            source=source,
+            obligations=[
+                ObligationLine(
+                    id=o.id,
+                    description=o.description,
+                    type=o.type.value,
+                    required_evidence=o.required_evidence.value,
+                    satisfied_by_absence=o.satisfied_by_absence,
+                    evidence_class=_value(o.evidence_class),
+                    enumerated_defects=o.enumerated_defects,
+                    covered_defects=o.covered_defects,
+                    unknown_defects=support[o.id].unknown if o.id in support else None,
+                    achieved_evidence_tier=tier_name(o.achieved_evidence_tier),
+                    coverage_status=o.coverage_status,
+                )
+                for o in obligations
+            ],
+            open_questions=_open_questions(directory),
+        )
+
+    def _follow(self, view: ObligationView, directory: Path) -> ObligationView:
+        """`view` with the Obligation screen's chain filled in (#461): each of
+        the six steps, the step and calls that produced it, and the stored
+        records each step draws on."""
+        record = read_run(directory)
+        obligation = view.obligation
+        oid = view.obligation_id
+        everyone, _ = _all_obligations(directory)
+        ids = [o.id for o in everyone]
+        here = ids.index(oid) if oid in ids else None
+        views = self.stages(view.run_id) or []
+        positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+        kinds = {v.line.name: v.line.kind for v in views}
+        calls = self._calls(directory)
+
+        claim_ids = [c.id for c in view.claims]
+        unit_ids = [c.unit_id for c in view.claims]
+        defect_ids = [d.defect.id for d in view.trace.defects]
+        decompose = record.command == "decompose"
+        no_test = obligation is not None and not obligation.required_evidence.requires_tests
+
+        enumeration = read_stage_output(directory, "defect enumeration")
+        enumeration_held = _held_back(enumeration, oid)
+        coverage_output = read_stage_output(directory, "coverage classification")
+        coverage_held = _held_back(coverage_output, oid)
+        executed = read_stage_output(directory, "execution tier")
+        support = next((s for s in _derived_support(directory) if s.obligation_id == oid), None)
+        recommended = read_stage_output(directory, "test recommendation")
+
+        def step(n: int, title: str, stage: str, ids_: list[str], whole: bool = False) -> ChainStep:
+            return ChainStep(
+                n=n,
+                title=title,
+                stage=stage,
+                position=positions.get(stage),
+                kind=kinds.get(stage) or _stage_kind(stage),
+                calls=[_link(c) for c in _naming(calls, stage, ids_, whole=whole)],
+            )
+
+        def off(s: ChainStep, state: ChainState, note: str) -> ChainStep:
+            return s.model_copy(update={"state": state, "note": note, "calls": []})
+
+        # An obligation that cites no claim was derived from a resolved open
+        # question, which is where it was stated.
+        origin = (
+            "synthesis" if obligation is None or obligation.claims else "open-question judgment"
+        )
+        steps = []
+
+        first = step(1, STEP_TITLES[1], "unit classification", claim_ids + unit_ids, whole=True)
+        if obligation is not None and not obligation.claims:
+            first = step(1, STEP_TITLES[1], origin, [oid]).model_copy(
+                update={
+                    "note": "This obligation cites no claim. It was derived from an open "
+                    "question, and cites the task text that question was about."
+                }
+            )
+        elif not view.claims:
+            first = off(
+                first,
+                ChainState.NOT_IN_RECORD,
+                "This run saved no claims for this obligation to cite.",
+            )
+        steps.append(first)
+
+        second = step(2, STEP_TITLES[2], origin, [oid, *claim_ids], whole=True)
+        if obligation is None:
+            second = off(second, ChainState.NOT_IN_RECORD, "This run saved no copy of it.")
+        steps.append(second)
+
+        later = [
+            step(3, STEP_TITLES[3], "defect enumeration", [oid]),
+            step(4, STEP_TITLES[4], "support derivation", []),
+            step(5, STEP_TITLES[5], "coverage classification", [oid], whole=True),
+            step(6, STEP_TITLES[6], "test recommendation", [oid, *defect_ids]),
+        ]
+        if decompose:
+            later = [off(s, ChainState.NOT_APPLICABLE, DECOMPOSE_NOTE) for s in later]
+        else:
+            third, fourth, fifth, sixth = later
+            if no_test:
+                third = off(third, ChainState.NOT_APPLICABLE, NO_TEST_NOTE)
+                fourth = off(fourth, ChainState.NOT_APPLICABLE, NO_TEST_NOTE)
+                sixth = off(sixth, ChainState.NOT_APPLICABLE, NO_TEST_NOTE)
+            else:
+                if view.trace.defect_set is None:
+                    third = off(
+                        third,
+                        ChainState.NOT_IN_RECORD,
+                        f"Defect enumeration held it back: {enumeration_held}"
+                        if enumeration_held
+                        else "This run saved no defect enumeration for it.",
+                    )
+                if support is None and (obligation is None or obligation.evidence_class is None):
+                    fourth = off(fourth, ChainState.NOT_IN_RECORD, "This run saved no rating.")
+                if recommended is None:
+                    sixth = off(
+                        sixth,
+                        ChainState.NOT_IN_RECORD,
+                        "This run saved no test recommendation output.",
+                    )
+            if view.coverage is None:
+                fifth = off(
+                    fifth,
+                    ChainState.NOT_IN_RECORD,
+                    f"Coverage classification held it back: {coverage_held}"
+                    if coverage_held
+                    else "This run saved no coverage record for it.",
+                )
+            later = [third, fourth, fifth, sixth]
+        steps += later
+
+        carried = []
+        if isinstance(recommended, RecommendationOutput):
+            carried = [r.defect_id for r in recommended.carried if r.obligation_id == oid]
+        recommendations = [
+            RecommendationStep(recommendation=r, carried=r.defect_id in carried)
+            for d in view.trace.defects
+            for r in d.recommendations
+        ]
+        unobtained = []
+        if isinstance(recommended, RecommendationOutput):
+            unobtained = [u for u in recommended.prescribed.unobtained if u.obligation_id == oid]
+
+        return view.model_copy(
+            update={
+                "command": record.command,
+                "task_path": record.task_path,
+                "position": here + 1 if here is not None else None,
+                "total": len(ids),
+                "previous": ids[here - 1] if here else None,
+                "next": ids[here + 1] if here is not None and here + 1 < len(ids) else None,
+                "steps": steps,
+                "shared_claims": [
+                    SharedClaim(
+                        claim_id=c,
+                        obligations=[
+                            o.id
+                            for o in everyone
+                            if o.id != oid and any(r.id == c for r in o.claims)
+                        ],
+                    )
+                    for c in claim_ids
+                ],
+                "enumeration_held_back": enumeration_held,
+                "execution": executed.decision
+                if isinstance(executed, ExecutionTierOutput)
+                else None,
+                "defects": [_conclusion(d, calls, positions) for d in view.trace.defects],
+                "support": support,
+                "rules": _rules(support),
+                "prior": self._prior(record, oid, obligation),
+                "coverage_held_back": coverage_held,
+                "recommendations": recommendations,
+                "unobtained": unobtained,
+                "open_questions": _questions_about(directory, obligation, view.claims),
+            }
+        )
+
+    def _prior(
+        self, record: RunRecord, obligation_id: str, obligation: Obligation | None
+    ) -> PriorRating | None:
+        """The obligation's rating in the run this one continues, if any."""
+        if not record.continues:
+            return None
+        prior = PriorRating(run_id=record.continues)
+        try:
+            directory = self.directory(record.continues)
+        except RunNotFound:
+            return prior
+        before, _ = _find_obligation(directory, obligation_id)
+        if before is None:
+            return prior
+        prior.found = True
+        prior.evidence_class = _value(before.evidence_class)
+        prior.enumerated_defects = before.enumerated_defects
+        prior.covered_defects = before.covered_defects
+        if obligation is not None:
+            prior.changed = (
+                _value(before.evidence_class) != _value(obligation.evidence_class)
+                or before.enumerated_defects != obligation.enumerated_defects
+                or before.covered_defects != obligation.covered_defects
+            )
+        return prior
 
 
 def _value(item: Any) -> str | None:
@@ -1508,6 +1933,165 @@ def _followed_obligations(
     return found
 
 
+# --- one obligation's chain (#461) -------------------------------------------
+
+# The six steps of the Obligation screen, by number.
+STEP_TITLES = {
+    1: "Where it comes from in the task",
+    2: "How it was stated as an obligation",
+    3: "The ways it could be broken, and whether a test notices",
+    4: "The rating",
+    5: "Is the behaviour implemented",
+    6: "What is still needed",
+}
+
+DECOMPOSE_NOTE = (
+    "A decompose run ends once the obligations are stated and linked. It lists no ways "
+    "the change could break them, rates nothing, reads no code and recommends no test; "
+    "a check run does those."
+)
+NO_TEST_NOTE = (
+    "No test is owed for this obligation, so no ways it could break are listed for tests "
+    "to catch, it is not rated, and no test is recommended."
+)
+
+# The rule `defects/support.py::_class_for` applies, line by line, in the order
+# it tests them. `test_the_rules_are_the_rule_support_derivation_applies` pins
+# each line to that function.
+SUPPORT_RULES: tuple[tuple[str, str], ...] = (
+    ("every listed defect killed", "strongly_supported"),
+    ("some killed, the rest not", "partially_supported"),
+    ("none killed, and at least one unknown", "indeterminate"),
+    ("none killed, and none unknown", "unsupported"),
+)
+
+
+def _stage_kind(stage: str) -> str | None:
+    spec = STAGE_BY_NAME.get(stage)
+    return spec.kind.value if spec is not None else None
+
+
+def _naming(
+    calls: list[CallRecord], stage: str, ids: Iterable[str], *, whole: bool = False
+) -> list[CallRecord]:
+    """The calls of step `stage` whose subjects name one of `ids`; with
+    `whole`, also those asked about a whole input and no item in particular
+    (one call about the whole mandate produces every claim)."""
+    wanted = set(ids)
+    found = []
+    for call in calls:
+        if (call.step or call.stage) != stage or call.subjects is None:
+            continue
+        named = {item.id for item in call.subjects.items}
+        if wanted & named or (whole and not named and call.subjects.whole is not None):
+            found.append(call)
+    return found
+
+
+def _held_back(output: BaseModel | None, obligation_id: str) -> str | None:
+    for item in getattr(output, "held_back", None) or []:
+        if isinstance(item, HeldBack) and item.obligation_id == obligation_id:
+            return item.reason
+    return None
+
+
+def _derived_support(directory: Path) -> list[DerivedSupport]:
+    saved = read_stage_output(directory, "support derivation")
+    return list(getattr(saved, "support", None) or [])
+
+
+def _all_obligations(directory: Path) -> tuple[list[Obligation], str | None]:
+    """Every obligation the run holds, in its order, and where it was read
+    from: the saved review, or else the latest step output listing them all.
+    Open-question judgment lists only the obligations it derived, so it is not
+    a source of the whole list."""
+    review = read_review(directory)
+    if review is not None and review.obligation_map:
+        return list(review.obligation_map), REVIEW_FILE
+    for stage in reversed(STAGES):
+        if stage.name == "open-question judgment":
+            continue
+        saved = read_stage_output(directory, stage.name)
+        found = [o for o in getattr(saved, "obligations", None) or [] if isinstance(o, Obligation)]
+        if found:
+            return found, stage.name
+    return [], None
+
+
+def _conclusion(
+    trace: DefectTrace, calls: list[CallRecord], positions: dict[str, int]
+) -> DefectConclusion:
+    """What the run concluded about one defect, from its stored verdicts."""
+    kills = [v for v in trace.verdicts if v.kills]
+    unanswered = [
+        u
+        for u in trace.unjudged
+        if u.cause not in (UnjudgedCause.PREFILTERED, UnjudgedCause.DEFECT_ALREADY_COVERED)
+    ]
+    if kills:
+        state, tier = DefectState.KILLED, max(v.tier for v in kills)
+    else:
+        state = DefectState.UNKNOWN if unanswered else DefectState.SURVIVED
+        tier = min((v.tier for v in trace.verdicts), default=None)
+    by_stage = []
+    for stage in ("execution tier", "defect-to-test pair mapping", "test recommendation"):
+        found = _naming(calls, stage, [trace.defect.id])
+        if found:
+            by_stage.append(
+                ChainCalls(
+                    stage=stage, position=positions.get(stage), calls=[_link(c) for c in found]
+                )
+            )
+    return DefectConclusion(
+        defect_id=trace.defect.id,
+        state=state,
+        tier=tier_name(tier),
+        caught_by=list(dict.fromkeys(v.test_id for v in kills)),
+        edit_run=any(a.outcome in SETTLING_KINDS for a in trace.attempts),
+        read=any(v.tier == EvidenceTier.STATIC for v in trace.verdicts),
+        unanswered=len(unanswered),
+        calls=by_stage,
+    )
+
+
+def _rules(support: DerivedSupport | None) -> list[RatingRule]:
+    """The rating rule, with the line `support` was derived by marked. No line
+    is marked for a class the counts do not decide (no defect listed, or none
+    plausible)."""
+    counted = support is not None and support.enumerated > 0
+    return [
+        RatingRule(
+            when=when,
+            gives=gives,
+            applies=counted and support is not None and support.evidence_class == gives,
+        )
+        for when, gives in SUPPORT_RULES
+    ]
+
+
+def _open_questions(directory: Path) -> list[OpenQuestion]:
+    review = read_review(directory)
+    if review is not None:
+        return list(review.open_questions)
+    saved = read_stage_output(directory, "open-question judgment")
+    return list(getattr(saved, "open_questions", None) or [])
+
+
+def _questions_about(
+    directory: Path, obligation: Obligation | None, claims: list[Claim]
+) -> list[OpenQuestion]:
+    """The run's open questions whose task text overlaps text this obligation
+    rests on: a claim it cites, or a source span of its own."""
+    spans = [(c.span.start, c.span.end) for c in claims]
+    if obligation is not None:
+        spans += [(s.start, s.end) for s in obligation.source_spans]
+    return [
+        q
+        for q in _open_questions(directory)
+        if any(s.start < end and start < s.end for s in q.source_spans for start, end in spans)
+    ]
+
+
 def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | None, str | None]:
     review = read_review(directory)
     if review is not None:
@@ -1526,10 +2110,20 @@ __all__ = [
     "CallDetail",
     "CallLink",
     "CallRecord",
+    "ChainCalls",
+    "ChainState",
+    "ChainStep",
+    "DefectConclusion",
+    "DefectState",
     "GivenInput",
     "MessageSharing",
+    "ObligationLine",
+    "ObligationList",
     "ObligationView",
+    "PriorRating",
     "Rating",
+    "RatingRule",
+    "RecommendationStep",
     "Recording",
     "ReusedItem",
     "RunError",
@@ -1542,6 +2136,7 @@ __all__ = [
     "RunView",
     "Runs",
     "SavedRecord",
+    "SharedClaim",
     "StageCalls",
     "StageDetail",
     "StageFigures",
@@ -1561,4 +2156,5 @@ __all__ = [
     "read_stages",
     "render_footer",
     "subjects_phrase",
+    "tier_name",
 ]

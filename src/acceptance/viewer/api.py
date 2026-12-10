@@ -78,6 +78,10 @@ def _obligation(ctx: ApiContext, params: dict[str, str], _query: dict[str, str])
     return _dump(ctx.runs.obligation(params["run_id"], params["obligation_id"]))
 
 
+def _obligations(ctx: ApiContext, params: dict[str, str], _query: dict[str, str]) -> Any:
+    return _dump(ctx.runs.obligations(params["run_id"]))
+
+
 _SEGMENT = r"[^/]+"
 
 ROUTES: tuple[Route, ...] = (
@@ -86,6 +90,7 @@ ROUTES: tuple[Route, ...] = (
     Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})$"), _run),
     Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/stages/(?P<name>{_SEGMENT})$"), _stage),
     Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/calls/(?P<key>{_SEGMENT})$"), _call),
+    Route(re.compile(rf"^/api/runs/(?P<run_id>{_SEGMENT})/obligations$"), _obligations),
     Route(
         re.compile(
             rf"^/api/runs/(?P<run_id>{_SEGMENT})/obligations/(?P<obligation_id>{_SEGMENT})$"

@@ -52,6 +52,10 @@ function head(header) {
         h('div', { class: 'mono run-meta' },
           header.meta.map((m) => h('span', {}, m.text,
             m.link ? h('a', { href: m.link.href, 'data-link': true }, m.link.text) : null))),
+        header.obligations
+          ? h('a', { href: header.obligations.href, 'data-link': true, class: 'run-obligations-link' },
+            header.obligations.text)
+          : null,
       ),
       outcome(header.result),
     ),
