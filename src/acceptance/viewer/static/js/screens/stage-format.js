@@ -18,7 +18,7 @@ export function percent(share) {
   return `${(share * 100).toFixed(1)}%`;
 }
 
-function stagePath(runId, name) {
+export function stagePath(runId, name) {
   return `/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(name)}`;
 }
 

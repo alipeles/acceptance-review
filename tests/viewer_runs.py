@@ -1256,10 +1256,248 @@ def write_stage_states(root: Path) -> Path:
     return root
 
 
+# --- recordings for the Call screen's tests (#460) ------------------------------
+#
+# Small fake recordings, in the shape `ModelClient._live_call` writes, for calls
+# of the runs above. None is committed: they are written into a temporary store
+# by `write_call_states`, beside the runs. Which calls get one:
+#
+# - the #466-shaped decompose: synthesis (a completion) and obligation linking
+#   (an embedding). Its unit classification call has none: a deleted recording.
+# - the check at scale: all eight defect enumeration calls. They share a system
+#   line and instructions; each sends its own obligation and diff. The first
+#   sends a diff of about 20,000 tokens. Seven ask for temperature 0.0 and seed 0
+#   and record neither as applied, as the Anthropic adapter does; the eighth
+#   records both as applied, so requested and applied agree.
+
+CHECK_RUN = "a41c09e77d2b5f10"
+D466_RUN = "24b336104d36c466"
+SYSTEM_LINE = (
+    "You are an acceptance reviewer. Answer only in the requested schema, and answer only "
+    "the question the instructions ask."
+)
+_SYNTHESIS_INSTRUCTIONS = (
+    "You are given a change mandate as a list of claims, each with an id, the line it starts "
+    "on and the heading it sits under.\n\nProduce the obligations the delivered change must "
+    "meet. Every obligation cites the claims that support it, by id. A claim that supports no "
+    "obligation is listed under `uncited` with a one-sentence reason."
+)
+_ENUMERATION_INSTRUCTIONS = (
+    "You are given ONE acceptance criterion and the changed production code.\n\n"
+    "List the concrete ways that code could plausibly fail that criterion. For each, say what "
+    "the correct code does, what the defective code does instead, and which region of the "
+    "change it would live in. Consider missing cases, inverted conditions, narrowed scope and "
+    "code that is never wired in.\n" + "Keep each defect to one sentence. " * 30
+)
+# About 20,000 tokens of diff, at four characters a token.
+LONG_DIFF_CHARACTERS = 80_000
+
+
+def call_key(step: str, i: int = 0, label: str | None = None) -> str:
+    """The recording key `_call_lines` gives call `i` of `step` under `label`."""
+    label = label or STAGE_BY_NAME[step].calls[0]
+    return hashlib.sha256(f"{step}|{label}|{i}".encode()).hexdigest()
+
+
+def _schema(name: str, properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": properties,
+            "required": list(properties),
+        },
+    }
+
+
+def _synthesis_recording() -> dict[str, Any]:
+    claims = claim_set_466().claims
+    data = "The mandate's claims, in order:\n\n" + "\n".join(
+        f"[{c.id}] line {c.line}\n    {' '.join(c.span.text.split())}" for c in claims
+    )
+    obligations = synthesis_466().obligations
+    answer = {
+        "obligations": [
+            {
+                "id": o.id,
+                "claim_id": o.claims[0].id,
+                "more_claim_ids": [r.id for r in o.claims[1:]],
+                "type": o.type.value,
+                "description": o.description,
+                "observable_behavior": o.observable_behavior,
+                "explicit": True,
+                "importance": "critical",
+            }
+            for o in obligations
+        ],
+        "uncited": [],
+    }
+    item = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "claim_id": {"type": "string", "enum": [c.id for c in claims]},
+            "more_claim_ids": {"type": "array", "items": {"type": "string"}},
+            "type": {"type": "string", "enum": ["requested_behavior", "constraint"]},
+            "description": {"type": "string"},
+            "observable_behavior": {"type": "string"},
+            "explicit": {"type": "boolean"},
+            "importance": {"type": "string", "enum": ["critical", "normal"]},
+        },
+        "required": ["id", "claim_id", "type", "description"],
+    }
+    return {
+        "request": {
+            "model": _SONNET,
+            "messages": [
+                {"role": "system", "content": SYSTEM_LINE},
+                {"role": "user", "content": _SYNTHESIS_INSTRUCTIONS},
+                {"role": "user", "content": data},
+            ],
+            "response_schema": _schema(
+                "_Synthesis",
+                {
+                    "obligations": {"type": "array", "items": item},
+                    "uncited": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "claim_id": {"type": "string"},
+                                "reason": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            ),
+            "temperature": 0.0,
+            "seed": 0,
+        },
+        "response": json.dumps(answer, separators=(",", ":")),
+        "usage": {"prompt_tokens": 3031, "completion_tokens": 1351, "cost_usd": 0.0207735},
+        "stop_reason": "end_turn",
+        "controls_applied": {"temperature": None, "seed": None},
+    }
+
+
+def _embedding_recording() -> dict[str, Any]:
+    texts = [f"{o.description} {o.observable_behavior}" for o in synthesis_466().obligations]
+    return {
+        "request": {"kind": "embedding", "model": _EMBEDDING, "input": texts},
+        "response": [[round(0.01 * (n + 1) * (d + 1), 4) for d in range(8)] for n in range(6)],
+        "usage": {"prompt_tokens": 374, "completion_tokens": 0, "cost_usd": 7.48e-06},
+    }
+
+
+def _diff(i: int) -> str:
+    """The diff call `i` sends: a short one, or for call 0 about 20,000 tokens."""
+    head = (
+        "diff --git a/src/acceptance/benchmark/instability.py "
+        "b/src/acceptance/benchmark/instability.py\n@@ -205,6 +212,16 @@\n"
+    )
+    body = (
+        "+def report_usage(runs: list[MeasuredRun]) -> str:\n"
+        "+    calls = []\n"
+        "+    for run in runs:\n"
+        "+        calls.extend(run.client.observed_calls)\n"
+        "+    return render_usage(summarize_usage(calls))\n"
+    )
+    if i:
+        return head + body
+    filler = "".join(
+        f"+    # line {n:05d}: measured usage is summed over every repeat of the case\n"
+        for n in range(LONG_DIFF_CHARACTERS // 72)
+    )
+    return head + body + filler
+
+
+def _enumeration_recording(i: int) -> dict[str, Any]:
+    obligation = _SCALE_OBLIGATIONS[i % 8]
+    defects = next(s for s in _scale_defects() if s.obligation_id == obligation).defects
+    data = f"The criterion:\n[{obligation}]\n\nThe changed code:\n{_diff(i)}"
+    applied = {"temperature": 0.0, "seed": 0} if i == 7 else {"temperature": None, "seed": None}
+    answer = {
+        "defects": [
+            {
+                "slug": d.id.split("/", 1)[1],
+                "type": d.type.value,
+                "description": d.description,
+                "code_refs": ["region-1"],
+            }
+            for d in defects
+        ],
+        "reason": "",
+    }
+    return {
+        "request": {
+            "model": _SONNET,
+            "messages": [
+                {"role": "system", "content": SYSTEM_LINE},
+                {"role": "user", "content": _ENUMERATION_INSTRUCTIONS},
+                {"role": "user", "content": data},
+            ],
+            "response_schema": _schema(
+                "_Enumeration",
+                {
+                    "defects": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "slug": {"type": "string"},
+                                "type": {"type": "string"},
+                                "description": {"type": "string"},
+                                "code_refs": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "reason": {"type": "string"},
+                },
+            ),
+            "temperature": 0.0,
+            "seed": 0,
+        },
+        "response": json.dumps(answer, separators=(",", ":")),
+        "usage": {"prompt_tokens": 8019, "completion_tokens": 1805, "cost_usd": 0.0356},
+        "stop_reason": "end_turn",
+        "controls_applied": applied,
+    }
+
+
+def call_recordings() -> dict[str, dict[str, Any]]:
+    """Every fake recording, by its key."""
+    recordings = {
+        call_key("synthesis"): _synthesis_recording(),
+        call_key("obligation linking"): _embedding_recording(),
+    }
+    for i in range(8):
+        recordings[call_key("defect enumeration", i)] = _enumeration_recording(i)
+    return recordings
+
+
+def write_call_states(root: Path, transcripts: Path) -> Path:
+    """Every state the Call screen draws: the Stage screen's runs under `root`,
+    and the fake recordings in `transcripts`, which the two runs that have
+    recordings name as their `transcript_root`. Returns `root`."""
+    write_stage_states(root)
+    transcripts.mkdir(parents=True, exist_ok=True)
+    for key, recording in call_recordings().items():
+        (transcripts / f"{key}.json").write_text(json.dumps(recording, sort_keys=True) + "\n")
+    for run_id in (CHECK_RUN, D466_RUN):
+        path = root / run_id / "run.json"
+        record = json.loads(path.read_text())
+        record["run_config"]["transcript_root"] = str(transcripts)
+        path.write_text(json.dumps(record, indent=2) + "\n")
+    return root
+
+
 if __name__ == "__main__":
     import sys
 
     if sys.argv[2:] == ["--stage-states"]:
         write_stage_states(Path(sys.argv[1]))
+    elif sys.argv[2:3] == ["--call-states"]:
+        write_call_states(Path(sys.argv[1]), Path(sys.argv[3]))
     else:
         write_screen_states(Path(sys.argv[1]))

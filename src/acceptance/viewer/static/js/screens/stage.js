@@ -14,7 +14,7 @@ import { PAGE, SHOWN, SORTS, callPage, screen as format, spans } from './stage-f
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
 // Stored prose with its `backticked` spans set in the code face, marks dropped.
-function rich(text) {
+export function rich(text) {
   return spans(text).map((s) => (s.code ? h('code', { class: 'inline-code' }, s.text) : s.text));
 }
 
@@ -222,12 +222,16 @@ function pairsView(p) {
 
 const LIST_PAGE = 20;
 
-function treeNode(node) {
+// `prose`: set a text's `backticked` spans in the code face, as the tailored
+// views do (the call screen's answer); otherwise texts are drawn as is.
+export function treeNode(node, { prose = false } = {}) {
   if (node.kind === 'empty') return h('span', { class: 'muted' }, node.text);
-  if (node.kind === 'text') return h('span', { class: node.long ? 'pre-text' : undefined }, node.text);
+  if (node.kind === 'text') {
+    return h('span', { class: node.long ? 'pre-text' : undefined }, prose ? rich(node.text) : node.text);
+  }
   if (node.kind === 'fields') {
     return h('dl', { class: 'fields' }, node.fields.map((f) => [
-      h('dt', {}, f.label), h('dd', {}, treeNode(f.value))]));
+      h('dt', {}, f.label), h('dd', {}, treeNode(f.value, { prose }))]));
   }
   const list = h('ol', { class: 'tree-list' });
   let shown = 0;
@@ -236,7 +240,7 @@ function treeNode(node) {
     const next = node.items.slice(shown, shown + LIST_PAGE);
     for (const item of next) {
       list.append(h('li', {}, item.title ? h('div', { class: 'mono cell-title' }, item.title) : null,
-        treeNode(item.value)));
+        treeNode(item.value, { prose })));
     }
     shown += next.length;
     const rest = node.items.length - shown;
@@ -248,11 +252,15 @@ function treeNode(node) {
   return h('div', {}, list, more);
 }
 
-function rawToggle(output) {
+// A folded raw view, filled only when opened. A string is shown exactly as
+// stored; anything else as indented JSON.
+export function rawToggle(output, title = 'Raw JSON') {
   const pre = h('pre', { class: 'raw-json' });
-  const details = h('details', { class: 'raw' }, h('summary', {}, 'Raw JSON'), pre);
+  const details = h('details', { class: 'raw' }, h('summary', {}, title), pre);
   details.addEventListener('toggle', () => {
-    if (details.open && !pre.textContent) pre.textContent = JSON.stringify(output, null, 2);
+    if (details.open && !pre.textContent) {
+      pre.textContent = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
+    }
   });
   return details;
 }
