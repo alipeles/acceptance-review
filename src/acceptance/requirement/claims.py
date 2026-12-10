@@ -21,6 +21,13 @@ here costs everything (§5 step 1).
 Determinism: units and claims are a function of the mandate text and the
 decisions, assembled in document order, so the same mandate replayed against the
 same recording yields byte-identical claims.
+
+**A continued run carries decisions, not claims (#443).** The decision about a
+unit is the only thing a model produced here; a claim is built from it by code.
+So `--continue` carries each unit's decision, matched on the unit's heading and
+text, and rebuilds every claim from this run's own parse. An unchanged mandate
+makes no call and gives the continued run's claims byte for byte; a mandate
+changed on one line asks about that line's units alone.
 """
 
 from __future__ import annotations
@@ -30,16 +37,29 @@ from typing import Literal
 from markdown_it import MarkdownIt
 
 from acceptance.call_subjects import CallSubjects
+from acceptance.carry import carry_key
 from acceptance.llm import ModelClient, StrictResponseModel
 from acceptance.request_blocks import Block, BlockKind, assemble
+from acceptance.requirement.ledger import LedgerEntry
 from acceptance.requirement.spans import normalise, sentence_spans
 from acceptance.requirement.task_file import ParsedTaskFile
 from acceptance.review_state import Claim, ClaimSet, MandateUnit, UnitDecision
 from acceptance.supplied_ids import UnusableAnswer, UnusableAnswerLog, constrain, scan
 
-__all__ = ["UNIT_STAGE", "build_claims", "split_units"]
+__all__ = [
+    "UNIT_STAGE",
+    "UNIT_STAGE_LOGIC_VERSION",
+    "build_claims",
+    "split_units",
+    "unit_carry_key",
+]
 
 UNIT_STAGE = "unit classification"
+
+# Bumped when the code that turns a unit answer into a decision changes in a way
+# the request cannot show, so a carried decision made under the old logic is
+# asked again (`carry.py`, check 3).
+UNIT_STAGE_LOGIC_VERSION = 1
 
 _SYSTEM_PROMPT = """\
 You are reading a change mandate: the task a software change was asked to
@@ -111,20 +131,115 @@ def split_units(parsed: ParsedTaskFile) -> list[MandateUnit]:
     ]
 
 
+def unit_carry_key(client: ModelClient) -> str:
+    """The key a carried unit decision is valid under (#443).
+
+    The determinism controls and this stage's prompt, schema and logic version:
+    while they are unchanged, asking about an unchanged unit again would issue
+    the question it was already asked. The unit's own inputs — its heading and
+    its text — are not in the key; they are compared unit by unit, so one edited
+    line re-asks about that line alone. The UNCONSTRAINED schema, for the reason
+    `defects/enumeration.py` gives: the per-call id enum is not what moves the
+    answer about one unit.
+
+    What the key leaves out is the rest of the mandate, which the model sees
+    when it decides a unit. That is DR-269's trade, made again: an unchanged unit
+    could be judged differently once its neighbours change, and carrying
+    suppresses that, because re-asking everything whenever anything changed is
+    the churn carrying exists to remove.
+    """
+    return carry_key(
+        system_prompt=_SYSTEM_PROMPT,
+        response_schema=_UnitDecisions.model_json_schema(),
+        model=client.model_for(UNIT_STAGE),
+        temperature=client.temperature,
+        seed=client.seed,
+        stage_logic_version=UNIT_STAGE_LOGIC_VERSION,
+        inputs={},
+    )
+
+
 def build_claims(
     parsed: ParsedTaskFile,
     client: ModelClient,
     unusable_answers: UnusableAnswerLog | None = None,
+    prior: LedgerEntry | None = None,
 ) -> ClaimSet:
     """Decide each unit of the mandate, and build a claim from every one that feeds.
 
     One call for the whole mandate, so each unit is judged with the rest in
     view. A mandate with no units makes no call.
+
+    With `prior`, the claims of a continued run (#443): a unit whose heading
+    and text the continued run already decided takes that decision, and only
+    the units it did not decide are asked about, in one call over those units
+    alone. An unchanged mandate therefore makes no call and yields the
+    continued run's claims byte for byte. A unit the continued run left
+    undecided (an unusable answer) is asked again rather than carried.
     """
     units = split_units(parsed)
     if not units:
         return ClaimSet()
 
+    carried = _carry(units, prior, client)
+    to_ask = [unit for unit in units if unit.id not in carried]
+    decided_by_id: dict[str, MandateUnit] = dict(carried)
+    if to_ask:
+        for unit in _decide(to_ask, client, unusable_answers):
+            decided_by_id[unit.id] = unit
+    decided = [decided_by_id[unit.id] for unit in units]
+    claims = [
+        Claim(
+            id="claim-" + unit.id.removeprefix("unit-"),
+            unit_id=unit.id,
+            line=unit.line,
+            span=unit.span,
+        )
+        for unit in decided
+        if unit.feeds
+    ]
+    return ClaimSet(units=decided, claims=claims)
+
+
+def _carry(
+    units: list[MandateUnit], prior: LedgerEntry | None, client: ModelClient
+) -> dict[str, MandateUnit]:
+    """Each unit the continued run decided, by this run's unit id, with that decision.
+
+    Matched on heading and normalised text, the two things the model was shown
+    about the unit, in document order so a sentence repeated under one heading
+    pairs with its own earlier occurrence. The position — id, line, offsets —
+    is always this run's own, so a claim's line anchor stays true when a line
+    above it was added or removed.
+    """
+    if prior is None or prior.claim_set is None or prior.claim_carry_key != unit_carry_key(client):
+        return {}
+    available: dict[tuple[str | None, str], list[MandateUnit]] = {}
+    for unit in prior.claim_set.units:
+        if unit.decided:
+            available.setdefault(_unit_identity(unit), []).append(unit)
+    carried: dict[str, MandateUnit] = {}
+    for unit in units:
+        queue = available.get(_unit_identity(unit))
+        if not queue:
+            continue
+        earlier = queue.pop(0)
+        carried[unit.id] = unit.model_copy(
+            update={"decision": earlier.decision, "reason": earlier.reason, "decided": True}
+        )
+    return carried
+
+
+def _unit_identity(unit: MandateUnit) -> tuple[str | None, str]:
+    return (unit.heading, normalise(unit.span.text))
+
+
+def _decide(
+    units: list[MandateUnit],
+    client: ModelClient,
+    unusable_answers: UnusableAnswerLog | None,
+) -> list[MandateUnit]:
+    """One call deciding `units`, applied to them."""
     unit_ids = [unit.id for unit in units]
     messages = assemble(
         [
@@ -142,19 +257,7 @@ def build_claims(
     )
     if unusable_answers is not None:
         unusable_answers.record(scan(result, allowed, UNIT_STAGE))
-
-    decided = _apply(units, result, unusable_answers)
-    claims = [
-        Claim(
-            id="claim-" + unit.id.removeprefix("unit-"),
-            unit_id=unit.id,
-            line=unit.line,
-            span=unit.span,
-        )
-        for unit in decided
-        if unit.feeds
-    ]
-    return ClaimSet(units=decided, claims=claims)
+    return _apply(units, result, unusable_answers)
 
 
 def _apply(
