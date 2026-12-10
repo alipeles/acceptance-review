@@ -6,12 +6,10 @@ itself: what the text shows is what `--json` would dump.
 
 from __future__ import annotations
 
-import json
-
-from acceptance import stage_text
+from acceptance import call_text, obligation_text, stage_text
 from acceptance.runs import (
     CallDetail,
-    CallRecord,
+    ObligationList,
     ObligationView,
     RunList,
     RunProgress,
@@ -173,19 +171,6 @@ def render_run(view: RunView) -> str:
     return "\n".join(lines)
 
 
-def _call_line(call: CallRecord) -> str:
-    cost = call.usage.get("cost_usd")
-    figure = f"${cost:.4f}" if isinstance(cost, (int, float)) else "—"
-    source = "live" if call.live else "replayed"
-    subjects = ""
-    if call.subjects is not None:
-        named = [f"{item.kind.value} {item.id}" for item in call.subjects.items]
-        if call.subjects.whole is not None:
-            named.insert(0, f"whole {call.subjects.whole.value}")
-        subjects = "  about: " + ", ".join(named)
-    return f"  #{call.index} {call.key[:12]}  {call.stage}  {source}  {figure}{subjects}"
-
-
 def render_stage(detail: StageDetail) -> str:
     """One step, for reading: the same sections, in the same words, as the
     viewer's Stage screen (`viewer/static/js/screens/stage-format.js`)."""
@@ -193,63 +178,17 @@ def render_stage(detail: StageDetail) -> str:
 
 
 def render_call(detail: CallDetail) -> str:
-    call = detail.call
-    lines = [
-        f"run {detail.run_id}, call {call.key}",
-        f"  step:       {call.step or '—'} (label {call.stage})",
-        f"  served:     {'live' if call.live else 'replayed from its recording'}",
-        f"  model:      {call.model or '—'}",
-        f"  usage:      {json.dumps(call.usage, sort_keys=True)}",
-        f"  positions:  {', '.join(str(i) for i in detail.occurrences)}",
-        f"  recording:  {detail.recording_path}",
-    ]
-    if detail.recording_missing or detail.recording is None:
-        lines.append("  The recording is missing: it has been deleted since this run.")
-        return "\n".join(lines)
-    recording = detail.recording
-    lines.append(
-        f"  controls requested: {json.dumps(recording.controls_requested, sort_keys=True)}"
-    )
-    lines.append(f"  controls applied:   {json.dumps(recording.controls_applied, sort_keys=True)}")
-    if recording.stop_reason:
-        lines.append(f"  stop reason: {recording.stop_reason}")
-    for message in recording.request.get("messages") or []:
-        lines.append(f"\n--- {message.get('role', '?')} ---")
-        lines.append(str(message.get("content", "")))
-    lines.append("\n--- response ---")
-    response = recording.response
-    lines.append(response if isinstance(response, str) else json.dumps(response))
-    return "\n".join(lines)
+    """One call, for reading: the same sections, in the same words, as the
+    viewer's Call screen (`viewer/static/js/screens/call-format.js`)."""
+    return call_text.render(detail)
 
 
 def render_obligation(view: ObligationView) -> str:
-    lines = [f"run {view.run_id}, obligation {view.obligation_id}"]
-    if view.obligation is not None:
-        lines.append(f"  {view.obligation.description}")
-        lines.append(f"  (read from {view.obligation_from})")
-    if view.claims:
-        lines.append("  claims cited:")
-        lines += [f"    {c.id} (line {c.line}): {c.span.text}" for c in view.claims]
-    if view.coverage is not None:
-        lines.append(f"  coverage: {view.coverage.status.value}: {view.coverage.rationale}")
-    if view.rating is not None and view.rating.evidence_class is not None:
-        r = view.rating
-        lines.append(
-            f"  rating: {r.evidence_class} "
-            f"({r.covered_defects} of {r.enumerated_defects} defects caught)"
-        )
-    if view.trace.defects:
-        lines.append("  defects:")
-    for defect in view.trace.defects:
-        state = "survived" if defect.survived else "caught"
-        lines.append(f"    {defect.defect.id} ({state}): {defect.defect.description}")
-        for verdict in defect.verdicts:
-            lines.append(f"      {verdict.test_id}: {'fails' if verdict.kills else 'passes'}")
-        for unjudged in defect.unjudged:
-            lines.append(f"      {unjudged.test_id}: not judged")
-        for recommendation in defect.recommendations:
-            lines.append(f"      recommends: {recommendation.expected_output}")
-    for group in view.calls:
-        lines.append(f"  calls in {group.stage}:")
-        lines += ["  " + _call_line(call) for call in group.calls]
-    return "\n".join(lines)
+    """One obligation, for reading: the same six steps, in the same words, as
+    the viewer's Obligation screen (`viewer/static/js/screens/obligation-format.js`)."""
+    return obligation_text.render(view)
+
+
+def render_obligations(listing: ObligationList) -> str:
+    """The run's obligations, as the viewer's obligation list shows them."""
+    return obligation_text.render_list(listing)

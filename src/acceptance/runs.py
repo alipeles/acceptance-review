@@ -43,12 +43,15 @@ other questions with `RunFormatError`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import socket
 from collections.abc import Iterable
 from datetime import datetime
+from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -56,10 +59,24 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from acceptance.call_subjects import CallSubjects, SubjectKind, calls_about_obligation
 from acceptance.coverage.classify import ImplementationCoverage
+from acceptance.defects.support import DerivedSupport
+from acceptance.evidence_tier import EvidenceTier
 from acceptance.llm import DEFAULT_TRANSCRIPT_ROOT, SERVED_FROM_PROVIDER, TranscriptStore
 from acceptance.mutation.agent import AGENT_STAGE
+from acceptance.mutation.attempt import SETTLING_KINDS
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
-from acceptance.review_state import Claim, ClaimSet, DefectSet, Obligation, Review
+from acceptance.review_state import (
+    Claim,
+    ClaimSet,
+    DefectSet,
+    ExecutionDecision,
+    Obligation,
+    OpenQuestion,
+    Review,
+    TestRecommendation,
+    UnjudgedCause,
+    UnobtainedRecommendation,
+)
 from acceptance.run_record import (
     CALLS_FILE,
     DECOMPOSE_RESULT_FILE,
@@ -84,8 +101,10 @@ from acceptance.stage_outputs import (
     VerdictOutput,
 )
 from acceptance.stages import (
+    EMBEDDING_QUESTION,
     OUTPUTS_DIRECTORY,
     PURPOSES,
+    QUESTIONS,
     STAGE_BY_NAME,
     STAGES,
     output_file,
@@ -586,11 +605,82 @@ class Recording(BaseModel):
     stop_reason: str | None = None
 
 
+class SavedRecord(BaseModel):
+    """One item a call was asked about, as the run saved it (#460).
+
+    Read from the saved output of a step that ran before the call's step, by
+    the item's kind and id: never parsed back out of the prompt. `record` is
+    None when no earlier step saved one, and the call screen then points to the
+    messages, which hold what the model was actually given.
+    """
+
+    # A subject kind (`call_subjects.SubjectKind`), or `whole` for an input
+    # the call surveyed as a whole (`id` is then `mandate` or `change`).
+    kind: str
+    id: str
+    # The step whose saved output holds the record, and its number in the run.
+    stage: str | None = None
+    position: int | None = None
+    record: Any = None
+    # For a claim listed because an obligation the call was asked about cites
+    # it: that obligation's id. None for an item the call's subjects name.
+    cited_by: str | None = None
+
+
+class MessageSharing(BaseModel):
+    """Whether one message of a call's request is the same in every call
+    issued under the same label in the run: the stage's instructions are, its
+    data is not. Compared by content, over the recordings still on disk."""
+
+    # The message's position in `request.messages` (or `request.input`, for
+    # an embedding), from 0.
+    index: int
+    # Calls under this label in the run, and how many of their recordings
+    # could be read and compared (this call's included).
+    calls: int
+    compared: int
+    # True when every compared recording holds this exact message at this
+    # position; None when this call's is the only recording compared.
+    same_in_every_call: bool | None = None
+
+
+class CallLink(BaseModel):
+    """A call named from another call's screen."""
+
+    # Its number in the run, from 1 (`CallRecord.index` + 1).
+    number: int
+    key: str
+    step: str | None = None
+    subjects: CallSubjects | None = None
+
+
+class UsedBy(BaseModel):
+    """A later step that used what a call produced (#460).
+
+    Either its calls name something the call produced among their subjects
+    (`calls`, with the items they name in `named`), or the step read the
+    output of the call's own step (`reads_output`), or both.
+    """
+
+    stage: str
+    position: int | None = None
+    reads_output: bool = False
+    calls: list[CallLink] = Field(default_factory=list)
+    named: list[str] = Field(default_factory=list)
+
+
 class CallDetail(BaseModel):
-    """`acceptance run <id> --call <key>`: the call, joined to its recording.
+    """`acceptance run <id> --call <key or number>`: the call, joined to its
+    recording, and what the call screen (#460) shows around it.
 
     A run can issue one request twice; `occurrences` lists every position in
-    `calls.jsonl` the key holds, and `call` is the first.
+    `calls.jsonl` the key holds. Asked by key, `call` is the first of them;
+    asked by number, it is that one.
+
+    Everything past `recording` is built from the run record and the saved
+    step outputs, so it is there even when the recording has been deleted:
+    `fields`, `used_by` and `obligations` from the call's subjects, and
+    `produced` from its subjects and, when the recording is there, its answer.
     """
 
     run_id: str
@@ -601,6 +691,30 @@ class CallDetail(BaseModel):
     # still returned, with the usage `calls.jsonl` holds for it.
     recording_missing: bool
     recording: Recording | None = None
+    # The question the call answered, in words, with what it was asked about
+    # set in backticks (`stages.QUESTIONS`); None for a label no step issues.
+    question: str | None = None
+    # The call's step, its number in the run, and the step's calls in run order.
+    step_position: int | None = None
+    step_calls: int = 0
+    # This call's place among its step's calls, from 1.
+    position_in_step: int | None = None
+    previous: CallLink | None = None
+    next: CallLink | None = None
+    # The items the call was asked about, as the run saved them.
+    fields: list[SavedRecord] = Field(default_factory=list)
+    # One entry per message of the request; empty when the recording is gone.
+    message_sharing: list[MessageSharing] = Field(default_factory=list)
+    # The response parsed from the JSON string the recording stores; None for
+    # an embedding, a missing recording, or a response that does not parse
+    # (`answer_error` then says why).
+    answer: Any = None
+    answer_error: str | None = None
+    # The ids of what the call produced, for `used_by`.
+    produced: list[str] = Field(default_factory=list)
+    used_by: list[UsedBy] = Field(default_factory=list)
+    # The obligations the call bears on, where following it ends.
+    obligations: list[str] = Field(default_factory=list)
 
 
 class Rating(BaseModel):
@@ -615,6 +729,142 @@ class Rating(BaseModel):
 class StageCalls(BaseModel):
     stage: str
     calls: list[CallRecord] = Field(default_factory=list)
+
+
+# --- one obligation's chain, for the Obligation screen (#461) ----------------
+
+
+class ChainState(str, Enum):
+    """Whether one step of an obligation's chain is drawn, and if not, why."""
+
+    # The run holds what this step produced for the obligation.
+    SHOWN = "shown"
+    # The step has nothing to say about this obligation by design: a decompose
+    # run ends before it, or no test is owed. `ChainStep.note` says which.
+    NOT_APPLICABLE = "not applicable"
+    # The step should have produced something and the run holds nothing: it
+    # stopped first, or the step held the obligation back. `note` says which.
+    NOT_IN_RECORD = "not in record"
+
+
+class ChainStep(BaseModel):
+    """One of the six steps of an obligation's chain, top to bottom.
+
+    `stage` names the step of the run that produced it, and `calls` the calls
+    of that step that were about this obligation, its claims or its defects:
+    each is the "open the call" link. A step that made no model call (support
+    derivation is arithmetic) has none, and `kind` says so.
+    """
+
+    n: int
+    title: str
+    stage: str
+    # The step's place in the run's own step record, from 1; None when the run
+    # recorded no line for it.
+    position: int | None = None
+    # `local`, `model` or `sandboxed tests`, from the run's step record.
+    kind: str | None = None
+    state: ChainState = ChainState.SHOWN
+    note: str | None = None
+    calls: list[CallLink] = Field(default_factory=list)
+
+
+class ChainCalls(BaseModel):
+    """The calls one step made about one item."""
+
+    stage: str
+    position: int | None = None
+    calls: list[CallLink] = Field(default_factory=list)
+
+
+class SharedClaim(BaseModel):
+    """A claim this obligation cites, and the other obligations that cite it."""
+
+    claim_id: str
+    obligations: list[str] = Field(default_factory=list)
+
+
+class DefectState(str, Enum):
+    """What the run concluded about one defect, in `defects/support.py`'s terms.
+
+    A defect is `killed` when some verdict says a test fails on it; `unknown`
+    when it is not killed and a pair about it was offered to a judge and never
+    answered (or passed under an unverified edit), which is what that module
+    counts as unknown; `survived` otherwise — every verdict passes, or the
+    prefilter proved no test reaches it, or no test was paired with it.
+    """
+
+    KILLED = "killed"
+    SURVIVED = "survived"
+    UNKNOWN = "unknown"
+
+
+def tier_name(tier: EvidenceTier | int | None) -> str | None:
+    """A stored evidence tier by its name (`static`, `defect-killed`, ...)."""
+    if tier is None:
+        return None
+    return EvidenceTier(tier).name.lower().replace("_", "-")
+
+
+class DefectConclusion(BaseModel):
+    """One defect of the obligation, and what the run concluded about it.
+
+    `tier` is the stored tier of the verdict the conclusion rests on: for a
+    killed defect, the strongest tier among the verdicts that kill it; for a
+    survived one, the weakest among all its verdicts. None when no verdict
+    exists, so no tier was stored. It is never raised: a verdict made by
+    reading stays `static` whatever an unverified edit observed.
+    """
+
+    defect_id: str
+    state: DefectState
+    tier: str | None = None
+    # The tests a verdict says fail on it.
+    caught_by: list[str] = Field(default_factory=list)
+    # An edit was built and the tests run against it (outcome killed or survived).
+    edit_run: bool = False
+    # A test was read against it: a verdict by Jev or the model.
+    read: bool = False
+    # Unjudged pairs the rating counts as unknown (offered and not answered).
+    unanswered: int = 0
+    # The calls about this defect, by the step that made them.
+    calls: list[ChainCalls] = Field(default_factory=list)
+
+
+class RatingRule(BaseModel):
+    """One line of the rule `defects/support.py::_class_for` applies."""
+
+    when: str
+    gives: str
+    applies: bool = False
+
+
+class PriorRating(BaseModel):
+    """The obligation's rating in the run this one continues (`--continue`)."""
+
+    run_id: str
+    # False when the continued run is not under this runs root, or holds no
+    # obligation by this id.
+    found: bool = False
+    evidence_class: str | None = None
+    enumerated_defects: int | None = None
+    covered_defects: int | None = None
+    # Whether the rating moved; None when nothing was found to compare.
+    changed: bool | None = None
+
+
+class RecommendationStep(BaseModel):
+    """A test recommended for one surviving defect.
+
+    `confirmed` is whether the recommended test has been run against the
+    defect and seen to catch it. Nothing in a run does that yet, so it is
+    always False, and stored as such rather than left for a reader to assume.
+    """
+
+    recommendation: TestRecommendation
+    # Carried from the prior review rather than asked for in this run (#275).
+    carried: bool = False
+    confirmed: bool = False
 
 
 class ObligationView(BaseModel):
@@ -638,6 +888,64 @@ class ObligationView(BaseModel):
     # The calls about the obligation, its claims or its defects, grouped by the
     # step that made them, in step order.
     calls: list[StageCalls] = Field(default_factory=list)
+
+    # --- the Obligation screen's chain (#461) ---------------------------------
+    command: str | None = None
+    task_path: str | None = None
+    # Its place among the run's obligations, from 1, and how many there are.
+    position: int | None = None
+    total: int = 0
+    previous: str | None = None
+    next: str | None = None
+    # The six steps, in order, each with the step that produced it and its calls.
+    steps: list[ChainStep] = Field(default_factory=list)
+    # Step 2: for each cited claim, the other obligations built from it.
+    shared_claims: list[SharedClaim] = Field(default_factory=list)
+    # Step 3: why enumeration held the obligation back, as stored.
+    enumeration_held_back: str | None = None
+    # Step 3: whether the run ran the project's tests, and why, as stored.
+    execution: ExecutionDecision | None = None
+    defects: list[DefectConclusion] = Field(default_factory=list)
+    # Step 4: the stored derivation, and the rule it applied.
+    support: DerivedSupport | None = None
+    rules: list[RatingRule] = Field(default_factory=list)
+    prior: PriorRating | None = None
+    # Step 5: why coverage held the obligation back, as stored.
+    coverage_held_back: str | None = None
+    # Step 6.
+    recommendations: list[RecommendationStep] = Field(default_factory=list)
+    unobtained: list[UnobtainedRecommendation] = Field(default_factory=list)
+    # The run's open questions whose text overlaps a claim this obligation cites.
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
+
+
+class ObligationLine(BaseModel):
+    """One obligation as the run's obligation list shows it."""
+
+    id: str
+    description: str
+    type: str
+    required_evidence: str
+    satisfied_by_absence: bool = False
+    # The stored rating and its denominator; None when the run rated nothing.
+    evidence_class: str | None = None
+    enumerated_defects: int = 0
+    covered_defects: int = 0
+    # Defects with an unanswered pair (`DerivedSupport.unknown`), when derived.
+    unknown_defects: int | None = None
+    achieved_evidence_tier: str | None = None
+    coverage_status: str | None = None
+
+
+class ObligationList(BaseModel):
+    """`acceptance run <id> --obligation` with no id: the run's obligations."""
+
+    run_id: str
+    command: str
+    # Where the list was read from: `review.json` or a step's name.
+    source: str | None = None
+    obligations: list[ObligationLine] = Field(default_factory=list)
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -980,21 +1288,55 @@ class Runs:
             calls=calls,
         )
 
-    def call(self, run_id: str, key: str) -> CallDetail:
+    def call(self, run_id: str, ref: str) -> CallDetail:
+        """One call, by its recording key or by its number in the run (from
+        1, as every screen numbers calls)."""
         directory, record = self._open(run_id)
-        matching = [c for c in self._calls(directory) if c.key == key]
-        if not matching:
-            raise RunNotFound(f"run {run_id} made no call with recording key {key}")
+        calls = self._calls(directory)
+        if _is_number(ref):
+            number = int(ref)
+            if not 1 <= number <= len(calls):
+                raise RunNotFound(f"run {run_id} made {len(calls)} calls; there is no call {ref}")
+            chosen = calls[number - 1]
+        else:
+            chosen = next((c for c in calls if c.key == ref), None)
+            if chosen is None:
+                raise RunNotFound(f"run {run_id} made no call with recording key {ref}")
+        key = chosen.key
         store = self._store(record)
         path = store.path_for(key)
         raw = store.read(key) if _SAFE_ID.match(key) else None
+        recording = _recording(raw) if raw is not None else None
+
+        views = self.stages(run_id) or []
+        order = [v.line.name for v in views] or [stage.name for stage in STAGES]
+        positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+        step = chosen.step or chosen.stage
+        siblings = [c for c in calls if (c.step or c.stage) == step]
+        here = next(i for i, c in enumerate(siblings) if c.index == chosen.index)
+        answer, answer_error = _answer(chosen, recording)
+        outputs = _SavedOutputs(directory, order)
+        produced = _produced(chosen, answer, outputs.raw(step), sole=len(siblings) == 1)
         return CallDetail(
             run_id=run_id,
-            call=matching[0],
-            occurrences=[c.index for c in matching],
+            call=chosen,
+            occurrences=[c.index for c in calls if c.key == key],
             recording_path=str(path),
             recording_missing=raw is None,
-            recording=_recording(raw) if raw is not None else None,
+            recording=recording,
+            question=_question(chosen),
+            step_position=positions.get(step),
+            step_calls=len(siblings),
+            position_in_step=here + 1,
+            previous=_link(siblings[here - 1]) if here > 0 else None,
+            next=_link(siblings[here + 1]) if here + 1 < len(siblings) else None,
+            fields=_fields(chosen, outputs, step, positions),
+            message_sharing=_message_sharing(store, chosen, calls, recording),
+            answer=answer,
+            answer_error=answer_error,
+            produced=produced,
+            used_by=_used_by(chosen, produced, calls, views, order),
+            obligations=_followed_obligations(chosen, produced, outputs),
         )
 
     def obligation(self, run_id: str, obligation_id: str) -> ObligationView:
@@ -1023,7 +1365,7 @@ class Runs:
                 evidence_class=_value(obligation.evidence_class),
                 enumerated_defects=obligation.enumerated_defects,
                 covered_defects=obligation.covered_defects,
-                achieved_evidence_tier=_value(obligation.achieved_evidence_tier),
+                achieved_evidence_tier=tier_name(obligation.achieved_evidence_tier),
             )
 
         defect_ids = {d.defect.id for d in trace.defects}
@@ -1043,7 +1385,7 @@ class Runs:
             StageCalls(stage=step, calls=[c for c in about if (c.step or c.stage) == step])
             for step in steps
         ]
-        return ObligationView(
+        view = ObligationView(
             run_id=run_id,
             obligation_id=obligation_id,
             obligation=obligation,
@@ -1054,6 +1396,222 @@ class Runs:
             rating=rating,
             calls=grouped,
         )
+        return self._follow(view, directory)
+
+    def obligations(self, run_id: str) -> ObligationList:
+        """The run's obligations, each with its stored rating, the defects
+        killed of those listed, and its coverage status; and the run's open
+        questions."""
+        directory, record = self._open(run_id)
+        obligations, source = _all_obligations(directory)
+        support = {s.obligation_id: s for s in _derived_support(directory)}
+        return ObligationList(
+            run_id=run_id,
+            command=record.command,
+            source=source,
+            obligations=[
+                ObligationLine(
+                    id=o.id,
+                    description=o.description,
+                    type=o.type.value,
+                    required_evidence=o.required_evidence.value,
+                    satisfied_by_absence=o.satisfied_by_absence,
+                    evidence_class=_value(o.evidence_class),
+                    enumerated_defects=o.enumerated_defects,
+                    covered_defects=o.covered_defects,
+                    unknown_defects=support[o.id].unknown if o.id in support else None,
+                    achieved_evidence_tier=tier_name(o.achieved_evidence_tier),
+                    coverage_status=o.coverage_status,
+                )
+                for o in obligations
+            ],
+            open_questions=_open_questions(directory),
+        )
+
+    def _follow(self, view: ObligationView, directory: Path) -> ObligationView:
+        """`view` with the Obligation screen's chain filled in (#461): each of
+        the six steps, the step and calls that produced it, and the stored
+        records each step draws on."""
+        record = read_run(directory)
+        obligation = view.obligation
+        oid = view.obligation_id
+        everyone, _ = _all_obligations(directory)
+        ids = [o.id for o in everyone]
+        here = ids.index(oid) if oid in ids else None
+        views = self.stages(view.run_id) or []
+        positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+        kinds = {v.line.name: v.line.kind for v in views}
+        calls = self._calls(directory)
+
+        claim_ids = [c.id for c in view.claims]
+        unit_ids = [c.unit_id for c in view.claims]
+        defect_ids = [d.defect.id for d in view.trace.defects]
+        decompose = record.command == "decompose"
+        no_test = obligation is not None and not obligation.required_evidence.requires_tests
+
+        enumeration = read_stage_output(directory, "defect enumeration")
+        enumeration_held = _held_back(enumeration, oid)
+        coverage_output = read_stage_output(directory, "coverage classification")
+        coverage_held = _held_back(coverage_output, oid)
+        executed = read_stage_output(directory, "execution tier")
+        support = next((s for s in _derived_support(directory) if s.obligation_id == oid), None)
+        recommended = read_stage_output(directory, "test recommendation")
+
+        def step(n: int, title: str, stage: str, ids_: list[str], whole: bool = False) -> ChainStep:
+            return ChainStep(
+                n=n,
+                title=title,
+                stage=stage,
+                position=positions.get(stage),
+                kind=kinds.get(stage) or _stage_kind(stage),
+                calls=[_link(c) for c in _naming(calls, stage, ids_, whole=whole)],
+            )
+
+        def off(s: ChainStep, state: ChainState, note: str) -> ChainStep:
+            return s.model_copy(update={"state": state, "note": note, "calls": []})
+
+        # An obligation that cites no claim was derived from a resolved open
+        # question, which is where it was stated.
+        origin = (
+            "synthesis" if obligation is None or obligation.claims else "open-question judgment"
+        )
+        steps = []
+
+        first = step(1, STEP_TITLES[1], "unit classification", claim_ids + unit_ids, whole=True)
+        if obligation is not None and not obligation.claims:
+            first = step(1, STEP_TITLES[1], origin, [oid]).model_copy(
+                update={
+                    "note": "This obligation cites no claim. It was derived from an open "
+                    "question, and cites the task text that question was about."
+                }
+            )
+        elif not view.claims:
+            first = off(
+                first,
+                ChainState.NOT_IN_RECORD,
+                "This run saved no claims for this obligation to cite.",
+            )
+        steps.append(first)
+
+        second = step(2, STEP_TITLES[2], origin, [oid, *claim_ids], whole=True)
+        if obligation is None:
+            second = off(second, ChainState.NOT_IN_RECORD, "This run saved no copy of it.")
+        steps.append(second)
+
+        later = [
+            step(3, STEP_TITLES[3], "defect enumeration", [oid]),
+            step(4, STEP_TITLES[4], "support derivation", []),
+            step(5, STEP_TITLES[5], "coverage classification", [oid], whole=True),
+            step(6, STEP_TITLES[6], "test recommendation", [oid, *defect_ids]),
+        ]
+        if decompose:
+            later = [off(s, ChainState.NOT_APPLICABLE, DECOMPOSE_NOTE) for s in later]
+        else:
+            third, fourth, fifth, sixth = later
+            if no_test:
+                third = off(third, ChainState.NOT_APPLICABLE, NO_TEST_NOTE)
+                fourth = off(fourth, ChainState.NOT_APPLICABLE, NO_TEST_NOTE)
+                sixth = off(sixth, ChainState.NOT_APPLICABLE, NO_TEST_NOTE)
+            else:
+                if view.trace.defect_set is None:
+                    third = off(
+                        third,
+                        ChainState.NOT_IN_RECORD,
+                        f"Defect enumeration held it back: {enumeration_held}"
+                        if enumeration_held
+                        else "This run saved no defect enumeration for it.",
+                    )
+                if support is None and (obligation is None or obligation.evidence_class is None):
+                    fourth = off(fourth, ChainState.NOT_IN_RECORD, "This run saved no rating.")
+                if recommended is None:
+                    sixth = off(
+                        sixth,
+                        ChainState.NOT_IN_RECORD,
+                        "This run saved no test recommendation output.",
+                    )
+            if view.coverage is None:
+                fifth = off(
+                    fifth,
+                    ChainState.NOT_IN_RECORD,
+                    f"Coverage classification held it back: {coverage_held}"
+                    if coverage_held
+                    else "This run saved no coverage record for it.",
+                )
+            later = [third, fourth, fifth, sixth]
+        steps += later
+
+        carried = []
+        if isinstance(recommended, RecommendationOutput):
+            carried = [r.defect_id for r in recommended.carried if r.obligation_id == oid]
+        recommendations = [
+            RecommendationStep(recommendation=r, carried=r.defect_id in carried)
+            for d in view.trace.defects
+            for r in d.recommendations
+        ]
+        unobtained = []
+        if isinstance(recommended, RecommendationOutput):
+            unobtained = [u for u in recommended.prescribed.unobtained if u.obligation_id == oid]
+
+        return view.model_copy(
+            update={
+                "command": record.command,
+                "task_path": record.task_path,
+                "position": here + 1 if here is not None else None,
+                "total": len(ids),
+                "previous": ids[here - 1] if here else None,
+                "next": ids[here + 1] if here is not None and here + 1 < len(ids) else None,
+                "steps": steps,
+                "shared_claims": [
+                    SharedClaim(
+                        claim_id=c,
+                        obligations=[
+                            o.id
+                            for o in everyone
+                            if o.id != oid and any(r.id == c for r in o.claims)
+                        ],
+                    )
+                    for c in claim_ids
+                ],
+                "enumeration_held_back": enumeration_held,
+                "execution": executed.decision
+                if isinstance(executed, ExecutionTierOutput)
+                else None,
+                "defects": [_conclusion(d, calls, positions) for d in view.trace.defects],
+                "support": support,
+                "rules": _rules(support),
+                "prior": self._prior(record, oid, obligation),
+                "coverage_held_back": coverage_held,
+                "recommendations": recommendations,
+                "unobtained": unobtained,
+                "open_questions": _questions_about(directory, obligation, view.claims),
+            }
+        )
+
+    def _prior(
+        self, record: RunRecord, obligation_id: str, obligation: Obligation | None
+    ) -> PriorRating | None:
+        """The obligation's rating in the run this one continues, if any."""
+        if not record.continues:
+            return None
+        prior = PriorRating(run_id=record.continues)
+        try:
+            directory = self.directory(record.continues)
+        except RunNotFound:
+            return prior
+        before, _ = _find_obligation(directory, obligation_id)
+        if before is None:
+            return prior
+        prior.found = True
+        prior.evidence_class = _value(before.evidence_class)
+        prior.enumerated_defects = before.enumerated_defects
+        prior.covered_defects = before.covered_defects
+        if obligation is not None:
+            prior.changed = (
+                _value(before.evidence_class) != _value(obligation.evidence_class)
+                or before.enumerated_defects != obligation.enumerated_defects
+                or before.covered_defects != obligation.covered_defects
+            )
+        return prior
 
 
 def _stage_reached(record: RunRecord) -> str | None:
@@ -1179,6 +1737,545 @@ def _distinct(values: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return seen
 
 
+# --- one call (#460) ------------------------------------------------------------
+
+
+def _is_number(ref: str) -> bool:
+    """A call number rather than a recording key: a recording key is 64 hex
+    digits, a call number a handful of decimal ones."""
+    return ref.isdigit() and len(ref) < 12
+
+
+def _link(call: CallRecord) -> CallLink:
+    return CallLink(
+        number=call.index + 1, key=call.key, step=call.step or call.stage, subjects=call.subjects
+    )
+
+
+_PLURALS = {
+    SubjectKind.OBLIGATION: "obligations",
+    SubjectKind.DEFECT: "defects",
+    SubjectKind.TEST: "tests",
+    SubjectKind.CLAIM: "claims",
+    SubjectKind.OPEN_QUESTION: "open questions",
+    SubjectKind.HUNK: "changed hunks",
+}
+
+
+def subjects_phrase(subjects: CallSubjects | None) -> str:
+    """What a call was asked about, as a phrase for its question: one item by
+    kind and id (the id in backticks), several by count, a whole input by name.
+    """
+    if subjects is None:
+        return "what it was given"
+    groups: dict[SubjectKind, list[str]] = {}
+    for item in subjects.items:
+        groups.setdefault(item.kind, []).append(item.id)
+    parts = [
+        f"{kind.value} `{ids[0]}`" if len(ids) == 1 else f"{len(ids):,} {_PLURALS[kind]}"
+        for kind, ids in groups.items()
+    ]
+    if not parts:
+        return f"the whole {subjects.whole.value}" if subjects.whole is not None else "nothing"
+    phrase = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+    if subjects.whole is not None and len(parts) == 1 and len(subjects.items) > 1:
+        return f"the {subjects.whole.value}'s {phrase}"
+    return phrase
+
+
+def _question(call: CallRecord) -> str | None:
+    template = QUESTIONS.get(call.stage) if call.completion else EMBEDDING_QUESTION
+    if template is None:
+        return None
+    return template.format(about=subjects_phrase(call.subjects))
+
+
+def _is_embedding(recording: Recording) -> bool:
+    return recording.request.get("kind") == "embedding" or "input" in recording.request
+
+
+def _answer(call: CallRecord, recording: Recording | None) -> tuple[Any, str | None]:
+    """The response parsed from the JSON string a completion's recording
+    stores. An embedding's response is its vectors, which are not an answer
+    to show as fields."""
+    if recording is None or _is_embedding(recording):
+        return None, None
+    response = recording.response
+    if not isinstance(response, str):
+        return response, None
+    try:
+        return json.loads(response), None
+    except ValueError as error:
+        return None, f"the stored response is not JSON: {error}"
+
+
+def message_texts(request: dict[str, Any]) -> list[str]:
+    """Each message of a recorded request as sent: a completion's `messages`,
+    or an embedding's `input`."""
+    if "messages" in request:
+        return [
+            m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content"))
+            for m in request.get("messages") or []
+        ]
+    return [i if isinstance(i, str) else json.dumps(i) for i in request.get("input") or []]
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@lru_cache(maxsize=32)
+def _recorded_digests(
+    root: str, keys: tuple[str, ...], _stamp: int
+) -> dict[str, tuple[str, ...] | None]:
+    """Each recording's message digests, by key; None for a missing one.
+
+    Kept between requests: comparing a step of 1,637 calls reads 1,637
+    recordings, and the call screens of that step all ask the same question.
+    `_stamp` is the store's modification time, so a recording written or
+    deleted since is seen.
+    """
+    store = TranscriptStore(root)
+    found: dict[str, tuple[str, ...] | None] = {}
+    for key in keys:
+        raw = store.read(key) if _SAFE_ID.match(key) else None
+        found[key] = (
+            None
+            if raw is None
+            else tuple(_digest(t) for t in message_texts(raw.get("request") or {}))
+        )
+    return found
+
+
+def _message_sharing(
+    store: TranscriptStore,
+    call: CallRecord,
+    calls: list[CallRecord],
+    recording: Recording | None,
+) -> list[MessageSharing]:
+    """For each message of the call's request, whether every call under the
+    same label in the run sent that exact message at that position."""
+    if recording is None:
+        return []
+    same = [c for c in calls if c.stage == call.stage and c.completion == call.completion]
+    keys = tuple(dict.fromkeys(c.key for c in same))
+    try:
+        stamp = store.root.stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    digests = _recorded_digests(str(store.root), keys, stamp)
+    present = [digests[c.key] for c in same if digests.get(c.key) is not None]
+    sharing = []
+    for index, text in enumerate(message_texts(recording.request)):
+        mine = _digest(text)
+        sharing.append(
+            MessageSharing(
+                index=index,
+                calls=len(same),
+                compared=len(present),
+                same_in_every_call=None
+                if len(present) <= 1
+                else all(len(d) > index and d[index] == mine for d in present if d is not None),
+            )
+        )
+    return sharing
+
+
+class _SavedOutputs:
+    """A run's saved step outputs as stored (plain JSON), read on demand, in
+    the order the run's steps ran."""
+
+    def __init__(self, directory: Path, order: list[str]) -> None:
+        self.directory = directory
+        self.order = order
+        self._read: dict[str, dict[str, Any] | None] = {}
+
+    def raw(self, step: str) -> dict[str, Any] | None:
+        if step not in self._read:
+            try:
+                saved = read_stage_output_file(self.directory, step)
+            except (ValueError, ValidationError):
+                saved = None
+            self._read[step] = saved.output if saved is not None else None
+        return self._read[step]
+
+    def before(self, step: str) -> list[str]:
+        """The steps that ran before `step`, latest first. All of the run's
+        steps for a step the order does not hold."""
+        earlier = self.order[: self.order.index(step)] if step in self.order else self.order
+        return list(reversed(earlier))
+
+    def obligations(self) -> list[dict[str, Any]]:
+        """The obligations as the latest step that saved a list of them holds them."""
+        for step in reversed(self.order):
+            found = (self.raw(step) or {}).get("obligations")
+            if found:
+                return list(found)
+        return []
+
+    def defect_sets(self) -> list[dict[str, Any]]:
+        return list((self.raw("defect enumeration") or {}).get("defect_sets") or [])
+
+
+def _found(
+    kind: str, item_id: str, step: str, record: Any, positions: dict[str, int]
+) -> SavedRecord:
+    return SavedRecord(
+        kind=kind, id=item_id, stage=step, position=positions.get(step), record=record
+    )
+
+
+def _find_saved(
+    kind: SubjectKind, item_id: str, outputs: _SavedOutputs, earlier: list[str], positions: dict
+) -> SavedRecord:
+    """One subject, as the latest earlier step that saved it holds it."""
+
+    def where(step: str) -> dict[str, Any] | None:
+        return outputs.raw(step) if step in earlier else None
+
+    if kind in (SubjectKind.OBLIGATION, SubjectKind.OPEN_QUESTION):
+        field = "obligations" if kind is SubjectKind.OBLIGATION else "open_questions"
+        for step in earlier:
+            for item in (outputs.raw(step) or {}).get(field) or []:
+                if item.get("id") == item_id:
+                    return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.CLAIM:
+        step = "unit classification"
+        for item in (where(step) or {}).get("claims") or []:
+            if item.get("id") == item_id:
+                return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.DEFECT:
+        step = "defect enumeration"
+        for defect_set in (where(step) or {}).get("defect_sets") or []:
+            for item in defect_set.get("defects") or []:
+                if item.get("id") == item_id:
+                    return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.TEST:
+        step = "test discovery"
+        for item in (where(step) or {}).get("tests") or []:
+            if item.get("test_id") == item_id:
+                return _found(kind.value, item_id, step, item, positions)
+    elif kind is SubjectKind.HUNK:
+        step = "diff resolution"
+        change = (where(step) or {}).get("change_set") or {}
+        for changed in change.get("files") or []:
+            for hunk in changed.get("hunks") or []:
+                if f"{changed.get('path')}#{hunk.get('header')}" == item_id:
+                    record = {k: v for k, v in changed.items() if k != "hunks"} | {"hunk": hunk}
+                    return _found(kind.value, item_id, step, record, positions)
+    return SavedRecord(kind=kind.value, id=item_id)
+
+
+# The step whose saved output holds each whole input, and the part of it that is the input.
+_WHOLE = {"mandate": ("input reading", None), "change": ("diff resolution", "change_set")}
+
+
+def _fields(
+    call: CallRecord, outputs: _SavedOutputs, step: str, positions: dict[str, int]
+) -> list[SavedRecord]:
+    """The items a call was asked about, each as the run saved it before the
+    call's step ran; an obligation followed by the claims it cites."""
+    subjects = call.subjects
+    if subjects is None:
+        return []
+    earlier = outputs.before(step)
+    records: list[SavedRecord] = []
+    if subjects.whole is not None:
+        name = subjects.whole.value
+        source, part = _WHOLE.get(name, (None, None))
+        saved = outputs.raw(source) if source in earlier else None
+        record = saved.get(part) if saved is not None and part else saved
+        records.append(
+            SavedRecord(
+                kind="whole",
+                id=name,
+                stage=source if record is not None else None,
+                position=positions.get(source) if record is not None else None,
+                record=record,
+            )
+        )
+    asked = {item.id for item in subjects.items}
+    for item in subjects.items:
+        found = _find_saved(item.kind, item.id, outputs, earlier, positions)
+        records.append(found)
+        if item.kind is SubjectKind.OBLIGATION and isinstance(found.record, dict):
+            for ref in found.record.get("claims") or []:
+                cited = ref.get("id")
+                if cited and cited not in asked:
+                    claim = _find_saved(SubjectKind.CLAIM, cited, outputs, earlier, positions)
+                    records.append(claim.model_copy(update={"cited_by": item.id}))
+    return records
+
+
+# Fields by which a saved record names the item it belongs to.
+_OWNER_KEYS = ("obligation_id", "unit_id", "defect_id")
+
+
+def _dicts(value: Any) -> Iterable[dict[str, Any]]:
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _dicts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _dicts(item)
+
+
+def _produced(
+    call: CallRecord, answer: Any, step_output: dict[str, Any] | None, sole: bool
+) -> list[str]:
+    """The ids of what a call produced: the items its answer gives an `id`,
+    and the records its step saved that belong to an item the call was asked
+    about or that its answer names (the defects of the obligation a defect
+    enumeration call was about; the claims built from the units a unit
+    classification call decided). When the call is its step's only call,
+    every item its step saved is its product, which holds even when the
+    recording, and so the answer, is gone."""
+    produced: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str) and value and value not in produced:
+            produced.append(value)
+
+    if sole:
+        for items in (step_output or {}).values():
+            for item in items if isinstance(items, list) else []:
+                if isinstance(item, dict):
+                    add(item.get("id"))
+
+    owners = {item.id for item in call.subjects.items} if call.subjects is not None else set()
+    for found in _dicts(answer):
+        add(found.get("id"))
+        owners.update(v for k in _OWNER_KEYS if isinstance(v := found.get(k), str))
+    for found in _dicts(step_output):
+        if isinstance(found.get("id"), str) and any(found.get(k) in owners for k in _OWNER_KEYS):
+            add(found["id"])
+    return produced
+
+
+def _used_by(
+    call: CallRecord,
+    produced: list[str],
+    calls: list[CallRecord],
+    views: list[StageView],
+    order: list[str],
+) -> list[UsedBy]:
+    """The later steps that used what the call produced: those whose calls
+    name it among their subjects, and those that read the call's step's output."""
+    step = call.step or call.stage
+    later = order[order.index(step) + 1 :] if step in order else []
+    positions = {v.line.name: i + 1 for i, v in enumerate(views)}
+    wanted = set(produced)
+    entries: dict[str, UsedBy] = {}
+
+    def entry(name: str) -> UsedBy:
+        return entries.setdefault(name, UsedBy(stage=name, position=positions.get(name)))
+
+    for other in calls:
+        name = other.step or other.stage
+        if name not in later or other.subjects is None:
+            continue
+        named = [item.id for item in other.subjects.items if item.id in wanted]
+        if named:
+            used = entry(name)
+            used.calls.append(_link(other))
+            used.named += [n for n in named if n not in used.named]
+    for view in views:
+        if view.line.name in later and step in view.line.reads:
+            entry(view.line.name).reads_output = True
+    return sorted(entries.values(), key=lambda u: later.index(u.stage))
+
+
+def _followed_obligations(
+    call: CallRecord, produced: list[str], outputs: _SavedOutputs
+) -> list[str]:
+    """The obligations a call bears on: those it was asked about or produced,
+    the owners of the defects it was asked about or produced, and the
+    obligations that cite the claims it produced."""
+    obligations = outputs.obligations()
+    known = {o.get("id") for o in obligations}
+    owner = {
+        d.get("id"): s.get("obligation_id")
+        for s in outputs.defect_sets()
+        for d in s.get("defects") or []
+    }
+    known.update(s.get("obligation_id") for s in outputs.defect_sets())
+    citers: dict[str, list[str]] = {}
+    for o in obligations:
+        for ref in o.get("claims") or []:
+            citers.setdefault(ref.get("id"), []).append(o.get("id"))
+    asked = [item.id for item in call.subjects.items] if call.subjects is not None else []
+    found: list[str] = []
+    for item_id in [*asked, *produced]:
+        for candidate in [item_id if item_id in known else None, owner.get(item_id)]:
+            if candidate and candidate not in found:
+                found.append(candidate)
+    for item_id in produced:
+        for candidate in citers.get(item_id, []):
+            if candidate and candidate not in found:
+                found.append(candidate)
+    return found
+
+
+# --- one obligation's chain (#461) -------------------------------------------
+
+# The six steps of the Obligation screen, by number.
+STEP_TITLES = {
+    1: "Where it comes from in the task",
+    2: "How it was stated as an obligation",
+    3: "The ways it could be broken, and whether a test notices",
+    4: "The rating",
+    5: "Is the behaviour implemented",
+    6: "What is still needed",
+}
+
+DECOMPOSE_NOTE = (
+    "A decompose run ends once the obligations are stated and linked. It lists no ways "
+    "the change could break them, rates nothing, reads no code and recommends no test; "
+    "a check run does those."
+)
+NO_TEST_NOTE = (
+    "No test is owed for this obligation, so no ways it could break are listed for tests "
+    "to catch, it is not rated, and no test is recommended."
+)
+
+# The rule `defects/support.py::_class_for` applies, line by line, in the order
+# it tests them. `test_the_rules_are_the_rule_support_derivation_applies` pins
+# each line to that function.
+SUPPORT_RULES: tuple[tuple[str, str], ...] = (
+    ("every listed defect killed", "strongly_supported"),
+    ("some killed, the rest not", "partially_supported"),
+    ("none killed, and at least one unknown", "indeterminate"),
+    ("none killed, and none unknown", "unsupported"),
+)
+
+
+def _stage_kind(stage: str) -> str | None:
+    spec = STAGE_BY_NAME.get(stage)
+    return spec.kind.value if spec is not None else None
+
+
+def _naming(
+    calls: list[CallRecord], stage: str, ids: Iterable[str], *, whole: bool = False
+) -> list[CallRecord]:
+    """The calls of step `stage` whose subjects name one of `ids`; with
+    `whole`, also those asked about a whole input and no item in particular
+    (one call about the whole mandate produces every claim)."""
+    wanted = set(ids)
+    found = []
+    for call in calls:
+        if (call.step or call.stage) != stage or call.subjects is None:
+            continue
+        named = {item.id for item in call.subjects.items}
+        if wanted & named or (whole and not named and call.subjects.whole is not None):
+            found.append(call)
+    return found
+
+
+def _held_back(output: BaseModel | None, obligation_id: str) -> str | None:
+    for item in getattr(output, "held_back", None) or []:
+        if isinstance(item, HeldBack) and item.obligation_id == obligation_id:
+            return item.reason
+    return None
+
+
+def _derived_support(directory: Path) -> list[DerivedSupport]:
+    saved = read_stage_output(directory, "support derivation")
+    return list(getattr(saved, "support", None) or [])
+
+
+def _all_obligations(directory: Path) -> tuple[list[Obligation], str | None]:
+    """Every obligation the run holds, in its order, and where it was read
+    from: the saved review, or else the latest step output listing them all.
+    Open-question judgment lists only the obligations it derived, so it is not
+    a source of the whole list."""
+    review = read_review(directory)
+    if review is not None and review.obligation_map:
+        return list(review.obligation_map), REVIEW_FILE
+    for stage in reversed(STAGES):
+        if stage.name == "open-question judgment":
+            continue
+        saved = read_stage_output(directory, stage.name)
+        found = [o for o in getattr(saved, "obligations", None) or [] if isinstance(o, Obligation)]
+        if found:
+            return found, stage.name
+    return [], None
+
+
+def _conclusion(
+    trace: DefectTrace, calls: list[CallRecord], positions: dict[str, int]
+) -> DefectConclusion:
+    """What the run concluded about one defect, from its stored verdicts."""
+    kills = [v for v in trace.verdicts if v.kills]
+    unanswered = [
+        u
+        for u in trace.unjudged
+        if u.cause not in (UnjudgedCause.PREFILTERED, UnjudgedCause.DEFECT_ALREADY_COVERED)
+    ]
+    if kills:
+        state, tier = DefectState.KILLED, max(v.tier for v in kills)
+    else:
+        state = DefectState.UNKNOWN if unanswered else DefectState.SURVIVED
+        tier = min((v.tier for v in trace.verdicts), default=None)
+    by_stage = []
+    for stage in ("execution tier", "defect-to-test pair mapping", "test recommendation"):
+        found = _naming(calls, stage, [trace.defect.id])
+        if found:
+            by_stage.append(
+                ChainCalls(
+                    stage=stage, position=positions.get(stage), calls=[_link(c) for c in found]
+                )
+            )
+    return DefectConclusion(
+        defect_id=trace.defect.id,
+        state=state,
+        tier=tier_name(tier),
+        caught_by=list(dict.fromkeys(v.test_id for v in kills)),
+        edit_run=any(a.outcome in SETTLING_KINDS for a in trace.attempts),
+        read=any(v.tier == EvidenceTier.STATIC for v in trace.verdicts),
+        unanswered=len(unanswered),
+        calls=by_stage,
+    )
+
+
+def _rules(support: DerivedSupport | None) -> list[RatingRule]:
+    """The rating rule, with the line `support` was derived by marked. No line
+    is marked for a class the counts do not decide (no defect listed, or none
+    plausible)."""
+    counted = support is not None and support.enumerated > 0
+    return [
+        RatingRule(
+            when=when,
+            gives=gives,
+            applies=counted and support is not None and support.evidence_class == gives,
+        )
+        for when, gives in SUPPORT_RULES
+    ]
+
+
+def _open_questions(directory: Path) -> list[OpenQuestion]:
+    review = read_review(directory)
+    if review is not None:
+        return list(review.open_questions)
+    saved = read_stage_output(directory, "open-question judgment")
+    return list(getattr(saved, "open_questions", None) or [])
+
+
+def _questions_about(
+    directory: Path, obligation: Obligation | None, claims: list[Claim]
+) -> list[OpenQuestion]:
+    """The run's open questions whose task text overlaps text this obligation
+    rests on: a claim it cites, or a source span of its own."""
+    spans = [(c.span.start, c.span.end) for c in claims]
+    if obligation is not None:
+        spans += [(s.start, s.end) for s in obligation.source_spans]
+    return [
+        q
+        for q in _open_questions(directory)
+        if any(s.start < end and start < s.end for s in q.source_spans for start, end in spans)
+    ]
+
+
 def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | None, str | None]:
     review = read_review(directory)
     if review is not None:
@@ -1195,10 +2292,22 @@ def _find_obligation(directory: Path, obligation_id: str) -> tuple[Obligation | 
 
 __all__ = [
     "CallDetail",
+    "CallLink",
     "CallRecord",
+    "ChainCalls",
+    "ChainState",
+    "ChainStep",
+    "DefectConclusion",
+    "DefectState",
     "GivenInput",
+    "MessageSharing",
+    "ObligationLine",
+    "ObligationList",
     "ObligationView",
+    "PriorRating",
     "Rating",
+    "RatingRule",
+    "RecommendationStep",
     "Recording",
     "ReusedItem",
     "RunError",
@@ -1211,6 +2320,8 @@ __all__ = [
     "RunSummary",
     "RunView",
     "Runs",
+    "SavedRecord",
+    "SharedClaim",
     "StageCalls",
     "StageDetail",
     "StageFigures",
@@ -1218,7 +2329,9 @@ __all__ = [
     "StageView",
     "StepInProgress",
     "UnreadableRun",
+    "UsedBy",
     "calls_about",
+    "message_texts",
     "obligation_trace",
     "process_alive",
     "read_calls",
@@ -1230,4 +2343,6 @@ __all__ = [
     "read_stages",
     "render_footer",
     "run_status",
+    "subjects_phrase",
+    "tier_name",
 ]

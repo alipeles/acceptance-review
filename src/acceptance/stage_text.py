@@ -132,9 +132,12 @@ def figures(detail: dict[str, Any]) -> list[tuple[str, str]]:
         out.append(("cached", cached))
     spent, recorded = money(usage["run_spend_usd"]), money(usage["evidence_cost_usd"])
     out.append(("spent", spent if spent == recorded else f"{spent} · {recorded} when recorded"))
-    model = list(usage["models"]) + [controls(c) for c in detail["figures"]["controls"]]
-    if model:
-        out.append(("model", " · ".join(model)))
+    if usage["models"]:
+        out.append(("model", " · ".join(usage["models"])))
+    # As the screen: the record holds the controls as applied, not as requested.
+    applied = [controls(c) for c in detail["figures"]["controls"]]
+    if applied:
+        out.append(("controls applied", "; ".join(applied)))
     return out
 
 

@@ -82,6 +82,7 @@ from acceptance.runs import RunFormatError, RunNotFound, Runs, render_footer
 from acceptance.runs_text import (
     render_call,
     render_obligation,
+    render_obligations,
     render_run,
     render_run_list,
     render_stage,
@@ -1103,10 +1104,21 @@ def build_parser() -> argparse.ArgumentParser:
     focus = shown.add_mutually_exclusive_group()
     focus.add_argument("--stage", default=None, help="Show one step: its output and its calls.")
     focus.add_argument(
-        "--call", default=None, metavar="KEY", help="Show one call, joined to its recording."
+        "--call",
+        default=None,
+        metavar="KEY_OR_N",
+        help="Show one call, by its recording key or its number in the run (from 1), "
+        "joined to its recording.",
     )
     focus.add_argument(
-        "--obligation", default=None, metavar="ID", help="Follow one obligation through the run."
+        "--obligation",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="ID",
+        help="Follow one obligation through the run: where it comes from in the task, its "
+        "defects, its rating, its coverage and what is still needed. With no ID, list the "
+        "run's obligations.",
     )
     shown.add_argument("--json", action="store_true", help="Emit the structure as JSON.")
 
@@ -1230,6 +1242,8 @@ def run_runs_command(args: argparse.Namespace, runs: Runs | None = None) -> int:
             model, text = runs.stage(args.run_id, args.stage), render_stage
         elif args.call is not None:
             model, text = runs.call(args.run_id, args.call), render_call
+        elif args.obligation == "":
+            model, text = runs.obligations(args.run_id), render_obligations
         elif args.obligation is not None:
             model, text = runs.obligation(args.run_id, args.obligation), render_obligation
         else:

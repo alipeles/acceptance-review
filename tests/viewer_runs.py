@@ -29,8 +29,13 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from acceptance.coverage.classify import CoverageStatus, ImplementationCoverage
+from acceptance.coverage.prompt import DiffRef
 from acceptance.defects.pair_mapping import PairMappingResult
+from acceptance.defects.support import DerivedSupport
+from acceptance.evidence_tier import EvidenceTier
 from acceptance.llm import SERVED_FROM_PROVIDER, SERVED_FROM_RECORDING
+from acceptance.mutation.attempt import MutationAttempt, MutationOutcomeKind
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import (
     Claim,
@@ -41,13 +46,18 @@ from acceptance.review_state import (
     MandateUnit,
     Obligation,
     ObligationType,
+    OpenQuestion,
     PairJudge,
     PairVerdict,
     Reference,
+    RequiredEvidence,
+    Review,
+    TestRecommendation,
     TextSpan,
     UnitDecision,
     UnjudgedCause,
     UnjudgedPair,
+    UnobtainedRecommendation,
 )
 from acceptance.run_record import RunError, RunRecord
 from acceptance.runs import StageLine
@@ -1256,10 +1266,615 @@ def write_stage_states(root: Path) -> Path:
     return root
 
 
+# --- recordings for the Call screen's tests (#460) ------------------------------
+#
+# Small fake recordings, in the shape `ModelClient._live_call` writes, for calls
+# of the runs above. None is committed: they are written into a temporary store
+# by `write_call_states`, beside the runs. Which calls get one:
+#
+# - the #466-shaped decompose: synthesis (a completion) and obligation linking
+#   (an embedding). Its unit classification call has none: a deleted recording.
+# - the check at scale: all eight defect enumeration calls. They share a system
+#   line and instructions; each sends its own obligation and diff. The first
+#   sends a diff of about 20,000 tokens. Seven ask for temperature 0.0 and seed 0
+#   and record neither as applied, as the Anthropic adapter does; the eighth
+#   records both as applied, so requested and applied agree.
+
+CHECK_RUN = "a41c09e77d2b5f10"
+D466_RUN = "24b336104d36c466"
+SYSTEM_LINE = (
+    "You are an acceptance reviewer. Answer only in the requested schema, and answer only "
+    "the question the instructions ask."
+)
+_SYNTHESIS_INSTRUCTIONS = (
+    "You are given a change mandate as a list of claims, each with an id, the line it starts "
+    "on and the heading it sits under.\n\nProduce the obligations the delivered change must "
+    "meet. Every obligation cites the claims that support it, by id. A claim that supports no "
+    "obligation is listed under `uncited` with a one-sentence reason."
+)
+_ENUMERATION_INSTRUCTIONS = (
+    "You are given ONE acceptance criterion and the changed production code.\n\n"
+    "List the concrete ways that code could plausibly fail that criterion. For each, say what "
+    "the correct code does, what the defective code does instead, and which region of the "
+    "change it would live in. Consider missing cases, inverted conditions, narrowed scope and "
+    "code that is never wired in.\n" + "Keep each defect to one sentence. " * 30
+)
+# About 20,000 tokens of diff, at four characters a token.
+LONG_DIFF_CHARACTERS = 80_000
+
+
+def call_key(step: str, i: int = 0, label: str | None = None) -> str:
+    """The recording key `_call_lines` gives call `i` of `step` under `label`."""
+    label = label or STAGE_BY_NAME[step].calls[0]
+    return hashlib.sha256(f"{step}|{label}|{i}".encode()).hexdigest()
+
+
+def _schema(name: str, properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": properties,
+            "required": list(properties),
+        },
+    }
+
+
+def _synthesis_recording() -> dict[str, Any]:
+    claims = claim_set_466().claims
+    data = "The mandate's claims, in order:\n\n" + "\n".join(
+        f"[{c.id}] line {c.line}\n    {' '.join(c.span.text.split())}" for c in claims
+    )
+    obligations = synthesis_466().obligations
+    answer = {
+        "obligations": [
+            {
+                "id": o.id,
+                "claim_id": o.claims[0].id,
+                "more_claim_ids": [r.id for r in o.claims[1:]],
+                "type": o.type.value,
+                "description": o.description,
+                "observable_behavior": o.observable_behavior,
+                "explicit": True,
+                "importance": "critical",
+            }
+            for o in obligations
+        ],
+        "uncited": [],
+    }
+    item = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "claim_id": {"type": "string", "enum": [c.id for c in claims]},
+            "more_claim_ids": {"type": "array", "items": {"type": "string"}},
+            "type": {"type": "string", "enum": ["requested_behavior", "constraint"]},
+            "description": {"type": "string"},
+            "observable_behavior": {"type": "string"},
+            "explicit": {"type": "boolean"},
+            "importance": {"type": "string", "enum": ["critical", "normal"]},
+        },
+        "required": ["id", "claim_id", "type", "description"],
+    }
+    return {
+        "request": {
+            "model": _SONNET,
+            "messages": [
+                {"role": "system", "content": SYSTEM_LINE},
+                {"role": "user", "content": _SYNTHESIS_INSTRUCTIONS},
+                {"role": "user", "content": data},
+            ],
+            "response_schema": _schema(
+                "_Synthesis",
+                {
+                    "obligations": {"type": "array", "items": item},
+                    "uncited": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "claim_id": {"type": "string"},
+                                "reason": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            ),
+            "temperature": 0.0,
+            "seed": 0,
+        },
+        "response": json.dumps(answer, separators=(",", ":")),
+        "usage": {"prompt_tokens": 3031, "completion_tokens": 1351, "cost_usd": 0.0207735},
+        "stop_reason": "end_turn",
+        "controls_applied": {"temperature": None, "seed": None},
+    }
+
+
+def _embedding_recording() -> dict[str, Any]:
+    texts = [f"{o.description} {o.observable_behavior}" for o in synthesis_466().obligations]
+    return {
+        "request": {"kind": "embedding", "model": _EMBEDDING, "input": texts},
+        "response": [[round(0.01 * (n + 1) * (d + 1), 4) for d in range(8)] for n in range(6)],
+        "usage": {"prompt_tokens": 374, "completion_tokens": 0, "cost_usd": 7.48e-06},
+    }
+
+
+def _diff(i: int) -> str:
+    """The diff call `i` sends: a short one, or for call 0 about 20,000 tokens."""
+    head = (
+        "diff --git a/src/acceptance/benchmark/instability.py "
+        "b/src/acceptance/benchmark/instability.py\n@@ -205,6 +212,16 @@\n"
+    )
+    body = (
+        "+def report_usage(runs: list[MeasuredRun]) -> str:\n"
+        "+    calls = []\n"
+        "+    for run in runs:\n"
+        "+        calls.extend(run.client.observed_calls)\n"
+        "+    return render_usage(summarize_usage(calls))\n"
+    )
+    if i:
+        return head + body
+    filler = "".join(
+        f"+    # line {n:05d}: measured usage is summed over every repeat of the case\n"
+        for n in range(LONG_DIFF_CHARACTERS // 72)
+    )
+    return head + body + filler
+
+
+def _enumeration_recording(i: int) -> dict[str, Any]:
+    obligation = _SCALE_OBLIGATIONS[i % 8]
+    defects = next(s for s in _scale_defects() if s.obligation_id == obligation).defects
+    data = f"The criterion:\n[{obligation}]\n\nThe changed code:\n{_diff(i)}"
+    applied = {"temperature": 0.0, "seed": 0} if i == 7 else {"temperature": None, "seed": None}
+    answer = {
+        "defects": [
+            {
+                "slug": d.id.split("/", 1)[1],
+                "type": d.type.value,
+                "description": d.description,
+                "code_refs": ["region-1"],
+            }
+            for d in defects
+        ],
+        "reason": "",
+    }
+    return {
+        "request": {
+            "model": _SONNET,
+            "messages": [
+                {"role": "system", "content": SYSTEM_LINE},
+                {"role": "user", "content": _ENUMERATION_INSTRUCTIONS},
+                {"role": "user", "content": data},
+            ],
+            "response_schema": _schema(
+                "_Enumeration",
+                {
+                    "defects": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "slug": {"type": "string"},
+                                "type": {"type": "string"},
+                                "description": {"type": "string"},
+                                "code_refs": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "reason": {"type": "string"},
+                },
+            ),
+            "temperature": 0.0,
+            "seed": 0,
+        },
+        "response": json.dumps(answer, separators=(",", ":")),
+        "usage": {"prompt_tokens": 8019, "completion_tokens": 1805, "cost_usd": 0.0356},
+        "stop_reason": "end_turn",
+        "controls_applied": applied,
+    }
+
+
+def call_recordings() -> dict[str, dict[str, Any]]:
+    """Every fake recording, by its key."""
+    recordings = {
+        call_key("synthesis"): _synthesis_recording(),
+        call_key("obligation linking"): _embedding_recording(),
+    }
+    for i in range(8):
+        recordings[call_key("defect enumeration", i)] = _enumeration_recording(i)
+    return recordings
+
+
+def write_call_states(root: Path, transcripts: Path) -> Path:
+    """Every state the Call screen draws: the Stage screen's runs under `root`,
+    and the fake recordings in `transcripts`, which the two runs that have
+    recordings name as their `transcript_root`. Returns `root`."""
+    write_stage_states(root)
+    transcripts.mkdir(parents=True, exist_ok=True)
+    for key, recording in call_recordings().items():
+        (transcripts / f"{key}.json").write_text(json.dumps(recording, sort_keys=True) + "\n")
+    for run_id in (CHECK_RUN, D466_RUN):
+        path = root / run_id / "run.json"
+        record = json.loads(path.read_text())
+        record["run_config"]["transcript_root"] = str(transcripts)
+        path.write_text(json.dumps(record, indent=2) + "\n")
+    return root
+
+
+# --- a run for the Obligation screen's tests (#461) -----------------------------
+#
+# The committed fixture check (`20261209-fixture-check`) has two obligations,
+# both partially supported. The screen also has to draw an obligation rated
+# indeterminate, an unjudged pair, an open question, a scope exclusion owed no
+# test, a claim two obligations share, and a rating that moved since the
+# continued run. This run is the fixture check with those added, step output by
+# step output, each parsed back into its model before it is written:
+#
+# - `final-payment-clears-balance`, cites claim-04 and claim-01 (which
+#   `equal-payments` now cites too). Two defects: `rounding-left` has a pair
+#   offered to the judge and never answered (unknown); `last-skipped` has a
+#   verdict that the test passes with it, and no usable edit (survived). So it
+#   is rated indeterminate: none killed, one unknown. A test is prescribed for
+#   `last-skipped`; none was obtained for `rounding-left`.
+# - `csv-export-unchanged`, a scope exclusion citing claim-05: held back from
+#   defect enumeration, owed no test, and addressed with the scope examined.
+# - an open question about claim-04's text, not resolved.
+# - `one-per-month`'s second defect is now killed, so it is strongly supported
+#   where the continued run (the fixture check) had it partially supported.
+
+FIXTURE_CHECK = "20261209-fixture-check"
+OBLIGATION_RUN = "461ab1e9a7e5c210"
+FINAL = "final-payment-clears-balance"
+EXCLUSION = "csv-export-unchanged"
+_TASK_461 = (
+    "# Task\nThe schedule pays the loan off in equal monthly payments.\n\n"
+    "## Constraints\n- Every monthly payment is the same amount\n"
+    "- The schedule has one payment per month\n- The last payment clears the balance\n\n"
+    "## Scope exclusions\n- Do not change the CSV export\n"
+)
+_TEST = "test_loan.py::test_returns_a_payment_for_each_month"
+
+
+def _span(text: str) -> TextSpan:
+    start = _TASK_461.index(text)
+    return TextSpan(text=text, start=start, end=start + len(text))
+
+
+def _line(text: str) -> int:
+    return _TASK_461.count("\n", 0, _TASK_461.index(text)) + 1
+
+
+def _load(directory: Path, stage: str) -> Any:
+    saved = StageOutputFile.model_validate_json((directory / output_file(stage)).read_text())
+    return saved.parsed()
+
+
+def _obligation_run_outputs(directory: Path) -> dict[str, BaseModel]:
+    """Each changed step output, keyed by step name."""
+    units = _load(directory, "unit classification")
+    for n, (text, heading) in enumerate(
+        [
+            ("The last payment clears the balance", "Constraints"),
+            ("Do not change the CSV export", "Scope exclusions"),
+        ],
+        start=4,
+    ):
+        span, line = _span(text), _line(text)
+        units.units.append(
+            MandateUnit(
+                id=f"unit-{n:02d}",
+                heading=heading,
+                line=line,
+                span=span,
+                decision=UnitDecision.FEEDS,
+                reason="test double",
+            )
+        )
+        units.claims.append(
+            Claim(id=f"claim-{n:02d}", unit_id=f"unit-{n:02d}", line=line, span=span)
+        )
+    claim = {c.id: c for c in units.claims}
+
+    def cite(*ids: str) -> dict[str, Any]:
+        return {
+            "claims": [Reference(kind="claim", id=i) for i in ids],
+            "source_spans": [claim[i].span for i in ids],
+        }
+
+    final = Obligation(
+        id=FINAL,
+        description="The last payment clears the balance",
+        type=ObligationType.REQUESTED_BEHAVIOR,
+        importance="critical",
+        explicit=True,
+        observable_behavior="After the last payment the outstanding balance is exactly zero",
+        **cite("claim-04", "claim-01"),
+    )
+    exclusion = Obligation(
+        id=EXCLUSION,
+        description="The CSV export is not changed",
+        type=ObligationType.SCOPE_EXCLUSION,
+        importance="normal",
+        explicit=True,
+        observable_behavior="No change touches the CSV export",
+        required_evidence=RequiredEvidence.CODE_ONLY,
+        required_evidence_reason="A scope exclusion is satisfied by work not done; no test can "
+        "show that something was left alone.",
+        satisfied_by_absence=True,
+        **cite("claim-05"),
+    )
+    synthesis = _load(directory, "synthesis")
+    bare = []
+    for o in synthesis.obligations:
+        if o.id == "equal-payments":
+            o = o.model_copy(update=cite("claim-02", "claim-01"))
+        bare.append(o)
+    bare += [final, exclusion]
+    synthesis = synthesis.model_copy(update={"obligations": bare, "uncited": []})
+    linking = _load(directory, "obligation linking").model_copy(update={"obligations": bare})
+
+    d1 = Defect(
+        id=f"{FINAL}/rounding-left",
+        obligation_id=FINAL,
+        type=DefectType.BOUNDARY_UNHANDLED,
+        description="Rounding leaves a few cents owing after the last payment.",
+        code_refs=["loan.py#0"],
+    )
+    d2 = Defect(
+        id=f"{FINAL}/last-skipped",
+        obligation_id=FINAL,
+        type=DefectType.MISSING_CASE,
+        description="The last payment is computed like every other one, so the remainder is "
+        "never added to it.",
+        code_refs=["loan.py#0"],
+    )
+    enumeration = _load(directory, "defect enumeration")
+    enumeration.defect_sets.append(DefectSet(obligation_id=FINAL, defects=[d1, d2]))
+    enumeration.held_back.append(
+        HeldBack(obligation_id=EXCLUSION, reason="requires no test evidence")
+    )
+
+    executed = _load(directory, "execution tier")
+    executed.attempts.append(
+        MutationAttempt(
+            defect_id=d2.id,
+            outcome=MutationOutcomeKind.NOT_MUTABLE,
+            reason="no single contiguous edit makes the last payment skip the remainder",
+        )
+    )
+
+    pairs = _load(directory, "defect-to-test pair mapping")
+    verdicts = []
+    for v in pairs.verdicts:
+        if v.defect_id == "one-per-month/wrong-amount":
+            v = v.model_copy(update={"kills": True, "judged_by": PairJudge.JEV})
+        verdicts.append(v)
+    verdicts.append(
+        PairVerdict(
+            defect_id=d2.id,
+            test_id=_TEST,
+            kills=False,
+            reason="",
+            judged_by=PairJudge.MODEL,
+            jev_probability=0.41,
+        )
+    )
+    pairs = pairs.model_copy(
+        update={
+            "verdicts": verdicts,
+            "unjudged": [
+                UnjudgedPair(
+                    defect_id=d1.id,
+                    test_id=_TEST,
+                    cause=UnjudgedCause.UNANSWERED,
+                    reason="the judge's answer named no verdict for this pair",
+                )
+            ],
+        }
+    )
+
+    supports = []
+    for s in _load(directory, "support derivation").support:
+        if s.obligation_id == "one-per-month":
+            s = s.model_copy(
+                update={
+                    "evidence_class": "strongly_supported",
+                    "covered": 2,
+                    "explanation": "Some candidate test would fail on 2 of 2 enumerated ways "
+                    "this change could fail the criterion (static prediction).",
+                }
+            )
+        supports.append(s)
+    supports.append(
+        DerivedSupport(
+            obligation_id=FINAL,
+            evidence_class="indeterminate",
+            explanation="Of 2 enumerated ways this change could fail the criterion, none is "
+            "known to be caught and at least one was never judged, so the criterion's test "
+            "evidence cannot be classified.",
+            enumerated=2,
+            covered=0,
+            unknown=1,
+            achieved_tier=EvidenceTier.STATIC,
+        )
+    )
+    rated = {s.obligation_id: s for s in supports}
+    hunk = DiffRef(file="loan.py", hunk_header="@@ -1,2 +1,3 @@")
+
+    def final_copy(o: Obligation) -> Obligation:
+        s = rated.get(o.id)
+        update: dict[str, Any] = {"coverage_status": "addressed"}
+        if o.id == EXCLUSION:
+            update["scope_examined"] = ["loan.py#@@ -1,2 +1,3 @@"]
+        else:
+            update["coverage_refs"] = ["loan.py#@@ -1,2 +1,3 @@"]
+        if s is not None:
+            update |= {
+                "evidence_class": s.evidence_class,
+                "enumerated_defects": s.enumerated,
+                "covered_defects": s.covered,
+                "achieved_evidence_tier": s.achieved_tier,
+                "test_evidence": s.test_links,
+            }
+        return o.model_copy(update=update)
+
+    finals = [final_copy(o) for o in bare]
+    support = _load(directory, "support derivation").model_copy(
+        update={"support": supports, "obligations": finals}
+    )
+
+    coverage = _load(directory, "coverage classification")
+    coverage.coverages += [
+        ImplementationCoverage(
+            obligation_id=FINAL,
+            status=CoverageStatus.ADDRESSED,
+            rationale="amortize adds the remainder to the last payment.",
+            diff_refs=[hunk],
+        ),
+        ImplementationCoverage(
+            obligation_id=EXCLUSION,
+            status=CoverageStatus.ADDRESSED,
+            rationale="No change touches the CSV export.",
+            scope_examined=[hunk],
+        ),
+    ]
+    coverage = coverage.model_copy(update={"obligations": finals})
+
+    recommendation = _load(directory, "test recommendation")
+    prescribed = recommendation.prescribed
+    kept = [r for r in prescribed.recommendations if r.obligation_id != "one-per-month"]
+    kept.append(
+        TestRecommendation(
+            obligation_id=FINAL,
+            defect_id=d2.id,
+            criterion=final.observable_behavior,
+            required_inputs="a principal that does not divide evenly by the month count",
+            boundary_conditions="the last month",
+            expected_output="a balance of exactly zero after the last payment",
+            required_assertions=["the payments sum to the principal"],
+            plausible_defect=d2.description,
+            repo_conventions="pytest",
+        )
+    )
+    prescribed = prescribed.model_copy(
+        update={
+            "recommendations": kept,
+            "unobtained": [
+                UnobtainedRecommendation(
+                    obligation_id=FINAL,
+                    defect_id=d1.id,
+                    criterion=final.observable_behavior,
+                    reason="the answer held no recommendation for this defect",
+                )
+            ],
+        }
+    )
+    recommendation = recommendation.model_copy(
+        update={"prescribed": prescribed, "obligations": finals}
+    )
+
+    question = OpenQuestion(
+        id="oq-final-rounding",
+        question="Should the last payment absorb the rounding, or should every payment be "
+        "rounded up?",
+        source_spans=[claim["claim-04"].span],
+    )
+    questions = _load(directory, "open-question judgment").model_copy(
+        update={"open_questions": [question]}
+    )
+    reading = _load(directory, "input reading").model_copy(update={"task_text": _TASK_461})
+    return {
+        "input reading": reading,
+        "unit classification": units,
+        "synthesis": synthesis,
+        "obligation linking": linking,
+        "open-question judgment": questions,
+        "defect enumeration": enumeration,
+        "execution tier": executed,
+        "defect-to-test pair mapping": pairs,
+        "support derivation": support,
+        "coverage classification": coverage,
+        "test recommendation": recommendation,
+    }
+
+
+def _subjects(*items: tuple[str, str], whole: str | None = None) -> dict[str, Any]:
+    return {"whole": whole, "items": [{"kind": k, "id": i} for k, i in items]}
+
+
+def write_obligation_states(root: Path) -> Path:
+    """The fixture check and the run built on it for the Obligation screen,
+    under `root`. Returns `root`."""
+    root.mkdir(parents=True, exist_ok=True)
+    source = FIXTURE_RUNS / FIXTURE_CHECK
+    if not (root / FIXTURE_CHECK).exists():
+        shutil.copytree(source, root / FIXTURE_CHECK)
+    directory = root / OBLIGATION_RUN
+    shutil.copytree(source, directory)
+    outputs = _obligation_run_outputs(directory)
+    for name, model in outputs.items():
+        _write_output(directory, name, model)
+
+    review = Review.from_dict(json.loads((directory / "review.json").read_text()))
+    review = review.model_copy(
+        update={
+            "obligation_map": outputs["support derivation"].obligations,
+            "open_questions": outputs["open-question judgment"].open_questions,
+        }
+    )
+    (directory / "review.json").write_text(json.dumps(review.to_dict()) + "\n")
+
+    d1, d2 = (d.id for d in outputs["defect enumeration"].defect_sets[-1].defects)
+    claims = [("claim", c.id) for c in outputs["unit classification"].claims]
+    everyone = [("obligation", o.id) for o in outputs["synthesis"].obligations]
+    calls = [json.loads(line) for line in (directory / "calls.jsonl").read_text().splitlines()]
+    by_stage = {c["stage"]: c for c in calls}
+    for call in calls:
+        if call["stage"] == "synthesis":
+            call["subjects"] = _subjects(*claims, whole="mandate")
+        elif call["stage"] in ("coverage classification", "unrequested-change detection"):
+            call["subjects"] = _subjects(*everyone, whole="change")
+        elif call["stage"] == "test recommendation":
+            # `one-per-month` is now covered, so only `equal-payments` is asked about.
+            call["subjects"] = _subjects(("defect", "equal-payments/wrong-amount"))
+    added = [
+        ("defect enumeration", _subjects(("obligation", FINAL))),
+        ("mutation descriptor", _subjects(("defect", d2))),
+        ("defect-to-test pair mapping", _subjects(("defect", d1), ("defect", d2), ("test", _TEST))),
+        ("defect-to-test pair judgement (Jev)", _subjects(("defect", d2), ("test", _TEST))),
+        ("test recommendation", _subjects(("defect", d1), ("defect", d2))),
+    ]
+    for n, (label, subjects) in enumerate(added):
+        call = dict(by_stage[label])
+        call["key"] = hashlib.sha256(f"{OBLIGATION_RUN}|{label}|{n}".encode()).hexdigest()
+        call["subjects"] = subjects
+        calls.append(call)
+    (directory / "calls.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+
+    record = RunRecord.model_validate_json((directory / "run.json").read_text())
+    record = record.model_copy(
+        update={
+            "run_id": OBLIGATION_RUN,
+            "continues": FIXTURE_CHECK,
+            "started_at": "2026-12-10T09:30:00+00:00",
+            "ended_at": "2026-12-10T09:30:02.500000+00:00",
+            "totals": summarize(calls).totals(),
+        }
+    )
+    (directory / "run.json").write_text(record.model_dump_json(indent=2) + "\n")
+    return root
+
+
 if __name__ == "__main__":
     import sys
 
     if sys.argv[2:] == ["--stage-states"]:
         write_stage_states(Path(sys.argv[1]))
+    elif sys.argv[2:3] == ["--call-states"]:
+        write_call_states(Path(sys.argv[1]), Path(sys.argv[3]))
+    elif sys.argv[2:] == ["--obligation-states"]:
+        write_stage_states(Path(sys.argv[1]))
+        write_obligation_states(Path(sys.argv[1]))
     else:
         write_screen_states(Path(sys.argv[1]))

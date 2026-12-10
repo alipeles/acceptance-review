@@ -359,6 +359,31 @@ PURPOSES: dict[str, str] = {
 }
 
 
+# The question each call label's calls answer, for the call screen's heading
+# (#460). `{about}` is filled with what the call was asked about, from its
+# subjects (`runs.about`). A test pins that every call label has one. An
+# embedding answers no question of the model; `EMBEDDING_QUESTION` is used for
+# any call that was one, whatever its label.
+QUESTIONS: dict[str, str] = {
+    UNIT_CALLS: "Which units of {about} state something the change must do?",
+    SYNTHESIS_CALLS: "Which obligations do {about} support?",
+    LINKING_CALLS: "Do any of {about} say the same thing?",
+    OPEN_QUESTION_CALLS: "Does the change settle {about}?",
+    ENUMERATION_CALLS: "Which defects could break {about}?",
+    DESCRIPTOR_CALLS: "What edit to the code would introduce {about}?",
+    AGENT_CALLS: "Can the coding agent build {about} as an edit to the code?",
+    VERIFICATION_CALLS: "Does the edit that was built introduce {about}?",
+    PAIR_CALLS: "Would the test fail if the defect were present, for {about}?",
+    JEV_CALLS: "Would the test fail if the defect were present, for {about}?",
+    COVERAGE_CALLS: "Does the change address {about}?",
+    UNREQUESTED_CALLS: "Which parts of the change did none of {about} ask for?",
+    DISPOSITION_CALLS: "What is the unrequested change in {about}, and does it need attention?",
+    RECOMMENDATION_CALLS: "What test would catch {about}?",
+    DECLARATION_CALLS: "Does the builder's declaration match what the review found, for {about}?",
+}
+EMBEDDING_QUESTION = "Where do {about} sit in embedding space, so that close ones can be compared?"
+
+
 def stages_for(command: str) -> tuple[Stage, ...]:
     """The steps `command` runs, in the order it runs them."""
     return tuple(stage for stage in STAGES if command in stage.commands)

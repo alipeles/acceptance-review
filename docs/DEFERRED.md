@@ -8269,7 +8269,9 @@ the record.
 - **Drafted fix:** when raising `FORMAT_VERSION` to 2, make the field required on read (no default), keeping the default only where a new record is created. A test reads a `run.json` with the field removed and expects it listed as unreadable.
 - **Status:** open
 
-### [2026-12-10] Defect (unverified): every model call in a run stores seed and temperature as empty
+### [2026-12-10] Decision: replay determinism names seed and temperature that are never sent to Anthropic
+- **Update, same day (#460, the Call screen):** checked and not a recording bug. `providers.ANTHROPIC_CAPABILITIES` sets `honours_temperature=False` and `honours_seed=False`, so neither control is sent; each recording's `controls_applied` holds null for both, and `calls.jsonl` copies `controls_applied`. The stored nulls are accurate. What remains is a decision: the run's config and the determinism story name seed 0 / temperature 0 although Anthropic calls run without them, so byte-identical reruns rest on replay alone, not on those controls. Recommendation: no code change; say so plainly in the determinism docs (CLAUDE.md *How the tool runs*), since the Call and Stage screens now show requested and applied controls side by side. Alternative rejected: sending temperature 0 to Anthropic anyway. Current Claude models refuse a non-default temperature (Sonnet 5.5, the model these runs use, returns a 400), and the change would move every recording key and cost a full re-record.
+- **Original entry, as first queued:**
 - **Kind:** defect
 - **Found during:** #459 (the viewer's Stage screen), M12 batch
 - **Where:** the run record's `calls.jsonl`, written via `run_record.py`; the values come from `llm.py` / `providers.py`
