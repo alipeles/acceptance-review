@@ -515,7 +515,9 @@ def test_a_run_without_stages_shows_its_usage_table_and_says_why(views, screens)
 
 def test_the_run_screen_is_routed_and_reads_the_run_route():
     app_js = (STATIC / "js" / "app.js").read_text()
-    assert "route('/runs/:id', renderRun" in app_js
+    # `/runs/<id>` opens on the tab chosen for it (#462); Pipeline is this screen.
+    assert "route('/runs/:id', renderRunHome" in app_js
+    assert "route('/runs/:id/pipeline', renderRun," in app_js
     run_js = (STATIC / "js" / "screens" / "run.js").read_text()
     assert "getJSON(`/api/runs/${encodeURIComponent(params.id)}`)" in run_js
 

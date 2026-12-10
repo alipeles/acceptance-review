@@ -68,6 +68,7 @@ from acceptance.review_state import (
     OpenQuestion,
     Review,
     UncitedClaim,
+    UnitDecision,
 )
 from acceptance.review_store import ReviewStore
 from acceptance.run_record import (
@@ -695,7 +696,47 @@ def render_synthesis(result: DecomposeResult) -> str:
                 )
             )
         lines.append("")
+    lines.extend(_unit_sections(claim_set))
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _unit_sections(claim_set: ClaimSet) -> list[str]:
+    """The units that did not plainly feed claims, each with the model's reason
+    (#462): those set aside as background, which became no claim; those marked
+    unsure, which became claims anyway; and any the answer did not decide,
+    which became claims by default. Background and unsure are always listed,
+    with "(none)" when empty, so their absence is a stated result."""
+    groups = [
+        (
+            "Units set aside as background (no claim was built from these):",
+            [u for u in claim_set.units if u.decision is UnitDecision.BACKGROUND],
+            True,
+        ),
+        (
+            "Units marked unsure (claims were built from these anyway):",
+            [u for u in claim_set.units if u.decision is UnitDecision.UNSURE],
+            True,
+        ),
+        (
+            "Units the answer did not decide (claims were built from these by default):",
+            [u for u in claim_set.units if not u.decided and u.decision is not UnitDecision.UNSURE],
+            False,
+        ),
+    ]
+    lines: list[str] = []
+    for heading, units, always in groups:
+        if not units and not always:
+            continue
+        lines.append(heading)
+        for unit in units:
+            lines.extend(
+                _wrap(f"{unit.id} (line {unit.line}): {_flatten(unit.span.text)}", "  - ", "    ")
+            )
+            lines.extend(_wrap(f"reason: {unit.reason or '(none given)'}", "    ", "    "))
+        if not units:
+            lines.append("  (none)")
+        lines.append("")
+    return lines
 
 
 def _obligation_bracket(obligation) -> str:

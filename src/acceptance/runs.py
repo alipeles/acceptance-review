@@ -88,6 +88,7 @@ from acceptance.run_record import (
     RunRecord,
     RunStatus,
 )
+from acceptance.runs_report import ReportView, breakdown, review_report
 from acceptance.stage_outputs import (
     OUTPUT_MODELS,
     CoverageOutput,
@@ -95,9 +96,11 @@ from acceptance.stage_outputs import (
     DefectTrace,
     ExecutionTierOutput,
     HeldBack,
+    LinkingOutput,
     ObligationTrace,
     RecommendationOutput,
     StageOutputFile,
+    SynthesisOutput,
     VerdictOutput,
 )
 from acceptance.stages import (
@@ -1612,6 +1615,44 @@ class Runs:
                 or before.covered_defects != obligation.covered_defects
             )
         return prior
+
+    def report(self, run_id: str) -> ReportView:
+        """The Report tab (#462): the run's stored review, read as
+        `report.render_report` reads it; or, for a run that saved no review,
+        its obligation breakdown from the saved unit classification, synthesis
+        and linking outputs, as `cli.render_synthesis` prints it."""
+        directory, record = self._open(run_id)
+        view = ReportView(run_id=run_id, command=record.command, status=record.status)
+        review = read_review(directory)
+        if review is not None:
+            reading = read_stage_output(directory, "input reading")
+            view.review = review_report(review, getattr(reading, "task_text", None))
+            return view
+        claim_set = read_stage_output(directory, "unit classification")
+        synthesis = read_stage_output(directory, "synthesis")
+        linking = read_stage_output(directory, "obligation linking")
+        if isinstance(claim_set, ClaimSet) and isinstance(synthesis, SynthesisOutput):
+            final = linking if isinstance(linking, LinkingOutput) else synthesis
+            view.breakdown = breakdown(
+                claim_set,
+                synthesis.obligations,
+                final.obligations,
+                synthesis.uncited,
+                sources={
+                    "units": "unit classification",
+                    "claims": "unit classification",
+                    "obligations": "obligation linking" if final is linking else "synthesis",
+                    "uncited": "synthesis",
+                },
+            )
+            return view
+        view.missing = (
+            "This run saved no review, and no unit classification and synthesis "
+            "outputs to show a breakdown from."
+            if record.status == "completed"
+            else f"This run is {record.status} and saved no review or breakdown."
+        )
+        return view
 
 
 def _stage_reached(record: RunRecord) -> str | None:
