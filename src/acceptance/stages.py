@@ -82,6 +82,10 @@ class Stage:
     declared rather than observed: the pipeline passes values between steps as
     local variables, so this list is the code's dataflow written down, and a
     test pins that it names only steps that run earlier.
+
+    `phase` is the part of the pipeline (§10.1) the step belongs to, one of
+    `PHASES`, which the run screen groups steps under (#458). Steps of one
+    phase are contiguous in `STAGES`, and a test pins that.
     """
 
     name: str
@@ -91,7 +95,22 @@ class Stage:
     calls: tuple[str, ...] = ()
     commands: frozenset[str] = field(default_factory=lambda: frozenset({CHECK}))
     reads: tuple[str, ...] = ()
+    phase: str = ""
 
+
+# The pipeline's phases, in the order a run passes through them.
+CHANGE = "change"
+REQUIREMENT = "requirement"
+DEFECTS_AND_EVIDENCE = "defects and test evidence"
+COVERAGE_AND_SCOPE = "coverage and scope"
+VERDICT_PHASE = "verdict"
+PHASES: tuple[str, ...] = (
+    CHANGE,
+    REQUIREMENT,
+    DEFECTS_AND_EVIDENCE,
+    COVERAGE_AND_SCOPE,
+    VERDICT_PHASE,
+)
 
 _BOTH = frozenset({CHECK, DECOMPOSE})
 
@@ -109,16 +128,24 @@ _VERDICT = "verdict"
 # marked decompose-only (there are none today); `decompose` runs those marked
 # for it, in the same relative order.
 STAGES: tuple[Stage, ...] = (
-    Stage(_INPUT, StageKind.LOCAL, produces="files", commands=_BOTH),
-    Stage(_DIFF, StageKind.LOCAL, produces="changed files"),
+    Stage(_INPUT, StageKind.LOCAL, produces="files", commands=_BOTH, phase=CHANGE),
+    Stage(_DIFF, StageKind.LOCAL, produces="changed files", phase=CHANGE),
     Stage(
         _PRIOR,
         StageKind.LOCAL,
         produces="prior records",
         commands=_BOTH,
         reads=(_INPUT, _DIFF),
+        phase=REQUIREMENT,
     ),
-    Stage(_PARSE, StageKind.LOCAL, produces="blocks", commands=_BOTH, reads=(_INPUT,)),
+    Stage(
+        _PARSE,
+        StageKind.LOCAL,
+        produces="blocks",
+        commands=_BOTH,
+        reads=(_INPUT,),
+        phase=REQUIREMENT,
+    ),
     Stage(
         UNIT_CALLS,
         StageKind.MODEL,
@@ -127,6 +154,7 @@ STAGES: tuple[Stage, ...] = (
         calls=(UNIT_CALLS,),
         commands=_BOTH,
         reads=(_PARSE,),
+        phase=REQUIREMENT,
     ),
     Stage(
         SYNTHESIS_CALLS,
@@ -136,6 +164,7 @@ STAGES: tuple[Stage, ...] = (
         calls=(SYNTHESIS_CALLS,),
         commands=_BOTH,
         reads=(UNIT_CALLS,),
+        phase=REQUIREMENT,
     ),
     Stage(
         LINKING_CALLS,
@@ -145,6 +174,7 @@ STAGES: tuple[Stage, ...] = (
         calls=(LINKING_CALLS,),
         commands=_BOTH,
         reads=(SYNTHESIS_CALLS, _PRIOR),
+        phase=REQUIREMENT,
     ),
     Stage(
         OPEN_QUESTION_CALLS,
@@ -153,6 +183,7 @@ STAGES: tuple[Stage, ...] = (
         produces="obligations",
         calls=(OPEN_QUESTION_CALLS,),
         reads=(_DIFF,),
+        phase=REQUIREMENT,
     ),
     Stage(
         ENUMERATION_CALLS,
@@ -161,8 +192,16 @@ STAGES: tuple[Stage, ...] = (
         produces="defects",
         calls=(ENUMERATION_CALLS,),
         reads=(LINKING_CALLS, OPEN_QUESTION_CALLS, _DIFF, _PRIOR),
+        phase=DEFECTS_AND_EVIDENCE,
     ),
-    Stage(_DISCOVERY, StageKind.LOCAL, given="changed files", produces="tests", reads=(_DIFF,)),
+    Stage(
+        _DISCOVERY,
+        StageKind.LOCAL,
+        given="changed files",
+        produces="tests",
+        reads=(_DIFF,),
+        phase=DEFECTS_AND_EVIDENCE,
+    ),
     # Runs the project's tests in the sandbox; its model calls build and check
     # the edits it injects.
     Stage(
@@ -172,6 +211,7 @@ STAGES: tuple[Stage, ...] = (
         produces="mutation attempts",
         calls=(DESCRIPTOR_CALLS, AGENT_CALLS, VERIFICATION_CALLS),
         reads=(ENUMERATION_CALLS, _DISCOVERY, _DIFF),
+        phase=DEFECTS_AND_EVIDENCE,
     ),
     Stage(
         PAIR_CALLS,
@@ -180,6 +220,7 @@ STAGES: tuple[Stage, ...] = (
         produces="pair verdicts",
         calls=(PAIR_CALLS, JEV_CALLS),
         reads=(ENUMERATION_CALLS, _EXECUTION, _DISCOVERY, _DIFF, _PRIOR),
+        phase=DEFECTS_AND_EVIDENCE,
     ),
     Stage(
         _SUPPORT,
@@ -187,6 +228,7 @@ STAGES: tuple[Stage, ...] = (
         given="obligations",
         produces="obligations",
         reads=(LINKING_CALLS, OPEN_QUESTION_CALLS, ENUMERATION_CALLS, _EXECUTION, PAIR_CALLS),
+        phase=DEFECTS_AND_EVIDENCE,
     ),
     Stage(
         _EXTRACTION,
@@ -194,6 +236,7 @@ STAGES: tuple[Stage, ...] = (
         given="tests",
         produces="evidence records",
         reads=(_DISCOVERY, _SUPPORT, _DIFF),
+        phase=DEFECTS_AND_EVIDENCE,
     ),
     Stage(
         COVERAGE_CALLS,
@@ -202,6 +245,7 @@ STAGES: tuple[Stage, ...] = (
         produces="coverage judgments",
         calls=(COVERAGE_CALLS,),
         reads=(_SUPPORT, _DIFF),
+        phase=COVERAGE_AND_SCOPE,
     ),
     Stage(
         UNREQUESTED_CALLS,
@@ -210,6 +254,7 @@ STAGES: tuple[Stage, ...] = (
         produces="unrequested changes",
         calls=(UNREQUESTED_CALLS,),
         reads=(COVERAGE_CALLS, _DIFF),
+        phase=COVERAGE_AND_SCOPE,
     ),
     Stage(
         DISPOSITION_CALLS,
@@ -218,6 +263,7 @@ STAGES: tuple[Stage, ...] = (
         produces="dispositions",
         calls=(DISPOSITION_CALLS,),
         reads=(UNREQUESTED_CALLS, COVERAGE_CALLS, _DIFF),
+        phase=COVERAGE_AND_SCOPE,
     ),
     Stage(
         RECOMMENDATION_CALLS,
@@ -226,6 +272,7 @@ STAGES: tuple[Stage, ...] = (
         produces="recommendations",
         calls=(RECOMMENDATION_CALLS,),
         reads=(COVERAGE_CALLS, ENUMERATION_CALLS, PAIR_CALLS, _DIFF, _PRIOR),
+        phase=COVERAGE_AND_SCOPE,
     ),
     Stage(
         DECLARATION_CALLS,
@@ -234,6 +281,7 @@ STAGES: tuple[Stage, ...] = (
         produces="mismatches",
         calls=(DECLARATION_CALLS,),
         reads=(_INPUT, RECOMMENDATION_CALLS, _EXTRACTION, _DIFF),
+        phase=COVERAGE_AND_SCOPE,
     ),
     Stage(
         _VERDICT,
@@ -255,6 +303,7 @@ STAGES: tuple[Stage, ...] = (
             RECOMMENDATION_CALLS,
             DECLARATION_CALLS,
         ),
+        phase=VERDICT_PHASE,
     ),
     # `check`'s reads; `decompose` names its own at the step (`OpenStage.reading`).
     Stage(
@@ -263,6 +312,7 @@ STAGES: tuple[Stage, ...] = (
         produces="records",
         commands=_BOTH,
         reads=(_INPUT, LINKING_CALLS, ENUMERATION_CALLS, _EXECUTION, PAIR_CALLS, _VERDICT),
+        phase=VERDICT_PHASE,
     ),
 )
 

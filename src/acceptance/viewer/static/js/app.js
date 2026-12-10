@@ -3,9 +3,11 @@
 import { getJSON } from './api.js';
 import { clear, h } from './dom.js';
 import { interceptLinks, navigate, resolve, route } from './router.js';
+import { renderRun } from './screens/run.js';
 import { renderRuns } from './screens/runs.js';
 
 route('/runs', renderRuns, { nav: 'runs' });
+route('/runs/:id', renderRun, { nav: 'runs' });
 route('/', () => navigate('/runs', { replace: true }));
 
 function notFound(screen) {
@@ -36,6 +38,7 @@ async function draw() {
   const screen = document.getElementById('screen');
   const target = resolve(location.pathname);
   clear(screen);
+  document.title = 'acceptance';
   markNav(target ? target.nav : null);
   try {
     if (target) await target.render(screen, target.params);
