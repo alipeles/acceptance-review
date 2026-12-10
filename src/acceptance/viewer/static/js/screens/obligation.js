@@ -43,7 +43,7 @@ function head(header) {
 
 function sourceLine(s) {
   return h('span', { class: 'step-source' },
-    link(s.stageHref, s.stage, { 'data-stage': s.stage }),
+    s.stageHref ? link(s.stageHref, s.stage, { 'data-stage': s.stage }) : h('span', { 'data-stage': s.stage }, s.stage),
     s.kind ? ` · ${s.kind}` : '',
     s.calls.map((c) => [' · ', link(c.href, c.text, { 'data-call': c.number })]));
 }

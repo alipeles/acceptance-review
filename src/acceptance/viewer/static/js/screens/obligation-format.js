@@ -134,7 +134,8 @@ function source(step, runId) {
   }));
   return {
     stage: step.position ? `${step.position} ${step.stage}` : step.stage,
-    stageHref: stagePath(runId, step.stage),
+    // No link to a step the run never reached: its page would hold nothing.
+    stageHref: step.position ? stagePath(runId, step.stage) : null,
     kind: KIND_LABELS[step.kind] || step.kind || '',
     calls,
   };

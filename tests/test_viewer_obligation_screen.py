@@ -34,6 +34,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -326,6 +327,28 @@ def test_a_decompose_run_shows_steps_1_and_2_and_says_why_not_the_rest(screens):
         assert steps[n]["state"] == "not-applicable"
         assert "decompose run" in steps[n]["note"]
     assert screens[DECOMPOSE]["screen"]["header"]["verdict"]["label"] == "not rated"
+
+
+def test_a_step_the_run_never_reached_has_no_stage_link(repo, screens):
+    """A step with no line in the run's step record is named but not linked: its
+    Stage page would hold nothing. A step that ran but does not apply to this
+    obligation (a scope exclusion's steps 3, 4 and 6) keeps its link."""
+    ran = {
+        json.loads(line)["name"]
+        for line in (_runs_dir(repo) / D466_RUN / "stages.jsonl").read_text().splitlines()
+    }
+    for n, step in _steps(screens[DECOMPOSE]).items():
+        source = step["source"]
+        if n <= 2:
+            assert (
+                source["stageHref"]
+                == f"/runs/{D466_RUN}/stages/{quote(source['stage'].split(' ', 1)[1])}"
+            )
+        else:
+            assert source["stageHref"] is None
+            assert source["stage"] not in ran
+    for n in (3, 4, 6):
+        assert _steps(screens[SCOPE])[n]["source"]["stageHref"]
 
 
 # --- why partially supported rather than strongly ----------------------------------
