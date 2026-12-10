@@ -169,290 +169,8 @@ def _supplied_enum(field: str, **kwargs) -> list[str]:
     return found
 
 
-def declining_dispositions(reason: str = "not exercised by this fixture", **kwargs) -> list[dict]:
-    """One `no_obligation` disposition per supplied requirement.
-
-    The honest "found nothing" for decomposition since M1.2.r2. A response
-    disposing nothing is malformed and raises, so a double that returns an
-    empty list is not a no-op checker — it is a broken one.
-    """
-    return [
-        {"requirement_id": requirement_id, "disposition": "no_obligation", "reason": reason}
-        for requirement_id in _supplied_enum("requirement_id", **kwargs)
-    ]
-
-
-def _nest_obligations(response: dict) -> dict:
-    """Translate the flat-obligations shape into the nested one (#204).
-
-    Fixtures read better as "here are the obligations, here is who claimed
-    them", so they keep writing that. The wire shape no longer has a flat list:
-    each obligation is carried inside the disposition that derived it, which is
-    what makes linking unrepresentable rather than merely forbidden.
-
-    This adapter enforces the same invariant it translates for. A fixture naming
-    one obligation from two dispositions RAISES here, because such a response
-    can no longer be built — a test that could still express linking would be
-    asserting against a shape the model is never offered.
-    """
-    # Only a DECOMPOSITION response. `_Discrimination` also has a top-level
-    # `obligations` key, with an entirely different shape, and must be left
-    # alone — the marker is `requirement_dispositions`, which only decomposition
-    # carries.
-    if "obligations" not in response or "requirement_dispositions" not in response:
-        return response
-
-    # Consumed positionally, not looked up in a dict: a fixture may legitimately
-    # mint the same id twice (that is what `_unique` renaming is for), and a
-    # dict would silently collapse the pair.
-    #
-    # `required_evidence` (#266) is a required field, so a fixture written
-    # before it existed would stop parsing. Defaulted to requiring both kinds —
-    # the same safe default the stage itself applies — because a fixture silent
-    # about which evidence is owed is not narrowing anything. A fixture that IS
-    # about the narrowing states it, and is left alone.
-    remaining = [
-        {"required_evidence": "code_and_tests", "required_evidence_reason": "", **obligation}
-        for obligation in response["obligations"]
-    ]
-    consumed_by: dict[str, str] = {}
-    dispositions = []
-    for entry in response.get("requirement_dispositions", []):
-        if entry.get("disposition") != "yielded":
-            dispositions.append(entry)
-            continue
-        ids = [entry["obligation_id"], *entry.get("more_obligation_ids", [])]
-        carried = []
-        for oid in ids:
-            match = next((i for i, o in enumerate(remaining) if o["id"] == oid), None)
-            if match is None:
-                if oid in consumed_by:
-                    raise AssertionError(
-                        f"fixture links obligation {oid!r} from both "
-                        f"{consumed_by[oid]!r} and {entry['requirement_id']!r}. Derivation "
-                        f"carries obligations inside the disposition that owns them, so one "
-                        f"obligation cannot be named by two requirements — give each "
-                        f"requirement its own (#204, DR-204)."
-                    )
-                raise AssertionError(
-                    f"fixture disposes {entry['requirement_id']!r} as 'yielded' naming "
-                    f"obligation id {oid!r}, which the response does not define"
-                )
-            carried.append(remaining.pop(match))
-            consumed_by[oid] = entry["requirement_id"]
-        rest = {k: v for k, v in entry.items() if k not in ("obligation_id", "more_obligation_ids")}
-        dispositions.append({**rest, "obligation": carried[0], "more_obligations": carried[1:]})
-
-    return {
-        k: v
-        for k, v in {**response, "requirement_dispositions": dispositions}.items()
-        if k != "obligations"
-    }
-
-
-_REGISTRY_LINE = re.compile(r"^\[([^\]]+)\] \(([^)]+)\) \[(ANSWER FOR THIS|context only)\] (.*)$")
-
-
-def _registry_from_prompt(**kwargs) -> list[dict]:
-    """The requirement listing a decompose call carries, read back off its prompt.
-
-    `_user_prompt` renders every requirement as
-    `[id] (section) [ANSWER FOR THIS|context only] <text>`, wrapped across
-    following lines where the source is — task prose is hard-wrapped, so a
-    requirement is not always one line.
-
-    Needed because since #317 a call answers for ONE requirement, so a fixture
-    that lists the whole mandate's obligations has to be split across the calls
-    rather than repeated in each; repeating them would multiply the set and
-    `_unique` would rename the copies.
-    """
-    for message in reversed(kwargs.get("messages") or []):
-        lines = message_text(message).splitlines()
-        found: list[dict] = []
-        for line in lines:
-            match = _REGISTRY_LINE.match(line)
-            if match:
-                found.append(
-                    {
-                        "id": match.group(1),
-                        "section": match.group(2),
-                        "answering": match.group(3) == "ANSWER FOR THIS",
-                        "text": match.group(4),
-                    }
-                )
-            elif found and line.strip():
-                found[-1]["text"] += "\n" + line
-            elif found:
-                break
-        if found:
-            return found
-    return []
-
-
-def _quotes_this_requirement(obligation: dict, requirement_text: str) -> bool:
-    """Whether this obligation's quotation lies in the requirement being asked about.
-
-    Whitespace-insensitive, like the stage's own `locate_within`: task prose is
-    hard-wrapped, so an exact-substring test would answer no for a property of
-    the file's line width.
-    """
-    quote = " ".join(str(obligation.get("source_quote", "")).split())
-    return bool(quote) and quote in " ".join(requirement_text.split())
-
-
 def _schema_name(**kwargs) -> str:
     return kwargs.get("response_format", {}).get("json_schema", {}).get("name", "")
-
-
-def _one_disposition(response: dict, **kwargs) -> dict:
-    """Translate the fixture's disposition LIST into the one entry this call wants.
-
-    Since #317 a decompose call is asked about one requirement and returns one
-    disposition, so the wire shape has no list. Fixtures keep writing the whole
-    mandate's dispositions in one dict — that is how they read — and this picks
-    out the entry for the requirement each call actually asks about. A fixture
-    listing five requirements is therefore now answering five calls with the same
-    dict, which is exactly what the stage does.
-
-    A requirement the fixture says nothing about declines, as it did when one
-    call answered for a whole batch and the fixture named only some of them.
-    """
-    if "requirement_dispositions" not in response:
-        return response
-    schema = kwargs.get("response_format", {}).get("json_schema", {}).get("schema", {})
-    if "requirement_disposition" not in schema.get("properties", {}):
-        return response
-    entries = response["requirement_dispositions"]
-    supplied = _supplied_enum("requirement_id", **kwargs)
-    if len(supplied) != 1:
-        # An UNCONSTRAINED `_Decomposition` — a harness-level test calling
-        # `complete` directly rather than through the stage, so there is no
-        # requirement to pick by. Any well-formed single disposition will do.
-        return {
-            **{k: v for k, v in response.items() if k != "requirement_dispositions"},
-            "requirement_disposition": entries[0]
-            if entries
-            else {
-                "requirement_id": "requirement-01",
-                "disposition": "no_obligation",
-                "reason": "no obligation, deliberately (test double)",
-            },
-        }
-    wanted = supplied[0]
-    match = next((e for e in entries if e.get("requirement_id") == wanted), None)
-    if match is None and "-span-" in wanted:
-        # A call authoring obligations for an uncovered span of the summary. The
-        # span's id is `<summary id>-span-NN` and no fixture writes one, so the
-        # summary's own entry answers for it: a fixture saying "task-01 yields
-        # this obligation" keeps meaning that once the summary is accounted for
-        # span by span.
-        parent = wanted.split("-span-")[0]
-        match = next((e for e in entries if e.get("requirement_id") == parent), None)
-        if match is not None:
-            match = {**match, "requirement_id": wanted}
-    chosen = match or {
-        "requirement_id": wanted,
-        "disposition": "no_obligation",
-        "reason": "no obligation, deliberately (test double)",
-    }
-    rest = {k: v for k, v in response.items() if k != "requirement_dispositions"}
-
-    # An open question goes out on the call whose disposition names it, and on no
-    # other. Repeating the fixture's whole question list per call would mint the
-    # same question once per requirement, with `_unique` renaming the copies —
-    # and the disposition would then name a different question from the one the
-    # rest of the pipeline resolved.
-    def _names(entry: dict) -> set[str]:
-        ids = {entry["open_question_id"]} if entry.get("open_question_id") else set()
-        return ids | set(entry.get("more_open_question_ids") or [])
-
-    named_here = _names(chosen)
-    named_anywhere = set().union(*(_names(entry) for entry in entries)) if entries else set()
-    # A question no disposition names belongs to a fixture that is about the
-    # questions rather than about which requirement raised them. It goes out on
-    # the first requirement the mandate offers — the same rule the homeless
-    # obligations follow, and for the same reason: deterministic, and once.
-    listed = _registry_from_prompt(**kwargs)
-    first_answerable = next((r["id"] for r in listed if r["section"] != "task"), None)
-    rest["open_questions"] = [
-        question
-        for question in (rest.get("open_questions") or [])
-        if question["id"] in named_here
-        or (question["id"] not in named_anywhere and wanted == first_answerable)
-    ]
-    return {**rest, "requirement_disposition": chosen}
-
-
-def covered_summary(**kwargs) -> dict:
-    """The neutral answer for the summary pass (#317): one span, already required.
-
-    Neutral in the same sense as `constant_embedding_fn`. The summary step exists
-    to decide whether the bullets already require what the opening paragraph
-    says, and for a fixture that is not about it the answer that changes nothing
-    is "yes" — the summary yields no obligation of its own and no further call is
-    made. Answering `uncovered` would instead have every unrelated test author an
-    extra obligation from a span.
-
-    A test that IS about the summary pass supplies its own spans and verdicts.
-    """
-    nearest = _supplied_enum("nearest", **kwargs)
-    return {
-        "spans": [_summary_text(**kwargs)],
-        "span_dispositions": [
-            {
-                "span_index": 0,
-                "nearest": nearest[:1],
-                "counterexample": "none",
-                "disposition": "covered",
-            }
-        ],
-    }
-
-
-def uncovered_summary(spans: list[str]) -> dict:
-    """A summary pass answer holding each named span uncovered.
-
-    For a test that wants the opening summary to yield obligations of its own.
-    Each span must appear in the summary verbatim, and each one then gets a call
-    of its own asked about that span alone — which `_one_disposition` answers
-    from the fixture's entry for the summary.
-    """
-    return {
-        "spans": list(spans),
-        "span_dispositions": [
-            {
-                "span_index": index,
-                "nearest": [],
-                "counterexample": (
-                    "a change satisfying every listed obligation without this property"
-                ),
-                "disposition": "uncovered",
-            }
-            for index in range(len(spans))
-        ],
-    }
-
-
-#: A fixture's `_SummarySpans` response meaning "the whole opening paragraph is
-#: uncovered", for a mandate whose text the fixture does not have to hand — the
-#: benchmark archetypes, whose task files are a Task paragraph and nothing else.
-#: With the covered answer such a mandate yields no obligation at all, because
-#: there are no bullets for the ordinary decomposer to answer about.
-WHOLE_SUMMARY_UNCOVERED = {"__whole_summary_uncovered__": True}
-
-
-def _summary_text(**kwargs) -> str:
-    """The summary as the call presents it, read back off the prompt.
-
-    A span must be a substring of the summary or the stage rejects the whole
-    answer, so a double cannot invent one. `summary.py::_user_prompt` puts the
-    summary last, under a `The summary:` line.
-    """
-    for message in reversed(kwargs.get("messages") or []):
-        content = message_text(message)
-        if "The summary:" in content:
-            return content.split("The summary:", 1)[1].strip()
-    return ""
 
 
 _CLAIM_LINE = re.compile(r"^\[(claim-\d+)\] line \d+, under: ")
@@ -585,13 +303,6 @@ def _completed(response: dict, **kwargs) -> dict:
                 for unit_id in _supplied_enum("unit_id", **kwargs)
             ]
         }
-    # The summary pass has its own schema, and a fixture written for the
-    # decomposer says nothing it can use. Answered here so an unrelated test does
-    # not have to know the stage exists.
-    if _schema_name(**kwargs) == "_SummarySpans" and "span_dispositions" not in response:
-        if response.get("__whole_summary_uncovered__"):
-            return uncovered_summary([_summary_text(**kwargs)])
-        return covered_summary(**kwargs)
     # Defect enumeration asks about ONE criterion per call and constrains
     # `obligation_id` to it, so a fixed fixture cannot name it. Filled from the
     # call's own enum, exactly as the recommendation branch below does — a blank
@@ -600,65 +311,6 @@ def _completed(response: dict, **kwargs) -> dict:
     if _schema_name(**kwargs) == "_Enumeration" and not response.get("obligation_id"):
         supplied = _supplied_enum("obligation_id", **kwargs)
         return {**response, "obligation_id": supplied[0] if supplied else ""}
-    if response.get("requirement_dispositions") == []:
-        supplied = _supplied_enum("requirement_id", **kwargs)
-        obligations = response.get("obligations") or []
-        # Since #204 an obligation is carried inside the disposition that
-        # derived it, so it cannot be an orphan; since #317 a call answers for
-        # one requirement, so the fixture's obligations have to be SPLIT across
-        # the calls rather than repeated in each — repeating them would multiply
-        # the set and `_unique` would rename the copies.
-        #
-        # Split by quotation: an obligation whose `source_quote` lies in the
-        # requirement this call asks about belongs to this call, which is the
-        # same rule the stage itself applies. A fixture whose quotations do not
-        # land anywhere gets its obligations on the first requirement offered, so
-        # a test that is about the obligations rather than about ownership still
-        # sees all of them.
-        listed = _registry_from_prompt(**kwargs)
-        answering = next((r for r in listed if r["answering"]), None)
-        answering_text = answering["text"] if answering else ""
-        mine = [o for o in obligations if _quotes_this_requirement(o, answering_text)]
-        # An obligation whose quotation lands in NO requirement belongs to a
-        # fixture that is about the obligations rather than about ownership. It
-        # goes to the first requirement the mandate offers, which is where it
-        # went when one call answered for the whole batch — deterministic, and
-        # the same requirement on every call, so it is emitted exactly once.
-        homeless = [
-            o
-            for o in obligations
-            if not any(_quotes_this_requirement(o, r["text"]) for r in listed)
-        ]
-        first_answerable = next((r["id"] for r in listed if r["section"] != "task"), None)
-        if answering is not None and answering["id"] == first_answerable:
-            mine = mine + [o for o in homeless if o not in mine]
-        dispositions = []
-        if supplied and mine:
-            dispositions.append(
-                {
-                    "requirement_id": supplied[0],
-                    "disposition": "yielded",
-                    "obligation_id": mine[0]["id"],
-                    "more_obligation_ids": [o["id"] for o in mine[1:]],
-                }
-            )
-            supplied = supplied[1:]
-        dispositions.extend(
-            {
-                "requirement_id": rid,
-                "disposition": "no_obligation",
-                "reason": "no obligation, deliberately (test double)",
-            }
-            for rid in supplied
-        )
-        # Only this call's obligations are offered for nesting, so an obligation
-        # another call owns is not consumed here.
-        return _one_disposition(
-            _nest_obligations(
-                {**response, "obligations": mine, "requirement_dispositions": dispositions}
-            ),
-            **kwargs,
-        )
     if response.get("mappings") == []:
         # Since #302 a candidate test the response passes over is recorded as a
         # judgment not obtained, and drives the run's unmapped obligations to
@@ -703,35 +355,19 @@ def _completed(response: dict, **kwargs) -> dict:
                 for defect_id in _supplied_enum("defect_id", **kwargs)
             ],
         }
-    return _one_disposition(_nest_obligations(response), **kwargs)
+    return response
 
 
 def client_returning(
     response: dict,
     model: str = _DEFAULT_MODEL,
     embedding_fn=None,
-    summary: dict | None = None,
 ) -> ModelClient:
-    """A client whose every call returns the same fixed response.
-
-    A `requirement_dispositions` of `[]` is completed from the requirements the
-    call supplied, so a test about obligations does not have to restate the
-    fixture's whole requirement list to stay well-formed. It is a convenience
-    for tests that are not about dispositions; a test that IS about them names
-    them explicitly and this leaves it alone.
-
-    `summary` answers the summary pass (#317), which has its own schema and can
-    take nothing from a decomposer fixture. Left unset it is `covered_summary` —
-    the opening paragraph states nothing the bullets do not — so an unrelated
-    test is unaffected by the step existing. `uncovered_summary` is the other
-    side, for a test that wants the summary to yield.
-    """
+    """A client whose every call returns the same fixed response."""
 
     def completion_fn(**kwargs):
         chosen = response
-        if _schema_name(**kwargs) == "_SummarySpans":
-            chosen = summary if summary is not None else {}
-        elif _schema_name(**kwargs) == "_UnitDecisions":
+        if _schema_name(**kwargs) == "_UnitDecisions":
             chosen = {}
         elif _schema_name(**kwargs) == "_Verdicts" and "verdicts" not in response:
             # Linking (#449 runs it wherever synthesis runs). A fixture written
@@ -936,16 +572,6 @@ _EMPTY_BY_SCHEMA = {
     # Synthesis (#437, #449): no obligations, every claim listed as uncited with
     # a reason (filled in by `synthesis_answer`).
     "_Synthesis": {"obligations": []},
-    "_Decomposition": {
-        "obligations": [],
-        "open_questions": [],
-        "requirement_dispositions": [],
-    },
-    # The summary pass (#317). Filled in by `covered_summary` from the request,
-    # because a span must be a substring of the summary the call was shown and no
-    # fixed dict can satisfy that. "Already required" is the neutral answer: the
-    # summary yields nothing of its own and no further call is made.
-    "_SummarySpans": {},
     # Every pair comes back "not the same requirement", so the de-duplication
     # pass runs its full sweep and merges nothing — a test's derived obligations
     # reach the rest of the pipeline exactly as it wrote them (#144).

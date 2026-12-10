@@ -419,95 +419,23 @@ def test_a_known_defect_survives_an_unrelated_prompt_edit(tmp_path):
 # replaced: 20 decomposition calls now, one more bullet. `test_coverage_prompt.py`
 # is the first recorded coverage test, over archetype 01 (`receipt.py`).
 #
+# **#466 removed the per-requirement path and shrank the corpus to 15.** The 20
+# `_Decomposition` and 2 `_SummarySpans` recordings went with the code that
+# issued them, and the one `_Verdicts` (linking) recording went with
+# `test_linking_prompt.py`, whose input came from that decomposition; linking
+# has no recorded test until one is recorded over synthesized obligations. The
+# `_Coverage` recording was re-recorded, because its obligations had been typed
+# `invariant`, one of the ten types DR-437 removed, and the type is in the
+# request.
+#
 # Grouped by response schema and model, and generated from what was recorded
 # rather than hand-listed — the ids are request hashes, so they are not
 # authorable by hand and carry no meaning beyond identity.
 _APPROVED_TRANSCRIPTS = {
     # _Coverage, anthropic/claude-sonnet-5-5 — 1 recording(s)
-    "86fb25946a04e858fcbcec297e1d5a254f7ab3fbbe892b8a2d5a9dabb08eadc8.json": (
+    "ab04debdedb19a6a075b1f4a2dfb0b56950ea5f7f624d7841d56d615ffa91f5f.json": (
         "receipt.py",
         "format_line",
-    ),
-    # _Decomposition, anthropic/claude-sonnet-5-5 — 20 recording(s)
-    "01a15cd47f36d13ff35c18d8e0ed27f150766c004e8540a2873116b37819e2cd.json": (
-        "invoice",
-        "CSV",
-    ),
-    "0dac950070fc3d1c59ff07c9018b6489436888b75ae2e52655e7b58677e73736.json": (
-        "invoice",
-        "CSV",
-    ),
-    "29856209d98001391cc37c5dd2e14ff44cef5465c897f379a193de73318061e1.json": (
-        "invoice",
-        "CSV",
-    ),
-    "3389ee6adf34770109d86e5cfafa8bc4c18b113395e595d7a50b941c34298f10.json": (
-        "invoice",
-        "CSV",
-    ),
-    "37d20b5858bee95620079b099a0893d86e80dcab8ca211b2e372146586e6d40f.json": (
-        "invoice",
-        "CSV",
-    ),
-    "405fac488a6033575cd62ec510baba3ba6a87ad1335ecac15a04a296a2772c5b.json": (
-        "invoice",
-        "CSV",
-    ),
-    "59f64c56af7e03fde16bbc6c628d2113af937aac2903d752fb00a560d452ba0a.json": (
-        "invoice",
-        "CSV",
-    ),
-    "5a8fcc7734146dc3dda4567620343b993f2c14560773b0c3100882f0bdcfebd8.json": (
-        "invoice",
-        "CSV",
-    ),
-    "5d38efec3a13aa25c8e9261f0ab9e5adf10857ca863c17205c81808011e334cf.json": (
-        "invoice",
-        "CSV",
-    ),
-    "685ebea8e17d25e8b5d7283381e2be88bf3c84867444f52e439f501945d7c999.json": (
-        "invoice",
-        "CSV",
-    ),
-    "6bde133df6b80cd87ddc2d8505d60ca3f6227bc04dfa793404ed3a54bb08c8bc.json": (
-        "invoice",
-        "CSV",
-    ),
-    "81f0c55d7ec60c025a723effa736bee33c2eeadcca2d285d5d71754d076dedeb.json": (
-        "invoice",
-        "CSV",
-    ),
-    "83133947905ec9a6c1ee988a6243781a9cde7762716b4abb80aad0b2ff48c2e0.json": (
-        "invoice",
-        "CSV",
-    ),
-    "8cdbd4b31a07faca0a4ffeb221957ff11ca6779c0217bc3a1e79224a47a56a14.json": (
-        "invoice",
-        "CSV",
-    ),
-    "d0837638cce2686df90558a453c9f20b863de29b60ef61b44e2d844fdcb9e45b.json": (
-        "invoice",
-        "CSV",
-    ),
-    "d2de3d541b38e8158637822db06ebb688d64a75106b2f6c80a1089123b9b7e9a.json": (
-        "invoice",
-        "CSV",
-    ),
-    "e4b30df40934870c54b5154b5690d1745602ef14c2f0217c1dca71d432a13725.json": (
-        "invoice",
-        "CSV",
-    ),
-    "f0690d5f56d25b8085f8b9ecea0005017e6550621a1958ba1cfd2bc5742609ce.json": (
-        "invoice",
-        "CSV",
-    ),
-    "f16d2ea5e209a8b5ae71bb7d4c74a981325d83bed0f99f57aae2af15c33ba138.json": (
-        "invoice",
-        "CSV",
-    ),
-    "f91bd26bb105e9c06ca3d819cb55673e68ef083e0a1e2ea2090bf0a75fa3bc06.json": (
-        "invoice",
-        "CSV",
     ),
     # _DispositionJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
     "e601a647baf1a5f1e0f06f0123daa9d21befb9cacca0781c80905feeec5087d0.json": (
@@ -531,20 +459,6 @@ _APPROVED_TRANSCRIPTS = {
     "f849fc68649871fe2ad953733b0355379f13ab0ae4928e181878d3973363000a.json": (
         "orders.py",
         "ship_order",
-    ),
-    # _SummarySpans, anthropic/claude-sonnet-5-5 — 2 recording(s)
-    "0684a26bd5748a3e1537aeeb9f1018c9a3f47cb196403b95ac5d41080aef7842.json": (
-        "invoice",
-        "CSV",
-    ),
-    "34f2ad5850c880e9b84b4067200abf77e74d79bec6f997934e2be6ed6bd21938.json": (
-        "invoice",
-        "CSV",
-    ),
-    # _Verdicts, anthropic/claude-sonnet-5-5 — 1 recording(s)
-    "b78224190677622930b87ad28b405f4bf770997c42f5fb20ac7d2ee7d1f30753.json": (
-        "invoice",
-        "CSV",
     ),
     # _UnitDecisions, anthropic/claude-sonnet-5-5 — 2 recording(s) (#436).
     # `tests/fixtures/claims/today-then-change.md`.
@@ -666,9 +580,7 @@ def test_only_the_designated_capability_uses_recorded_responses():
         "prompts/test_claims_prompt.py",
         "prompts/test_corpus_mechanism.py",
         "prompts/test_coverage_prompt.py",
-        "prompts/test_decomposition_prompt.py",
         "prompts/test_disposition_prompt.py",
-        "prompts/test_linking_prompt.py",
         "prompts/test_synthesis_prompt.py",
     }, f"recorded responses spread beyond the designated capability: {sorted(users)}"
 

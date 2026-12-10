@@ -31,7 +31,7 @@ def _obligation(obligation_id: str) -> Obligation:
     return Obligation(
         id=obligation_id,
         description=f"{obligation_id} obligation",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",

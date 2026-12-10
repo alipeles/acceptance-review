@@ -40,7 +40,6 @@ from tests.support import (
     _completed,
     _fake_response,
     constant_embedding_fn,
-    covered_summary,
 )
 
 # Obligations the permissive decomposer adds on top of a faithful set, standing
@@ -138,33 +137,16 @@ def decomposer(labels: GroundTruthLabels, *, behaviour: str) -> ModelClient:
     """A decomposer whose output is decided by `behaviour`, not by the task."""
     build = _BEHAVIOURS[behaviour]
 
-    # Derivation is partitioned by requirement (#204), so a task file of any
-    # size draws several calls. The label-seeded payload models the decomposer's
-    # WHOLE output, so it is emitted on the first call only — a real partitioned
-    # decomposer emits each obligation and question in exactly one batch, and
-    # repeating the set per batch would multiply it, with `_unique` renaming the
-    # copies (`report-format`, `report-format-2`, ...). The union across calls is
-    # what these cases score, and it is the ground truth exactly once.
+    # The label-seeded payload models synthesis's WHOLE output, answered on the
+    # one synthesis call: each obligation cites the first claim, which is what
+    # `synthesis_answer` does with an obligation whose quotation lands nowhere.
+    #
+    # Which claim an obligation cites is not what these cases score. They score
+    # the obligation ids, descriptions and types, and the questions raised.
     def completion_fn(**kwargs):
         name = kwargs["response_format"]["json_schema"]["name"]
-        if name in ("_Decomposition", "_Synthesis"):
-            # Handed over with `requirement_dispositions` left empty, so the
-            # shared adapter splits the label-seeded set across the per-requirement
-            # calls (#317). Seeded from a case's LABELS, which name obligations and
-            # questions but no requirement ids — those come from the parse a double
-            # bypasses — so no obligation's quotation lands in any requirement and
-            # the whole set goes to the first requirement the mandate offers, once.
-            #
-            # Ownership is not what these cases score. They score the obligation
-            # ids, descriptions and types, and the questions raised — all untouched
-            # by which requirement carries them.
-            response = {**build(labels), "requirement_dispositions": []}
-            return _fake_response(json.dumps(_completed(response, **kwargs)))
-        if name == "_SummarySpans":
-            # The summary step (#317) answers "already required", so the opening
-            # paragraph yields nothing and issues no further call — keeping the
-            # scored set exactly the labels.
-            return _fake_response(json.dumps(covered_summary(**kwargs)))
+        if name == "_Synthesis":
+            return _fake_response(json.dumps(_completed(build(labels), **kwargs)))
         return _fake_response(json.dumps(_completed(_EMPTY_BY_SCHEMA[name], **kwargs)))
 
     return ModelClient(

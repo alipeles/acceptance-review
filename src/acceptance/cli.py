@@ -58,14 +58,17 @@ from acceptance.report import render_report
 from acceptance.requirement.claims import build_claims
 from acceptance.requirement.ledger import LedgerEntry, LedgerStore, MergeDecision, new_run_id
 from acceptance.requirement.linking import link_synthesized_obligations
-from acceptance.requirement.obligations import (
-    Decomposition,
-    Obligation,
-)
 from acceptance.requirement.synthesis import synthesize
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.rerun import find_prior_review, task_digest
-from acceptance.review_state import ChangeSet, ClaimSet, OpenQuestion, Review, UncitedClaim
+from acceptance.review_state import (
+    ChangeSet,
+    ClaimSet,
+    Obligation,
+    OpenQuestion,
+    Review,
+    UncitedClaim,
+)
 from acceptance.review_store import ReviewStore
 from acceptance.run_record import (
     DECOMPOSE_RESULT_FILE,
@@ -681,146 +684,6 @@ def render_synthesis(result: DecomposeResult) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def render_decomposition(result: Decomposition) -> str:
-    """Render the decomposition requirement-major — as the mapping it is.
-
-    Organised by requirement rather than by obligation because that is the
-    question a reader has at Gate 1: *did my mandate survive?* An
-    obligation-major list answers "what did the tool produce", which a reader can
-    only turn into the first question by reconciling it against the task file by
-    hand — which is exactly the manual step #202 exists to remove.
-
-    Every requirement appears, including the ones that produced nothing.
-
-    The per-requirement path's renderer. Nothing in the CLI calls it since #449
-    (`render_synthesis` replaced it); removed with that path.
-    """
-    requirement_map = result.requirement_map
-    obligations = {o.id: o for o in result.obligations}
-    questions = {q.id: q for q in result.open_questions}
-
-    total = len(requirement_map.requirements)
-    if not total:
-        return _render_flat(result)
-
-    lines = [_summary(requirement_map, total), ""]
-
-    for requirement in requirement_map.requirements:
-        entry = requirement_map.disposition_for(requirement.id)
-        lines.extend(
-            _requirement_block(requirement, entry, obligations, questions, requirement_map)
-        )
-        lines.append("")
-
-    lines.extend(_orphan_obligations(result, requirement_map))
-    lines.extend(_unraised_questions(result, requirement_map))
-    lines.extend(_unread_source(requirement_map))
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _unread_source(requirement_map) -> list[str]:
-    """Task-file text that became no requirement, so the model never saw it.
-
-    Loud, because this is the one failure on this page the reader cannot fix by
-    arguing with the tool: text that was never parsed produced no obligation, no
-    disposition, and no question, and nothing else in the output would hint that
-    it exists. It is also the reader's own fix — usually a section the format
-    does not recognise.
-    """
-    unread = requirement_map.unread_source
-    if not unread:
-        return []
-    lines = [
-        f"!! NOT READ AS ANY REQUIREMENT: {len(unread)} block(s) of the task file",
-        "   These were parsed but matched no §7.1 section, so the decomposer",
-        "   never saw them. Move them under a recognised heading if they state",
-        "   a requirement.",
-    ]
-    for span in unread:
-        lines.extend(_wrap(_flatten(span.text), indent="     - ", hang="       "))
-    lines.append("")
-    return lines
-
-
-def _summary(requirement_map, total: int) -> str:
-    """The header counts, with the three ways of yielding no obligation kept
-    apart.
-
-    A single "yielding none" figure reads as a defect count, and only one of its
-    three components is one. A requirement the decomposer deliberately declined
-    with a reason (a bare section marker) and one it raised a question about are
-    both correct outcomes; a requirement it never accounted for is the recall
-    failure this whole stage exists to surface. Collapsing them would put the
-    defect back behind a number that looks the same either way — a smaller
-    version of the flat list's own problem.
-
-    There is no "unaccounted for" count. It used to be printed even when zero,
-    as the assurance a reader wants — but the assurance is now structural: a
-    response that leaves a requirement unaccounted for does not parse, so a
-    rendered map cannot contain one (M1.2.r2). A line reporting zero every time
-    is noise that reads as a check being performed.
-    """
-    declined = questioned = 0
-    for entry in requirement_map.dispositions:
-        if entry.obligation_ids:
-            continue
-        if entry.open_question_ids:
-            questioned += 1
-        else:
-            declined += 1
-
-    parts = [f"Requirements: {total}", f"with obligations: {total - declined - questioned}"]
-    if questioned:
-        parts.append(f"raised a question: {questioned}")
-    if declined:
-        parts.append(f"deliberately none: {declined}")
-    return "   ".join(parts)
-
-
-def _requirement_block(
-    requirement, entry, obligations: dict, questions: dict, requirement_map
-) -> list[str]:
-    """One requirement and everything it produced."""
-    lines = _wrap(f"[{requirement.id}] {_flatten(requirement.text)}", indent="", hang="    ")
-
-    if entry is None:  # defensive: the map always disposes every requirement
-        lines.append("    (no disposition recorded)")
-        return lines
-
-    for obligation_id in entry.obligation_ids:
-        obligation = obligations.get(obligation_id)
-        if obligation is None:
-            lines.append(f"    -> {obligation_id}  (obligation not found)")
-            continue
-        # Naming the other requirements an obligation serves is what makes the
-        # relation legible as many-to-many rather than looking like the same
-        # obligation duplicated under several headings (DR-202 decision 2).
-        shared = [
-            other
-            for other in requirement_map.requirements_for_obligation(obligation_id)
-            if other != requirement.id
-        ]
-        also = f"   (also serves {', '.join(shared)})" if shared else ""
-        lines.append(f"    -> {obligation_id}  {_obligation_bracket(obligation)}{also}")
-        lines.extend(_wrap(obligation.description, indent="       ", hang="       "))
-        lines.extend(_required_evidence_reason(obligation, indent="       "))
-
-    for question_id in entry.open_question_ids:
-        question = questions.get(question_id)
-        text = question.question if question is not None else question_id
-        lines.append(f"    ?  {question_id}")
-        lines.extend(_wrap(text, indent="       ", hang="       "))
-
-    if not entry.obligation_ids and not entry.open_question_ids:
-        # A deliberate decline is a correct outcome and reads as one. The
-        # failure case it used to be distinguished from no longer reaches here.
-        lines.append("    -- no obligation, deliberately")
-        if entry.reason:
-            lines.extend(_wrap(entry.reason, indent="       ", hang="       "))
-
-    return lines
-
-
 def _obligation_bracket(obligation) -> str:
     """`[type/derivation, required_evidence]`, plus a mark for a scope exclusion.
 
@@ -829,81 +692,13 @@ def _obligation_bracket(obligation) -> str:
     later stage questions — so Gate 1 is where a reader has to see it (#276).
     `satisfied_by_absence` is independent of it and marked separately.
     """
-    # A synthesized obligation the claims plainly entail is still `stated` (#437,
-    # design §5 step 3), so it is marked "entailed", never "inferred".
-    if obligation.explicit:
-        flag = "explicit"
-    else:
-        flag = "entailed" if obligation.type.synthesized else "inferred"
+    # An obligation the claims plainly entail is still `stated` (#437, design §5
+    # step 3), so it is marked "entailed", never "inferred".
+    flag = "explicit" if obligation.explicit else "entailed"
     parts = [f"{obligation.type.value}/{flag}", obligation.required_evidence.value]
     if obligation.satisfied_by_absence:
         parts.append("satisfied by absence")
     return f"[{', '.join(parts)}]"
-
-
-def _required_evidence_reason(obligation, indent: str) -> list[str]:
-    """The stated reason for narrowing from `code_and_tests` — the one sentence a
-    reader who thinks the other kind of evidence IS owed can argue with."""
-    reason = obligation.required_evidence_reason.strip()
-    if not reason:
-        return []
-    return _wrap(f"why {obligation.required_evidence.value}: {reason}", indent=indent, hang=indent)
-
-
-def _orphan_obligations(result: Decomposition, requirement_map) -> list[str]:
-    """Obligations no requirement claims.
-
-    Rendered rather than dropped: an obligation traceable to no requirement is
-    either an invention or a mapping failure, and both are findings. Silently
-    omitting it would reintroduce, on the other axis, the exact invisibility
-    this command was restructured to remove.
-    """
-    orphans = [
-        o for o in result.obligations if not requirement_map.requirements_for_obligation(o.id)
-    ]
-    if not orphans:
-        return []
-    lines = ["Obligations mapped to no requirement:"]
-    for obligation in orphans:
-        lines.append(f"  ! {obligation.id}  {_obligation_bracket(obligation)}")
-        lines.extend(_wrap(obligation.description, indent="     ", hang="     "))
-        lines.extend(_required_evidence_reason(obligation, indent="     "))
-    lines.append("")
-    return lines
-
-
-def _unraised_questions(result: Decomposition, requirement_map) -> list[str]:
-    """Open questions no requirement's disposition accounts for."""
-    claimed = {qid for entry in requirement_map.dispositions for qid in entry.open_question_ids}
-    loose = [q for q in result.open_questions if q.id not in claimed]
-    if not loose:
-        return []
-    lines = ["Open questions not tied to a requirement:"]
-    for question in loose:
-        lines.append(f"  ? {question.id}")
-        lines.extend(_wrap(question.question, indent="     ", hang="     "))
-    lines.append("")
-    return lines
-
-
-def _render_flat(result: Decomposition) -> str:
-    """Fallback for a task file with no parseable §7.1 requirements — there is
-    no mapping to show, so the obligations are all there is to say."""
-    lines = ["Obligations:"]
-    if result.obligations:
-        for o in result.obligations:
-            lines.append(f"  {_obligation_bracket(o)} {o.id}: {o.description}")
-            lines.extend(_required_evidence_reason(o, indent="    "))
-    else:
-        lines.append("  (none)")
-    lines.append("")
-    lines.append("Open questions:")
-    if result.open_questions:
-        for q in result.open_questions:
-            lines.append(f"  ? {q.id}: {q.question}")
-    else:
-        lines.append("  (none)")
-    return "\n".join(lines)
 
 
 def _flatten(text: str) -> str:
@@ -1169,14 +964,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     # Distinct from `--since`, and the two answer different questions. `--since`
     # names a stored REVIEW to build judgements on, selected over git ancestry.
-    # `--continue` names a decompose RUN to carry the obligation set from. A
-    # review can want either, both, or neither.
+    # `--continue` names a RUN whose recorded judgements to reuse. A review can
+    # want either, both, or neither. It carried each requirement's obligations
+    # until the per-requirement path was removed (#466); #443 rebuilds carry over
+    # claims.
     check.add_argument(
         "--continue",
         dest="continue_from",
         default=None,
         metavar="RUN_ID",
-        help="Run id to continue: carry forward each requirement whose text is unchanged.",
+        help=(
+            "Run id to continue: reuse its merge decisions, defect sets and pair "
+            "verdicts where they still apply. Obligations are not carried; they are "
+            "synthesized afresh."
+        ),
     )
     # The execution tier (M8.4) has no flag. Whether running the project's tests
     # is worth doing is the review's own decision — `decide_execution` — and it
@@ -1214,7 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
     dec.add_argument(
         "--json",
         action="store_true",
-        help="Emit the structured Decomposition as JSON.",
+        help="Emit the structured decompose result as JSON.",
     )
     # Naming the prior run is the ONLY way to continue one. There is deliberately
     # no bare `--continue` meaning "the last run here": that is implicit lineage
@@ -1226,7 +1027,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="continue_from",
         default=None,
         metavar="RUN_ID",
-        help="Run id to continue: carry forward each requirement whose text is unchanged.",
+        help=(
+            "Run id to continue: reuse its merge decisions where they still apply. "
+            "Obligations are not carried; they are synthesized afresh."
+        ),
     )
 
     diff = subparsers.add_parser(

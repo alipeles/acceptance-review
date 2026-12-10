@@ -68,17 +68,17 @@ from pathlib import Path
 from typing import Literal
 
 import draw
-from pydantic import create_model
-
-from acceptance.config import RunConfig
-from acceptance.llm import Mode, StrictResponseModel, request_key
-from acceptance.request_blocks import Block, BlockKind, assemble
 from acceptance.requirement.obligations import (
     _SYSTEM_PROMPT,
     _DecomposedObligation,
     _Decomposition,
     _user_prompt,
 )
+from pydantic import create_model
+
+from acceptance.config import RunConfig
+from acceptance.llm import Mode, StrictResponseModel, request_key
+from acceptance.request_blocks import Block, BlockKind, assemble
 from acceptance.requirement.registry import build_registry
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import RequirementRef, RequirementSection

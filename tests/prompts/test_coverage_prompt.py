@@ -58,7 +58,7 @@ def _boundary(obligation_id: str, bullet: str, description: str) -> Obligation:
     return Obligation(
         id=obligation_id,
         description=description,
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="normal",
         explicit=True,
         observable_behavior=f"work on {bullet.rstrip('.').lower()} appearing in the diff",

@@ -34,18 +34,9 @@ from acceptance.requirement.linking import (
     _Verdicts,
     cosine_distance,
     embedding_text,
-    link_duplicate_obligations,
+    link_synthesized_obligations,
 )
-from acceptance.requirement.obligations import Decomposition
-from acceptance.review_state import (
-    Disposition,
-    Obligation,
-    ObligationType,
-    RequirementDisposition,
-    RequirementMap,
-    RequirementRef,
-    RequirementSection,
-)
+from acceptance.review_state import Obligation, ObligationType
 from acceptance.source_ref import TextSpan
 from tests.support import constant_embedding_fn, embedding_fn_for
 
@@ -61,7 +52,9 @@ def _vector_for_distance(distance: float) -> list[float]:
     return _at(math.acos(1.0 - distance))
 
 
-def _obligation(obligation_id: str, description: str, typ=ObligationType.FUNCTIONAL) -> Obligation:
+def _obligation(
+    obligation_id: str, description: str, typ=ObligationType.REQUESTED_BEHAVIOR
+) -> Obligation:
     return Obligation(
         id=obligation_id,
         description=description,
@@ -73,28 +66,8 @@ def _obligation(obligation_id: str, description: str, typ=ObligationType.FUNCTIO
     )
 
 
-def _decomposition(*obligations: Obligation) -> Decomposition:
-    requirements = [
-        RequirementRef(
-            id=f"constraint-{index:02d}",
-            section=RequirementSection.CONSTRAINT,
-            ordinal=index,
-            span=TextSpan(text=obligation.description, start=0, end=len(obligation.description)),
-        )
-        for index, obligation in enumerate(obligations)
-    ]
-    dispositions = [
-        RequirementDisposition(
-            requirement_id=f"constraint-{index:02d}",
-            disposition=Disposition.YIELDED,
-            obligation_ids=[obligation.id],
-        )
-        for index, obligation in enumerate(obligations)
-    ]
-    return Decomposition(
-        obligations=list(obligations),
-        requirement_map=RequirementMap(requirements=requirements, dispositions=dispositions),
-    )
+def _decomposition(*obligations: Obligation) -> list[Obligation]:
+    return list(obligations)
 
 
 def _client_recording_pairs(vectors_by_text, asked: list[str], embedding_fn=None):
@@ -167,7 +140,7 @@ def test_a_pair_beyond_the_threshold_is_never_sent_to_the_model():
     asked: list[str] = []
     client = _client_recording_pairs(vectors, asked)
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     pair_ids = {p: (a, b) for p, a, b in _pairs(["origin", "near", "far"])}
     asked_pairs = {frozenset(pair_ids[p]) for p in asked}
@@ -180,7 +153,7 @@ def test_a_pair_within_the_threshold_is_sent_to_the_model():
     asked: list[str] = []
     client = _client_recording_pairs(vectors, asked)
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     pair_ids = {p: (a, b) for p, a, b in _pairs(["origin", "near", "far"])}
     asked_pairs = {frozenset(pair_ids[p]) for p in asked}
@@ -195,7 +168,7 @@ def test_the_number_of_pairs_excluded_by_distance_reaches_review_state():
     decomposition, vectors = _near_and_far()
     client = _client_recording_pairs(vectors, [])
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     prefilter = provenance_for(client).link_prefilter
     assert prefilter is not None
@@ -209,7 +182,7 @@ def test_the_threshold_in_force_reaches_review_state():
     decomposition, vectors = _near_and_far()
     client = _client_recording_pairs(vectors, [])
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.17)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.17)
 
     prefilter = provenance_for(client).link_prefilter
     assert prefilter is not None
@@ -225,7 +198,7 @@ def test_a_filter_that_excluded_nothing_still_reports_a_record():
     decomposition, vectors = _near_and_far()
     client = _client_recording_pairs(vectors, [])
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=2.0)
+    link_synthesized_obligations(decomposition, client, distance_threshold=2.0)
 
     prefilter = provenance_for(client).link_prefilter
     assert prefilter is not None
@@ -237,7 +210,7 @@ def test_no_prefilter_reports_none_rather_than_a_zero_record():
     decomposition, vectors = _near_and_far()
     client = _client_recording_pairs(vectors, [])
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=None)
+    link_synthesized_obligations(decomposition, client, distance_threshold=None)
 
     assert provenance_for(client).link_prefilter is None
 
@@ -250,8 +223,10 @@ def test_a_pair_excluded_for_stating_a_different_kind_of_demand_stays_excluded()
 
     Placed at distance 0 so the prefilter would admit it on distance alone —
     the exclusion here can only come from the type gate."""
-    behaviour = _obligation("behaviour", "the thing happens", ObligationType.FUNCTIONAL)
-    demand = _obligation("demand", "a test asserts the thing happens", ObligationType.TEST_DEMAND)
+    behaviour = _obligation("behaviour", "the thing happens", ObligationType.REQUESTED_BEHAVIOR)
+    demand = _obligation(
+        "demand", "a test asserts the thing happens", ObligationType.TEST_DELIVERABLE
+    )
     vectors = {embedding_text(behaviour): _at(0.0), embedding_text(demand): _at(0.0)}
     decomposition = _decomposition(behaviour, demand)
 
@@ -259,7 +234,7 @@ def test_a_pair_excluded_for_stating_a_different_kind_of_demand_stays_excluded()
 
     asked: list[str] = []
     client = _client_recording_pairs(vectors, asked)
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     assert asked == []
 
@@ -269,9 +244,9 @@ def test_pairs_excluded_counts_only_the_distance_exclusions():
     "excluded by DISTANCE" rather than "excluded by either rule" — two numbers
     that would otherwise be silently conflated."""
 
-    behaviour = _obligation("behaviour", "the thing happens", ObligationType.FUNCTIONAL)
-    demand = _obligation("demand", "a test asserts it", ObligationType.TEST_DEMAND)
-    far = _obligation("far", "something else entirely", ObligationType.FUNCTIONAL)
+    behaviour = _obligation("behaviour", "the thing happens", ObligationType.REQUESTED_BEHAVIOR)
+    demand = _obligation("demand", "a test asserts it", ObligationType.TEST_DELIVERABLE)
+    far = _obligation("far", "something else entirely", ObligationType.REQUESTED_BEHAVIOR)
     vectors = {
         embedding_text(behaviour): _at(0.0),
         embedding_text(demand): _at(0.0),
@@ -279,7 +254,7 @@ def test_pairs_excluded_counts_only_the_distance_exclusions():
     }
     client = _client_recording_pairs(vectors, [])
 
-    link_duplicate_obligations(
+    link_synthesized_obligations(
         _decomposition(behaviour, demand, far), client, distance_threshold=0.10
     )
 
@@ -332,7 +307,7 @@ def test_the_linking_call_actually_carries_the_prefilter_controls():
     decomposition, vectors = _near_and_far()
     client = _client_recording_pairs(vectors, [])
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     recorded = [
         json.loads(path.read_text())["request"] for path in client.store.root.glob("*.json")
@@ -351,7 +326,7 @@ def test_two_runs_over_the_same_obligation_set_choose_the_same_pairs():
 
     def chosen():
         asked: list[str] = []
-        link_duplicate_obligations(
+        link_synthesized_obligations(
             decomposition, _client_recording_pairs(vectors, asked), distance_threshold=0.10
         )
         return asked
@@ -495,7 +470,7 @@ def test_a_pair_exactly_at_the_threshold_is_asked_about():
 
     asked: list[str] = []
     client = _client_recording_pairs(vectors, asked)
-    link_duplicate_obligations(_decomposition(origin, edge), client, distance_threshold=exact)
+    link_synthesized_obligations(_decomposition(origin, edge), client, distance_threshold=exact)
 
     assert asked, "a pair exactly at the threshold was dropped; the comparison is < not <="
     assert provenance_for(client).link_prefilter.pairs_excluded == 0
@@ -514,7 +489,7 @@ def test_a_pair_just_beyond_the_threshold_is_not_asked_about():
 
     asked: list[str] = []
     client = _client_recording_pairs(vectors, asked)
-    link_duplicate_obligations(
+    link_synthesized_obligations(
         _decomposition(origin, edge), client, distance_threshold=math.nextafter(exact, 0.0)
     )
 
@@ -539,10 +514,10 @@ def test_the_linking_path_embeds_every_obligation_exactly_once():
 
     client = _client_recording_pairs(vectors, [], embedding_fn=recording_embedding_fn)
 
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     assert len(embedded) == 1, "one call for the whole set, not one per obligation"
-    assert embedded[0] == [embedding_text(o) for o in decomposition.obligations]
+    assert embedded[0] == [embedding_text(o) for o in decomposition]
 
 
 def test_changing_the_threshold_changes_which_pairs_are_sent():
@@ -553,7 +528,7 @@ def test_changing_the_threshold_changes_which_pairs_are_sent():
 
     def asked_at(threshold):
         asked: list[str] = []
-        link_duplicate_obligations(
+        link_synthesized_obligations(
             decomposition, _client_recording_pairs(vectors, asked), distance_threshold=threshold
         )
         return set(asked)
@@ -571,7 +546,7 @@ def test_the_default_run_filters_at_the_documented_default():
     asked: list[str] = []
     client = _client_recording_pairs(vectors, asked)
 
-    link_duplicate_obligations(
+    link_synthesized_obligations(
         decomposition, client, distance_threshold=RunConfig().link_distance_threshold
     )
 
@@ -590,7 +565,7 @@ def test_both_records_survive_a_round_trip_through_the_persisted_review():
 
     decomposition, vectors = _near_and_far()
     client = _client_recording_pairs(vectors, [])
-    link_duplicate_obligations(decomposition, client, distance_threshold=0.10)
+    link_synthesized_obligations(decomposition, client, distance_threshold=0.10)
 
     review = Review(mode="local", reviewed_revision="deadbeef", provenance=provenance_for(client))
     store = ReviewStore(tempfile.mkdtemp())

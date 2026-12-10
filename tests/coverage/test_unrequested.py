@@ -38,12 +38,14 @@ def test_archetype_8_public_interface_change_is_flagged(tmp_path):
     # unrelated behavior. checkout's signature change is unrequested.
     obligations = [
         _obligation(
-            "apply-discount", "Add apply_discount(total, percent)", ObligationType.FUNCTIONAL
+            "apply-discount",
+            "Add apply_discount(total, percent)",
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
         _obligation(
             "leave-existing",
             "Preserve the existing checkout behavior",
-            ObligationType.COMPATIBILITY,
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
     ]
     response = {
@@ -68,7 +70,7 @@ def test_archetype_8_public_interface_change_is_flagged(tmp_path):
 
 def test_nothing_flagged_when_all_changes_are_requested(tmp_path):
     change_set = _archetype_change_set("01-missed-obligation", tmp_path)
-    obligations = [_obligation("x", "obligation", ObligationType.FUNCTIONAL)]
+    obligations = [_obligation("x", "obligation", ObligationType.REQUESTED_BEHAVIOR)]
 
     changes = detect_unrequested_changes(
         obligations, change_set, _client_returning({"unrequested_changes": []})
@@ -80,7 +82,7 @@ def test_unknown_hunk_labels_are_dropped(tmp_path):
     # A finding with no resolvable location is noise a human can't act on
     # (#121) -- dropped entirely, not surfaced with an empty diff_refs.
     change_set = _archetype_change_set("08-unrequested-change", tmp_path)
-    obligations = [_obligation("x", "obligation", ObligationType.FUNCTIONAL)]
+    obligations = [_obligation("x", "obligation", ObligationType.REQUESTED_BEHAVIOR)]
     response = {
         "unrequested_changes": [
             {
@@ -102,7 +104,7 @@ def test_change_the_model_judges_requested_is_not_emitted(tmp_path):
     # dogfooding (rationale concluding "not unrequested" but still reported).
     change_set = _archetype_change_set("08-unrequested-change", tmp_path)
     cart = _source_file(change_set, "cart.py")
-    obligations = [_obligation("x", "obligation", ObligationType.FUNCTIONAL)]
+    obligations = [_obligation("x", "obligation", ObligationType.REQUESTED_BEHAVIOR)]
     response = {
         "unrequested_changes": [
             {
@@ -120,7 +122,9 @@ def test_change_the_model_judges_requested_is_not_emitted(tmp_path):
 def test_unrequested_change_round_trips_through_persistence(tmp_path):
     change_set = _archetype_change_set("08-unrequested-change", tmp_path)
     cart = _source_file(change_set, "cart.py")
-    obligations = [_obligation("apply-discount", "Add apply_discount", ObligationType.FUNCTIONAL)]
+    obligations = [
+        _obligation("apply-discount", "Add apply_discount", ObligationType.REQUESTED_BEHAVIOR)
+    ]
     response = {
         "unrequested_changes": [
             {

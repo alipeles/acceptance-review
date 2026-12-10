@@ -26,7 +26,6 @@ from acceptance.review_state import (
     UnobtainedRecommendation,
 )
 from acceptance.review_store import ReviewStore
-from tests.support import WHOLE_SUMMARY_UNCOVERED
 
 TASK = "# Task\nRound half to even.\n"
 
@@ -44,7 +43,7 @@ def _obligation(
     return Obligation(
         id=obligation_id,
         description=description or f"obligation {obligation_id}",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",
@@ -353,7 +352,6 @@ _HEAD_JUDGMENTS = {
     # Archetype 9's task file is a Task paragraph and nothing else, so every
     # obligation comes from the summary step (#317): with the covered answer
     # there is no bullet for the ordinary decomposer to answer about.
-    "_SummarySpans": WHOLE_SUMMARY_UNCOVERED,
     # One way to fail per criterion, and a verdict per pair. The steering that
     # used to run through `_Mappings` (which tests bear on which criterion) and
     # `_Discrimination` (would they catch this defect) runs through these two

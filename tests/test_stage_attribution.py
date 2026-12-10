@@ -16,11 +16,12 @@ that never records it.
 (CLAUDE.md, repo layout), and its spend must not land in a review's footer.
 
 That exclusion had a hole, found at #313's Gate 1. `requirement/carry.py`
-imports `align_obligations` from the benchmark harness, so its model call was
+imported `align_obligations` from the benchmark harness, so its model call was
 made *by* a review and *from* a module the scan skips, and landed in the
 `unknown` bucket on every continued run whose requirement text moved. The scan
-below now follows imports out of `benchmark/` as well, and a wiring test drives
-the carry path itself.
+below follows imports out of `benchmark/` as well. `requirement/carry.py` left
+with the per-requirement path (#466), so no review module crosses into
+`benchmark/` today, and the scan stays as the tripwire for the next one.
 """
 
 from __future__ import annotations
@@ -91,7 +92,7 @@ def test_the_scan_finds_the_call_sites_it_is_meant_to_police():
     assert len(located) >= 8, f"scan found only {len(located)} modules with model calls: {located}"
     # A representative site from each end of the pipeline, named so that a move
     # is a visible test edit rather than a silent loss of coverage.
-    assert "requirement/obligations.py" in located
+    assert "requirement/claims.py" in located
     assert "coverage/declaration_comparison.py" in located
 
 
@@ -127,12 +128,13 @@ def _benchmark_imports(path: Path) -> set[str]:
     return names
 
 
-def test_the_import_scan_still_finds_the_one_crossing_it_polices():
-    """Guards the test below from passing vacuously, as its sibling does.
+def test_no_review_module_crosses_into_benchmark_today():
+    """Pins the set of crossings, so a new one is a visible test edit.
 
-    If `align_obligations` moves into the pipeline the crossing disappears and
-    this fails — which is the right outcome, and a visible test edit rather than
-    a scan that quietly polices nothing.
+    The only crossing, `requirement/carry.py` calling `align_obligations`, was
+    removed with the per-requirement path (#466). A module that starts importing
+    from `benchmark/` fails here, and the test below then checks it names a
+    stage.
     """
     crossings = {
         str(path.relative_to(_SRC)): sorted(_benchmark_imports(path))
@@ -140,7 +142,7 @@ def test_the_import_scan_still_finds_the_one_crossing_it_polices():
         if _benchmark_imports(path)
     }
 
-    assert crossings == {"requirement/carry.py": ["align_obligations"]}, (
+    assert crossings == {}, (
         f"the set of review-pipeline modules reaching into benchmark/ changed: {crossings}"
     )
 

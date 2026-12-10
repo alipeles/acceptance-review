@@ -17,18 +17,13 @@ from acceptance.requirement.linking import (
     _pairs,
     _PairVerdict,
     _Verdicts,
-    link_duplicate_obligations,
+    link_synthesized_obligations,
 )
-from acceptance.requirement.obligations import Decomposition
 from acceptance.review_state import (
-    Disposition,
     Obligation,
     ObligationType,
+    Reference,
     RequiredEvidence,
-    RequirementDisposition,
-    RequirementMap,
-    RequirementRef,
-    RequirementSection,
 )
 from acceptance.source_ref import TextSpan
 from acceptance.supplied_ids import UnusableAnswerLog
@@ -39,7 +34,7 @@ def _obligation(obligation_id: str, description: str, start: int) -> Obligation:
     return Obligation(
         id=obligation_id,
         description=description,
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior=f"{obligation_id}() holds",
@@ -47,43 +42,13 @@ def _obligation(obligation_id: str, description: str, start: int) -> Obligation:
     )
 
 
-def _requirement(requirement_id: str, section: RequirementSection, ordinal: int) -> RequirementRef:
-    return RequirementRef(
-        id=requirement_id,
-        section=section,
-        ordinal=ordinal,
-        span=TextSpan(text=requirement_id, start=0, end=len(requirement_id)),
-    )
-
-
-def _decomposition(*pairs: tuple[str, str]) -> Decomposition:
-    """One obligation per requirement — derivation's output shape (#204)."""
-    obligations = [
+def _decomposition(*pairs: tuple[str, str]) -> list[Obligation]:
+    """One obligation per `(source, obligation id)` pair, in order. The source
+    label is not used by linking; it names where the obligation came from."""
+    return [
         _obligation(obligation_id, f"{obligation_id} is required", index * 100)
         for index, (_, obligation_id) in enumerate(pairs)
     ]
-    requirements = [
-        _requirement(
-            requirement_id,
-            RequirementSection.CONSTRAINT
-            if requirement_id.startswith("constraint")
-            else RequirementSection.COMPLETION,
-            index,
-        )
-        for index, (requirement_id, _) in enumerate(pairs)
-    ]
-    dispositions = [
-        RequirementDisposition(
-            requirement_id=requirement_id,
-            disposition=Disposition.YIELDED,
-            obligation_ids=[obligation_id],
-        )
-        for requirement_id, obligation_id in pairs
-    ]
-    return Decomposition(
-        obligations=obligations,
-        requirement_map=RequirementMap(requirements=requirements, dispositions=dispositions),
-    )
 
 
 def _client_confirming(ordered_ids: list[str], same: set[frozenset[str]]):
@@ -115,14 +80,13 @@ _IDS = ["alpha", "beta"]
 # --- the link, not a deletion ------------------------------------------------
 
 
-def test_one_requirement_stated_in_two_sections_yields_one_obligation_linked_to_both():
-    """The issue's headline acceptance, in its post-DR-204 shape: one obligation
-    named by BOTH requirements, not one obligation and one deletion."""
+def test_one_requirement_stated_twice_yields_one_obligation():
+    """The issue's headline acceptance: one obligation, not two."""
     decomposition = _decomposition(
         ("constraint-01", "typed-links"), ("completion-01", "typed-links-tested")
     )
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition,
         _client_confirming(
             ["typed-links", "typed-links-tested"],
@@ -131,12 +95,6 @@ def test_one_requirement_stated_in_two_sections_yields_one_obligation_linked_to_
     )
 
     assert [o.id for o in linked.obligations] == ["typed-links"]
-    named_by = [
-        d.requirement_id
-        for d in linked.requirement_map.dispositions
-        if "typed-links" in d.obligation_ids
-    ]
-    assert named_by == ["constraint-01", "completion-01"]
 
 
 def test_the_surviving_obligation_carries_the_source_spans_of_both_statements():
@@ -144,21 +102,13 @@ def test_the_surviving_obligation_carries_the_source_spans_of_both_statements():
     of task text that produced it, which the findings-link invariant requires."""
     decomposition = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
 
-    linked = link_duplicate_obligations(decomposition, _client([("alpha", "beta")]))
+    linked = link_synthesized_obligations(decomposition, _client([("alpha", "beta")]))
 
     survivor = linked.obligations[0]
     assert [span.text for span in survivor.source_spans] == [
         "alpha is required",
         "beta is required",
     ]
-
-
-def test_no_requirement_is_left_without_an_obligation_by_a_merge():
-    decomposition = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
-
-    linked = link_duplicate_obligations(decomposition, _client([("alpha", "beta")]))
-
-    assert all(d.obligation_ids for d in linked.requirement_map.dispositions)
 
 
 # --- under-merging bias ------------------------------------------------------
@@ -169,10 +119,9 @@ def test_obligations_the_model_does_not_link_are_left_separate():
     pass would be merging on its own initiative rather than on a judgement."""
     decomposition = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
 
-    linked = link_duplicate_obligations(decomposition, _client())
+    linked = link_synthesized_obligations(decomposition, _client())
 
     assert [o.id for o in linked.obligations] == ["alpha", "beta"]
-    assert [d.obligation_ids for d in linked.requirement_map.dispositions] == [["alpha"], ["beta"]]
 
 
 def test_a_single_obligation_makes_no_model_call_at_all():
@@ -187,7 +136,7 @@ def test_a_single_obligation_makes_no_model_call_at_all():
     client = client_dispatching({})
     client.completion_fn = counting
 
-    assert link_duplicate_obligations(decomposition, client) is decomposition
+    assert link_synthesized_obligations(decomposition, client).obligations == decomposition
     assert calls == []
 
 
@@ -210,7 +159,7 @@ def test_a_link_is_read_from_the_typed_ids_and_never_from_free_text():
         }
         for pair_id, _, _ in _pairs(_IDS)
     ]
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, client_dispatching({"_Verdicts": {"verdicts": verdicts}})
     )
 
@@ -233,7 +182,7 @@ def test_an_unsupplied_obligation_id_is_recorded_rather_than_silently_dropped():
     decomposition = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
     unusable = UnusableAnswerLog()
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition,
         client_dispatching(
             {
@@ -264,8 +213,8 @@ def test_the_survivor_is_chosen_by_derivation_order_not_by_the_models_nomination
     forward = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
     backward = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
 
-    one = link_duplicate_obligations(forward, _client([("alpha", "beta")]))
-    two = link_duplicate_obligations(backward, _client([("beta", "alpha")]))
+    one = link_synthesized_obligations(forward, _client([("alpha", "beta")]))
+    two = link_synthesized_obligations(backward, _client([("beta", "alpha")]))
 
     assert [o.id for o in one.obligations] == [o.id for o in two.obligations] == ["alpha"]
 
@@ -321,31 +270,36 @@ def test_an_inconsistency_does_not_block_an_unrelated_confirmed_pair():
 def test_the_same_derived_obligations_produce_the_same_links():
     """The stage-2 half of the determinism requirement: linking is a function of
     the derived obligations, so an unchanged derivation yields unchanged links."""
-    first = link_duplicate_obligations(
+    first = link_synthesized_obligations(
         _decomposition(("constraint-01", "alpha"), ("completion-01", "beta")),
         _client([("alpha", "beta")]),
     )
-    second = link_duplicate_obligations(
+    second = link_synthesized_obligations(
         _decomposition(("constraint-01", "alpha"), ("completion-01", "beta")),
         _client([("alpha", "beta")]),
     )
 
-    assert first.to_dict() == second.to_dict()
+    assert [o.to_dict() for o in first.obligations] == [o.to_dict() for o in second.obligations]
+    assert first.merge_decisions == second.merge_decisions
 
 
 def test_the_prompt_shows_typed_fields_and_never_the_task_files_markdown():
     """The interchange invariant: the parse has already computed this structure,
     so the model is handed identified fields, not source to re-derive."""
-    from acceptance.requirement.linking import _requirement_sources, _user_prompt
+    from acceptance.requirement.linking import _claim_sources, _user_prompt
 
-    decomposition = _decomposition(("constraint-01", "alpha"), ("completion-01", "beta"))
-    prompt = _user_prompt(
-        decomposition.obligations, _requirement_sources(decomposition), _pairs(_IDS)
-    )
+    obligations = [
+        obligation.model_copy(update={"claims": [Reference(kind="claim", id=claim_id)]})
+        for obligation, claim_id in zip(
+            _decomposition(("constraint-01", "alpha"), ("completion-01", "beta")),
+            ["claim-01", "claim-02"],
+        )
+    ]
+    prompt = _user_prompt(obligations, _claim_sources(obligations), _pairs(_IDS))
 
     assert "[pair-0000]" in prompt
-    assert "[alpha] from requirement constraint-01" in prompt
-    assert "[beta] from requirement completion-01" in prompt
+    assert "[alpha] from claim claim-01" in prompt
+    assert "[beta] from claim claim-02" in prompt
     assert "## Constraints" not in prompt
 
 
@@ -603,25 +557,24 @@ def test_the_constrained_response_schema_is_still_a_pydantic_model():
     assert issubclass(narrowed, _Verdicts)
 
 
-# --- a test demand and its behavior never merge (#232, DR-232) ---------------
+# --- a test deliverable and its behavior never merge (#232, DR-232) ---------
 
 
-def _typed_decomposition(*specs: tuple[str, str, ObligationType]) -> Decomposition:
+def _typed_decomposition(*specs: tuple[str, str, ObligationType]) -> list[Obligation]:
     """Like `_decomposition`, but each obligation carries a chosen type."""
     base = _decomposition(
         *[(requirement_id, obligation_id) for requirement_id, obligation_id, _ in specs]
     )
-    retyped = [
+    return [
         obligation.model_copy(update={"type": obligation_type})
-        for obligation, (_, _, obligation_type) in zip(base.obligations, specs)
+        for obligation, (_, _, obligation_type) in zip(base, specs)
     ]
-    return base.model_copy(update={"obligations": retyped})
 
 
-def _behaviour_and_its_test() -> Decomposition:
+def _behaviour_and_its_test() -> list[Obligation]:
     return _typed_decomposition(
-        ("constraint-01", "alpha", ObligationType.FUNCTIONAL),
-        ("completion-01", "beta", ObligationType.TEST_DEMAND),
+        ("constraint-01", "alpha", ObligationType.REQUESTED_BEHAVIOR),
+        ("completion-01", "beta", ObligationType.TEST_DELIVERABLE),
     )
 
 
@@ -634,7 +587,7 @@ def test_a_behaviour_and_a_demand_for_a_test_of_it_are_never_asked_about():
     evidence for X, so "the same test would demonstrate both" reads true."""
     decomposition = _behaviour_and_its_test()
 
-    assert _pairs(["alpha", "beta"], {o.id: o for o in decomposition.obligations}) == []
+    assert _pairs(["alpha", "beta"], {o.id: o for o in decomposition}) == []
 
 
 def test_a_behaviour_and_a_demand_for_a_test_of_it_are_not_merged_even_if_confirmed():
@@ -645,26 +598,23 @@ def test_a_behaviour_and_a_demand_for_a_test_of_it_are_not_merged_even_if_confir
     obligations apart to pass this."""
     decomposition = _behaviour_and_its_test()
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))})
     )
 
     assert [obligation.id for obligation in linked.obligations] == ["alpha", "beta"]
-    behaviour = linked.requirement_map.disposition_for("constraint-01").obligation_ids
-    its_test = linked.requirement_map.disposition_for("completion-01").obligation_ids
-    assert set(behaviour).isdisjoint(its_test)
 
 
-def test_two_test_demands_can_still_merge_with_each_other():
+def test_two_test_deliverables_can_still_merge_with_each_other():
     """The rule is about a MIXED pair. Two obligations that both demand a test
-    are ordinary candidates, and a rule that skipped every `test_demand` pair
+    are ordinary candidates, and a rule that skipped every `test_deliverable` pair
     would silently stop de-duplicating them."""
     decomposition = _typed_decomposition(
-        ("constraint-01", "alpha", ObligationType.TEST_DEMAND),
-        ("completion-01", "beta", ObligationType.TEST_DEMAND),
+        ("constraint-01", "alpha", ObligationType.TEST_DELIVERABLE),
+        ("completion-01", "beta", ObligationType.TEST_DELIVERABLE),
     )
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))})
     )
 
@@ -674,11 +624,12 @@ def test_two_test_demands_can_still_merge_with_each_other():
 # --- a scope exclusion merges only with another scope exclusion (DR-310) -----
 
 
-def _as_exclusions(decomposition: Decomposition, *obligation_ids: str) -> Decomposition:
-    """Mark the named obligations the way derivation marks a scope exclusion."""
-    marked = [
+def _as_exclusions(decomposition: list[Obligation], *obligation_ids: str) -> list[Obligation]:
+    """Mark the named obligations the way synthesis builds a scope exclusion."""
+    return [
         obligation.model_copy(
             update={
+                "type": ObligationType.SCOPE_EXCLUSION,
                 "satisfied_by_absence": True,
                 "required_evidence": RequiredEvidence.CODE_ONLY,
                 "required_evidence_reason": "A scope exclusion is owed code evidence only.",
@@ -686,9 +637,8 @@ def _as_exclusions(decomposition: Decomposition, *obligation_ids: str) -> Decomp
         )
         if obligation.id in obligation_ids
         else obligation
-        for obligation in decomposition.obligations
+        for obligation in decomposition
     ]
-    return decomposition.model_copy(update={"obligations": marked})
 
 
 def test_a_scope_exclusion_and_a_constraint_are_not_merged_even_if_confirmed():
@@ -699,47 +649,43 @@ def test_a_scope_exclusion_and_a_constraint_are_not_merged_even_if_confirmed():
         _decomposition(("constraint-01", "alpha"), ("exclusion-01", "beta")), "beta"
     )
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))})
     )
 
     assert [obligation.id for obligation in linked.obligations] == ["alpha", "beta"]
-    assert _pairs(["alpha", "beta"], {o.id: o for o in decomposition.obligations}) == []
+    assert _pairs(["alpha", "beta"], {o.id: o for o in decomposition}) == []
 
 
 def test_a_scope_exclusion_stated_twice_still_merges_and_stays_an_exclusion():
     """The rule is about a MIXED pair. The owner wants a duplicated exclusion
-    merged, and the merged obligation must keep both marks — even when the
-    model typed the two copies differently, as it does (`invariant` and
-    `boundary` for exclusions of one run)."""
+    merged, and the merged obligation must keep both marks."""
     decomposition = _as_exclusions(
-        _typed_decomposition(
-            ("exclusion-01", "alpha", ObligationType.INVARIANT),
-            ("exclusion-02", "beta", ObligationType.BOUNDARY),
-        ),
+        _decomposition(("exclusion-01", "alpha"), ("exclusion-02", "beta")),
         "alpha",
         "beta",
     )
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))})
     )
 
     [merged] = linked.obligations
     assert merged.satisfied_by_absence
+    assert merged.type is ObligationType.SCOPE_EXCLUSION
     assert merged.required_evidence is RequiredEvidence.CODE_ONLY
 
 
 def test_two_obligations_of_different_types_are_not_merged_even_if_confirmed():
     """DR-310 widened #232's rule from one pair of types to every pair. A merge
-    keeps the earlier obligation's fields, so merging a functional obligation
-    with an invariant one silently retypes the invariant."""
+    keeps the earlier obligation's fields, so merging a requested behaviour
+    with a constraint silently retypes the constraint."""
     decomposition = _typed_decomposition(
-        ("constraint-01", "alpha", ObligationType.FUNCTIONAL),
-        ("constraint-02", "beta", ObligationType.INVARIANT),
+        ("constraint-01", "alpha", ObligationType.REQUESTED_BEHAVIOR),
+        ("constraint-02", "beta", ObligationType.CONSTRAINT),
     )
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))})
     )
 
@@ -752,13 +698,13 @@ def test_a_carried_merge_of_two_types_does_not_merge_them_either():
     `same_requirement=True` over two types must not merge them now — the rule
     holds on every route, not only when the model is asked."""
     decomposition = _typed_decomposition(
-        ("constraint-01", "alpha", ObligationType.FUNCTIONAL),
-        ("constraint-02", "beta", ObligationType.INVARIANT),
+        ("constraint-01", "alpha", ObligationType.REQUESTED_BEHAVIOR),
+        ("constraint-02", "beta", ObligationType.CONSTRAINT),
     )
-    alpha, beta = decomposition.obligations
+    alpha, beta = decomposition
     prior = LedgerEntry(run_id="prior", merge_decisions=[MergeDecision.between(alpha, beta, True)])
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition,
         _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))}),
         prior=prior,
@@ -766,19 +712,19 @@ def test_a_carried_merge_of_two_types_does_not_merge_them_either():
 
     assert [obligation.id for obligation in linked.obligations] == ["alpha", "beta"]
     assert [obligation.type for obligation in linked.obligations] == [
-        ObligationType.FUNCTIONAL,
-        ObligationType.INVARIANT,
+        ObligationType.REQUESTED_BEHAVIOR,
+        ObligationType.CONSTRAINT,
     ]
 
 
 def test_two_obligations_of_the_same_type_still_merge():
     """The rule must not stop de-duplication of ordinary obligations."""
     decomposition = _typed_decomposition(
-        ("constraint-01", "alpha", ObligationType.FUNCTIONAL),
-        ("completion-01", "beta", ObligationType.FUNCTIONAL),
+        ("constraint-01", "alpha", ObligationType.REQUESTED_BEHAVIOR),
+        ("completion-01", "beta", ObligationType.REQUESTED_BEHAVIOR),
     )
 
-    linked = link_duplicate_obligations(
+    linked = link_synthesized_obligations(
         decomposition, _client_confirming(["alpha", "beta"], {frozenset(("alpha", "beta"))})
     )
 
@@ -799,7 +745,7 @@ def test_no_model_call_is_made_when_every_pair_is_structurally_settled():
     client = client_dispatching({})
     client.completion_fn = counting
 
-    linked = link_duplicate_obligations(_behaviour_and_its_test(), client)
+    linked = link_synthesized_obligations(_behaviour_and_its_test(), client)
 
     assert len(linked.obligations) == 2
     assert calls == []

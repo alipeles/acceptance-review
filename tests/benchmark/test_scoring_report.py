@@ -81,7 +81,7 @@ def _reviewer_obligation(description: str, test_evidence: list[str]) -> Obligati
     return Obligation(
         id=description.lower(),
         description=description,
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",

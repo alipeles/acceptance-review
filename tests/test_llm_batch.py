@@ -30,9 +30,16 @@ from acceptance.config import DEFAULT_MODEL, RunConfig, provenance_for
 from acceptance.llm import LLMError, Mode, ModelClient, request_key
 from acceptance.llm_batch import BATCH_CALLS_IN_FLIGHT, MessageBatcher
 from acceptance.pipeline import run_review
-from acceptance.requirement.obligations import decompose
-from acceptance.requirement.task_file import parse_task_file
-from acceptance.review_state import Component, EvidenceTier, Finding, Link, Review
+from acceptance.requirement.linking import link_synthesized_obligations
+from acceptance.review_state import (
+    Component,
+    EvidenceTier,
+    Finding,
+    Link,
+    Obligation,
+    ObligationType,
+    Review,
+)
 from acceptance.usage import summarize as summarize_usage
 from tests.support import (
     _EMPTY_BY_SCHEMA,
@@ -557,12 +564,22 @@ def test_every_stage_runs_as_many_calls_at_once_as_its_client_asks():
     assert missing == []
 
 
-def test_a_batching_client_decomposes_more_than_the_default_at_once(tmp_path):
-    """The same claim, observed: a task of twenty requirements is asked about
-    twenty at a time by a client that batches, and eight at a time otherwise."""
-    task = "# Task\nDo things.\n\n## Constraints\n" + "".join(
-        f"- The tool does thing {n}.\n" for n in range(20)
-    )
+def test_a_batching_client_links_more_than_the_default_at_once(tmp_path):
+    """The same claim, observed: linking seven obligations one pair per call is
+    twenty-one calls, sent twenty-one at a time by a client that batches and
+    eight at a time otherwise. (It drove the per-requirement decomposition until
+    that was removed, #466.)"""
+    obligations = [
+        Obligation(
+            id=f"thing-{n}",
+            description=f"The tool does thing {n}.",
+            type=ObligationType.REQUESTED_BEHAVIOR,
+            importance="normal",
+            explicit=True,
+            observable_behavior=f"thing {n} happens",
+        )
+        for n in range(7)
+    ]
 
     def peak_for(limit: int | None) -> int:
         client = client_dispatching({})
@@ -587,7 +604,7 @@ def test_a_batching_client_decomposes_more_than_the_default_at_once(tmp_path):
             return answer(**kwargs)
 
         client._completion_fn = watched
-        decompose(parse_task_file(task), client)
+        link_synthesized_obligations(obligations, client, pair_batch_size=1)
         return peak[0]
 
     assert peak_for(None) <= DEFAULT_MAX_IN_FLIGHT

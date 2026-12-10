@@ -48,12 +48,12 @@ def test_archetype_1_missing_instruction_is_not_addressed(tmp_path):
 
     obligations = [
         _obligation(
-            "show-fields", "Show item name, quantity, unit price", ObligationType.FUNCTIONAL
+            "show-fields", "Show item name, quantity, unit price", ObligationType.REQUESTED_BEHAVIOR
         ),
         _obligation(
             "returns-in-parens",
             "Show negative-quantity returns in parentheses",
-            ObligationType.BOUNDARY,
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
     ]
     response = {
@@ -92,12 +92,14 @@ def test_archetype_2_missing_qualifier_is_partially_addressed(tmp_path):
 
     obligations = [
         _obligation(
-            "parse-symbol", "Parse a leading currency symbol to ISO", ObligationType.FUNCTIONAL
+            "parse-symbol",
+            "Parse a leading currency symbol to ISO",
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
         _obligation(
             "backward-compat",
             "Plain numeric strings keep working and default to USD",
-            ObligationType.COMPATIBILITY,
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
     ]
     response = {
@@ -137,7 +139,7 @@ def test_preserve_obligation_not_violated_is_addressed_with_no_refs(tmp_path):
         _obligation(
             "preserve-auth",
             "Preserve the existing authentication behavior",
-            ObligationType.COMPATIBILITY,
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
     ]
     response = {
@@ -167,7 +169,7 @@ def test_violated_preserve_obligation_is_not_addressed_but_cites_the_breach(tmp_
         _obligation(
             "preserve-checkout",
             "Preserve the existing checkout behavior",
-            ObligationType.COMPATIBILITY,
+            ObligationType.REQUESTED_BEHAVIOR,
         ),
     ]
     response = {
@@ -190,7 +192,7 @@ def test_violated_preserve_obligation_is_not_addressed_but_cites_the_breach(tmp_
 
 def test_missing_classification_defaults_to_unclear(tmp_path):
     change_set = _archetype_change_set("01-missed-obligation", tmp_path)
-    obligations = [_obligation("only", "Some obligation", ObligationType.FUNCTIONAL)]
+    obligations = [_obligation("only", "Some obligation", ObligationType.REQUESTED_BEHAVIOR)]
     # Model returned no classification for this obligation.
     coverages = classify_coverage(
         obligations, change_set, _client_returning({"classifications": []})
@@ -202,7 +204,7 @@ def test_missing_classification_defaults_to_unclear(tmp_path):
 
 def test_unknown_hunk_labels_are_dropped(tmp_path):
     change_set = _archetype_change_set("01-missed-obligation", tmp_path)
-    obligations = [_obligation("x", "obligation", ObligationType.FUNCTIONAL)]
+    obligations = [_obligation("x", "obligation", ObligationType.REQUESTED_BEHAVIOR)]
     response = {
         "classifications": [
             {
@@ -220,7 +222,7 @@ def test_unknown_hunk_labels_are_dropped(tmp_path):
 def test_coverage_round_trips_through_persistence(tmp_path):
     change_set = _archetype_change_set("01-missed-obligation", tmp_path)
     receipt = _source_file(change_set, "receipt.py")
-    obligations = [_obligation("show-fields", "Show fields", ObligationType.FUNCTIONAL)]
+    obligations = [_obligation("show-fields", "Show fields", ObligationType.REQUESTED_BEHAVIOR)]
     response = {
         "classifications": [
             {
@@ -242,7 +244,7 @@ def _boundary_obligation():
     return Obligation(
         id="pagination",
         description="The change does not alter how the invoice list is paginated",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="pagination code appearing in the diff",
@@ -337,7 +339,11 @@ def test_an_ordinary_obligation_records_no_scope_examined(tmp_path):
     )
 
     [coverage] = classify_coverage(
-        [_obligation("ordinary", "Totals are rounded to two places", ObligationType.FUNCTIONAL)],
+        [
+            _obligation(
+                "ordinary", "Totals are rounded to two places", ObligationType.REQUESTED_BEHAVIOR
+            )
+        ],
         change_set,
         client,
     )
@@ -476,7 +482,7 @@ def test_an_ordinary_obligation_is_not_marked_as_a_scope_exclusion(tmp_path):
     """The negative case: marking every obligation would turn the whole mandate
     into boundaries, each `addressed` by doing nothing."""
     change_set = _archetype_change_set("01-missed-obligation", tmp_path)
-    ordinary = _obligation("total", "Print the receipt total.", ObligationType.FUNCTIONAL)
+    ordinary = _obligation("total", "Print the receipt total.", ObligationType.REQUESTED_BEHAVIOR)
     sent: list[str] = []
 
     classify_coverage([ordinary], change_set, _capturing_client(sent))

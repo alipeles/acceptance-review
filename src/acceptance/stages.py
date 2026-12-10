@@ -55,8 +55,6 @@ from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_CALLS
 from acceptance.mutation.verification import _MATCH_STAGE as VERIFICATION_CALLS
 from acceptance.requirement.claims import UNIT_STAGE as UNIT_CALLS
 from acceptance.requirement.linking import _STAGE as LINKING_CALLS
-from acceptance.requirement.obligations import _STAGE as DECOMPOSE_CALLS
-from acceptance.requirement.summary import SUMMARY_STAGE as SUMMARY_CALLS
 from acceptance.requirement.synthesis import SYNTHESIS_STAGE as SYNTHESIS_CALLS
 
 CHECK = "check"
@@ -270,13 +268,6 @@ STAGES: tuple[Stage, ...] = (
 
 STAGE_BY_NAME: dict[str, Stage] = {stage.name: stage for stage in STAGES}
 
-# Call labels no step of a run issues any more, kept so the footer still orders
-# them if a caller outside the pipeline makes such a call: the per-requirement
-# decomposition (`requirement/obligations.py::decompose`) and its summary pass,
-# which #449 took out of `check` and `decompose`. They are ordered first, where
-# decomposition used to run.
-OFF_PIPELINE_CALL_LABELS: tuple[str, ...] = (DECOMPOSE_CALLS, SUMMARY_CALLS)
-
 
 def stages_for(command: str) -> tuple[Stage, ...]:
     """The steps `command` runs, in the order it runs them."""
@@ -285,7 +276,7 @@ def stages_for(command: str) -> tuple[Stage, ...]:
 
 def call_label_order() -> tuple[str, ...]:
     """Every call label, in the order the steps that issue them run."""
-    labels = list(OFF_PIPELINE_CALL_LABELS)
+    labels: list[str] = []
     for stage in STAGES:
         for label in stage.calls:
             if label not in labels:

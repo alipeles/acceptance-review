@@ -38,7 +38,9 @@ def _archetype_7_inputs():
         known_limitations="Raises `KeyError` with a clear message when the id is not present.",
     )
     obligations = [
-        _obligation("lookup", "Return the user record matching user_id", ObligationType.FUNCTIONAL),
+        _obligation(
+            "lookup", "Return the user record matching user_id", ObligationType.REQUESTED_BEHAVIOR
+        ),
     ]
     change_set = ChangeSet(
         base_revision="a",

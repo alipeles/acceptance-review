@@ -51,13 +51,13 @@ import sys
 from pathlib import Path
 
 import draw
+from acceptance.requirement.obligations import _DecomposedObligation, _locate_quotation
 from pydantic import create_model
 
 from acceptance.config import DEFAULT_DECOMPOSE_BATCH_SIZE, RunConfig
 from acceptance.llm import Mode, StrictResponseModel, request_key
 from acceptance.partition import partition
 from acceptance.request_blocks import Block, BlockKind, assemble
-from acceptance.requirement.obligations import _DecomposedObligation, _locate_quotation
 from acceptance.requirement.registry import build_registry
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import RequirementSection

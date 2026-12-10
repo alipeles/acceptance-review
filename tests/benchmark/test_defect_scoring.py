@@ -414,7 +414,7 @@ def _scoreable_case(labelled, defect_sets):
                 Obligation(
                     id="o1",
                     description="Round the total to two decimals",
-                    type=ObligationType.FUNCTIONAL,
+                    type=ObligationType.REQUESTED_BEHAVIOR,
                     importance="critical",
                     explicit=True,
                     observable_behavior="...",

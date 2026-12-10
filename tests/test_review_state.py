@@ -114,7 +114,7 @@ def test_obligation_round_trips_with_tier():
     obligation = Obligation(
         id="coupons-use-spread",
         description="Coupons use index + contractual spread.",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="calculate_coupon returns index + spread",
@@ -129,7 +129,7 @@ def test_obligation_round_trips_without_tier():
     obligation = Obligation(
         id="fixed-rate-unchanged",
         description="Fixed-rate results unchanged.",
-        type=ObligationType.REGRESSION,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="fixed-rate coupons identical to pre-change output",
@@ -314,7 +314,7 @@ def test_review_round_trips_populated():
     obligation = Obligation(
         id="coupons-use-spread",
         description="Coupons use index + contractual spread.",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",
@@ -347,7 +347,7 @@ def test_review_evidence_tier_summary_is_derived_not_stored():
     obligation = Obligation(
         id="obligation-1",
         description="...",
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior="...",

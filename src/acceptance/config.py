@@ -86,12 +86,6 @@ DEFAULT_SEED = 0
 # `DEFAULT_MAPPING_BATCH_SIZE` used to sit here and size the test-to-criterion
 # mapping call (DR-164); #316 deleted that stage.
 
-# There is no decompose batch size any more (#317). Derivation issues one call
-# per requirement, and that is not a knob: it is what lets `source_quote` be an
-# enum of the answering requirement's own spans, so raising it would remove the
-# guarantee rather than trade accuracy for cost. See
-# `requirement/obligations.py::ONE_REQUIREMENT_PER_CALL`.
-
 # Obligation PAIRS per linking call (#144). Same determinism-control status as
 # the two above.
 #

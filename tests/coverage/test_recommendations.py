@@ -38,7 +38,7 @@ def _obligation(obligation_id: str, description: str) -> Obligation:
     return Obligation(
         id=obligation_id,
         description=description,
-        type=ObligationType.FUNCTIONAL,
+        type=ObligationType.REQUESTED_BEHAVIOR,
         importance="critical",
         explicit=True,
         observable_behavior=description,
@@ -524,7 +524,7 @@ def test_no_test_is_recommended_for_a_code_evidence_only_obligation():
     boundary = Obligation(
         id="pagination",
         description="The change does not alter how the invoice list is paginated",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="pagination code appearing in the diff",
@@ -552,7 +552,7 @@ def test_a_weak_ordinary_obligation_alongside_a_boundary_one_still_recommends():
     boundary = Obligation(
         id="pagination",
         description="The change does not alter how the invoice list is paginated",
-        type=ObligationType.INVARIANT,
+        type=ObligationType.SCOPE_EXCLUSION,
         importance="critical",
         explicit=True,
         observable_behavior="pagination code appearing in the diff",

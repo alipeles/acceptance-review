@@ -314,8 +314,8 @@ def enumerate_defects(
     """One `DefectSet` per enumerable obligation, in the order given.
 
     An obligation whose type is not enumerable gets **no entry at all** — not an
-    empty one. `test_demand` and `human_review` are excluded by DR-313 decision
-    2, and an empty set means "looked, found nothing plausible, here is why".
+    empty one. Only `requested_behavior` is enumerated (DR-437, DR-313 decision
+    2), and an empty set means "looked, found nothing plausible, here is why".
     Recording that about an obligation this stage never examined would be a
     false negative wearing a reason.
 

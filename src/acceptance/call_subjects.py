@@ -36,9 +36,6 @@ class SubjectKind(str, Enum):
     TEST = "test"
     # A claim built from one unit of the mandate (`requirement/claims.py`).
     CLAIM = "claim"
-    # A requirement of the parsed task file, on the per-requirement
-    # decomposition path that `check` and `decompose` no longer run.
-    REQUIREMENT = "requirement"
     OPEN_QUESTION = "open question"
     # A changed hunk, named `path#hunk header`. An unrequested change has no id
     # of its own, so the disposition call about it names the hunks it covers.
@@ -91,7 +88,6 @@ class CallSubjects(BaseModel):
         defects: Iterable[str] = (),
         tests: Iterable[str] = (),
         claims: Iterable[str] = (),
-        requirements: Iterable[str] = (),
         open_questions: Iterable[str] = (),
         hunks: Iterable[str] = (),
     ) -> CallSubjects:
@@ -103,7 +99,6 @@ class CallSubjects(BaseModel):
             (SubjectKind.DEFECT, defects),
             (SubjectKind.TEST, tests),
             (SubjectKind.CLAIM, claims),
-            (SubjectKind.REQUIREMENT, requirements),
             (SubjectKind.OPEN_QUESTION, open_questions),
             (SubjectKind.HUNK, hunks),
         ):

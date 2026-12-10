@@ -26,7 +26,9 @@ _OBLIGATION = "daily-rate"
 
 def _obligation(obligation_id: str = _OBLIGATION):
     return make_obligation(
-        obligation_id, "The daily rate divides by the month's days.", ObligationType.FUNCTIONAL
+        obligation_id,
+        "The daily rate divides by the month's days.",
+        ObligationType.REQUESTED_BEHAVIOR,
     )
 
 

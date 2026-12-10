@@ -230,7 +230,7 @@ def test_the_same_mandate_twice_yields_byte_identical_claims():
 
 
 def test_an_obligation_cites_claims_and_refuses_to_cite_an_obligation_there():
-    obligation = make_obligation("o", "d", ObligationType.FUNCTIONAL)
+    obligation = make_obligation("o", "d", ObligationType.REQUESTED_BEHAVIOR)
     assert obligation.claims == []
 
     cited = obligation.model_copy(update={"claims": [Reference(kind="claim", id="claim-02")]})

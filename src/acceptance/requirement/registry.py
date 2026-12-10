@@ -1,11 +1,13 @@
 """The requirement registry (M1.2.r1, DR-202 decision 4).
 
-Turns a `ParsedTaskFile` into the identified list of requirements the
-decomposer is asked to account for. The list comes from `markdown-it` via
-`parse_task_file`, never from the model: the work list has to be built by
-something other than the attention pass whose recall is the defect, or a
-requirement the model failed to read is also a requirement it never has to
-report on.
+Turns a `ParsedTaskFile` into the identified list of requirements it states.
+The list comes from `markdown-it` via `parse_task_file`, never from the model.
+
+It used to be the work list the per-requirement decomposer was asked to account
+for, one call per requirement. That path was removed at #466, and obligations
+now come from claims (`claims.py`, `synthesis.py`). What remains is the
+benchmark's check that a case's task file states anything at all
+(`benchmark/case.py::require_nonempty_registry`).
 
 Ids are `section + ordinal` in parse order, zero-padded so that lexical order
 is document order. See `RequirementRef` for why this interim scheme was chosen

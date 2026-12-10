@@ -51,7 +51,7 @@ def _adjacent_edit_case(tmp_path: Path):
         Obligation(
             id="cancel-order",
             description='Mark the order\'s status as "cancelled" and return True',
-            type=ObligationType.FUNCTIONAL,
+            type=ObligationType.REQUESTED_BEHAVIOR,
             importance="critical",
             explicit=True,
             observable_behavior="cancel_order sets status and returns True",
