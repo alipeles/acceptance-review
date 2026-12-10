@@ -180,6 +180,10 @@ export async function renderRun(screen, params) {
   document.title = `${header.crumb} · acceptance`;
 
   screen.append(head(header));
+  // The way into the Compare screen (#464), for every run.
+  screen.lastChild.querySelector('.run-head-title').append(h('a', {
+    href: `/runs/${encodeURIComponent(view.summary.run.run_id)}/compare`, 'data-link': true, class: 'run-compare-link',
+  }, 'Compare with another run →'));
   if (header.error) screen.append(stoppedNotice(header.error));
 
   if (timeline.timed) {
