@@ -37,12 +37,14 @@ export function isWatched(entry) {
 
 // Seconds from a stored ISO time to `now` (a Date or milliseconds). Python
 // writes six digits of fraction, which `Date` does not promise to read, so
-// the fraction is dropped: a second's precision is all an elapsed time needs.
+// the fraction is taken apart here, as run-format.js's `instant` does; the
+// elapsed time and the time axis then agree.
 export function since(iso, now = new Date()) {
-  const match = /^(.*T\d\d:\d\d:\d\d)(?:\.\d+)?(.*)$/.exec(iso || '');
+  const match = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)$/.exec(iso || '');
   if (!match) return null;
-  const when = Date.parse(`${match[1]}${match[2] || 'Z'}`);
-  if (Number.isNaN(when)) return null;
+  const whole = Date.parse(`${match[1]}${match[3] || 'Z'}`);
+  if (Number.isNaN(whole)) return null;
+  const when = whole + (match[2] ? Number(`0.${match[2]}`) * 1000 : 0);
   return Math.max(0, (Number(now) - when) / 1000);
 }
 
@@ -182,7 +184,9 @@ export function money(value) {
 export function row(entry, now = new Date()) {
   const run = entry.run;
   const running = isRunning(entry);
-  const soFar = running ? entry.totals_so_far : null;
+  // A run still going, or one whose process died, has no stored totals; its
+  // figures as far as it got stand in.
+  const soFar = entry.totals_so_far || null;
   const totals = run.totals || soFar;
   return {
     started: started(run.started_at, now),

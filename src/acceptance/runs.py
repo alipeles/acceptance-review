@@ -408,9 +408,9 @@ class RunListEntry(BaseModel):
     # For a run that has not ended: the step it is in, or, for one interrupted,
     # the last step it reached, from `run.current_stage`. None otherwise.
     stage: str | None = None
-    # For a run still going: its model-call figures so far, summed by
-    # `usage.summarize` over `calls.jsonl` as it stands. `run.totals` is
-    # written only when a run ends.
+    # For a run with no recorded end (still going, or interrupted with its
+    # process gone): its model-call figures so far, summed by `usage.summarize`
+    # over `calls.jsonl` as it stands. `run.totals` is written only at the end.
     totals_so_far: RunTotals | None = None
 
 
@@ -815,10 +815,10 @@ class Runs:
                     status=status,
                     process_alive=alive,
                     stage=_stage_reached(record) if record.status == "running" else None,
-                    # Read only for a run still going, so a long history of
-                    # finished runs is still listed from `run.json` alone.
+                    # Read only for a run with no recorded end, so a long history
+                    # of finished runs is still listed from `run.json` alone.
                     totals_so_far=summarize_usage(read_calls(child)).totals()
-                    if status == "running"
+                    if record.status == "running"
                     else None,
                 )
             )

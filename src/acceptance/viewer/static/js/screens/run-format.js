@@ -165,7 +165,10 @@ export function totals(summary, elapsed = null) {
     const inCalls = duration(t.call_seconds);
     wallSub = inCalls === wall
       ? 'all of it inside model calls'
-      : `${inCalls} inside model calls${t.call_seconds > (summary.wall_seconds || 0)
+      // "Side by side" only against a known wall time: a run that died
+      // without an end has none to compare with.
+      : `${inCalls} inside model calls${summary.wall_seconds !== null
+        && summary.wall_seconds !== undefined && t.call_seconds > summary.wall_seconds
         ? ', run side by side' : ''}`;
   }
   // Evidence cost less spend: what the replayed answers cost when recorded.

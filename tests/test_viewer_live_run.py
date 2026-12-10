@@ -413,6 +413,8 @@ def test_a_run_whose_process_died_is_listed_as_interrupted_with_the_last_step(tm
         "diff resolution",
     )
     assert entry.process_alive is False
+    # Its figures as far as it got stand in for the totals it never wrote.
+    assert entry.totals_so_far is not None and entry.run.totals is None
     assert runs.list_runs(outcome="interrupted").runs
     assert not runs.list_runs(outcome="running").runs
 
