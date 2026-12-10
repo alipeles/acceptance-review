@@ -1,0 +1,1 @@
+{"output":{"files_scanned":0,"files_scanned_truncated":false,"tests":[{"file":"test_loan.py","reasons":["added_or_modified"],"source":"def test_returns_a_payment_for_each_month():\n    schedule = amortize(1200.0, 12)\n    assert len(schedule) == 12","test_id":"test_loan.py::test_returns_a_payment_for_each_month"}]},"partitions":[],"prefilters":[],"stage":"test discovery"}

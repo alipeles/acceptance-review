@@ -8148,3 +8148,33 @@ the record.
   > - The owner has decided every archetype label that did not map mechanically, from a document as described above.
   > - Spec §7.3's "as built" paragraph describes synthesis, not per-requirement derivation.
 - **Status:** filed as #449 2026-11-02 (approved by the owner), sub-issue of #435, milestone M11.
+
+### [2026-12-09] Coverage classification calls the model with nothing to classify
+- **Kind:** defect
+- **Found during:** #454, M12 batch
+- **Where:** src/acceptance/pipeline.py, the coverage classification step (around line 689 after #453)
+- **Severity:** nice-to-have
+- **What's wrong:** when no obligation requires code evidence, the step records itself as skipped but still calls `classify_coverage`, which makes a model call with no obligations in it.
+- **Why I didn't act:** outside #454's scope; changing whether the call is made moves no key but changes call counts, so it belongs with #185 (findings, verdict and presentation) work.
+- **Drafted fix:** return an empty coverage list from `classify_coverage` when given no obligations, before any call; a test asserts no call is observed for an empty input.
+- **Status:** open
+
+### [2026-12-09] The usage footer shows summed call time, not each step's wall-clock time
+- **Kind:** defect
+- **Found during:** #453 (every pipeline step named and timed), M12 batch
+- **Where:** src/acceptance/run_record.py `render_footer`; src/acceptance/usage.py
+- **Severity:** nice-to-have
+- **What's wrong:** the footer's time column sums each stage's call seconds, which exceeds clock time when calls run side by side. `stages.jsonl` now holds wall-clock seconds per step, but the footer does not show them.
+- **Why I didn't act:** outside #453's scope; the run viewer (#458, the Run screen's timeline) shows both figures.
+- **Drafted fix:** add a wall-clock column to the footer read from `stages.jsonl`, or leave the footer as is and rely on the viewer. Recommend: leave it, decide after #458.
+- **Status:** open
+
+### [2026-12-09] pyproject.toml uses a licence field form setuptools will stop accepting
+- **Kind:** defect
+- **Found during:** #457 (local viewer server and app shell), M12 batch
+- **Where:** pyproject.toml, `license = { text = "MIT" }`
+- **Severity:** nice-to-have
+- **What's wrong:** setuptools 84 marks the table form deprecated and says builds will stop accepting it after 2027-02-18. `tests/test_viewer.py`'s package-data test filters the warning out for now.
+- **Why I didn't act:** outside #457's scope.
+- **Drafted fix:** change to `license = "MIT"` and remove the warning filter from `tests/test_viewer.py`.
+- **Status:** open

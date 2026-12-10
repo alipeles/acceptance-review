@@ -43,6 +43,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.llm import ModelClient, SchemaValidationError, StrictResponseModel
 from acceptance.request_blocks import Block, BlockKind, assemble
 from acceptance.requirement.spans import normalise
@@ -249,6 +250,7 @@ def decide_spans(
         constrain(_SummarySpans, allowed),
         parse_as=_SummarySpans,
         stage=SUMMARY_STAGE,
+        subjects=CallSubjects.of(requirements=[summary.id]),
     )
     if unusable_answers is not None:
         unusable_answers.record(scan(parsed, allowed, SUMMARY_STAGE))

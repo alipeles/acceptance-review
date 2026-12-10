@@ -35,6 +35,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.defects.reachability import Pair
 from acceptance.llm import ModelClient
 
@@ -94,10 +95,26 @@ def _chunks(texts: list[str]) -> list[list[str]]:
     return chunks
 
 
-def _embed(texts: list[str], client: ModelClient, stage: str) -> list[Sequence[float]]:
+def _embed(
+    texts: list[str],
+    client: ModelClient,
+    stage: str,
+    defects_by_text: dict[str, list[str]],
+    tests_by_text: dict[str, list[str]],
+) -> list[Sequence[float]]:
+    """Vectors for `texts`, one call per chunk.
+
+    Each call names the defects and tests whose text it carries (#454). A text
+    can stand for several of them: two defects described alike, or a test whose
+    source is missing.
+    """
     vectors: list[Sequence[float]] = []
     for chunk in _chunks(texts):
-        vectors.extend(client.embed(chunk, stage=stage))
+        subjects = CallSubjects.of(
+            defects=[defect for text in chunk for defect in defects_by_text.get(text, ())],
+            tests=[test for text in chunk for test in tests_by_text.get(text, ())],
+        )
+        vectors.extend(client.embed(chunk, stage=stage, subjects=subjects))
     return vectors
 
 
@@ -118,7 +135,13 @@ def rank_pairs(
     descriptions = {pair.defect.id: pair.defect.description or pair.defect.id for pair in pairs}
     sources = {pair.test.test_id: pair.test.source or _NO_SOURCE for pair in pairs}
     texts = sorted(set(descriptions.values()) | set(sources.values()))
-    vector_of = dict(zip(texts, _embed(texts, client, stage)))
+    defects_by_text: dict[str, list[str]] = {}
+    for defect_id, text in sorted(descriptions.items()):
+        defects_by_text.setdefault(text, []).append(defect_id)
+    tests_by_text: dict[str, list[str]] = {}
+    for test_id, text in sorted(sources.items()):
+        tests_by_text.setdefault(text, []).append(test_id)
+    vector_of = dict(zip(texts, _embed(texts, client, stage, defects_by_text, tests_by_text)))
 
     by_defect: dict[str, list[Pair]] = {}
     for pair in pairs:

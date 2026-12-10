@@ -31,6 +31,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.llm import LLMError, MissingKeyError, ModelClient, SchemaValidationError
 
 __all__ = [
@@ -137,8 +138,12 @@ class JevProvider:
         questions: dict[str, dict],
         stage: str,
         label: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> dict[str, JevAnswer]:
-        """Every question's answer, from a recording or one live call."""
+        """Every question's answer, from a recording or one live call.
+
+        `subjects` goes on the observed call only, never in the request (#454).
+        """
         request = {
             "kind": _KIND,
             "model": JEV_MODEL,
@@ -147,7 +152,7 @@ class JevProvider:
             "questions": questions,
         }
         response = client.replay_or_run(
-            request, lambda: self._run(request, stage), stage, label=label
+            request, lambda: self._run(request, stage), stage, label=label, subjects=subjects
         )
         usage = _usage(response) if isinstance(response, dict) else {}
         return {name: JevAnswer(_probability(response, name), usage) for name in questions}

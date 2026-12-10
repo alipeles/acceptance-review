@@ -38,15 +38,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, TypeVar
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.llm_batch import BATCH_CALLS_IN_FLIGHT, MessageBatcher
 from acceptance.providers import ANTHROPIC, AnthropicAdapter
 from acceptance.request_blocks import reusable_opening
@@ -174,6 +179,11 @@ def provider_missing_keys(model: str) -> list[str]:
     return missing_keys(model)
 
 
+def utc_now() -> str:
+    """A UTC timestamp to the microsecond, so two compare correctly as text."""
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
 def request_key(request: dict) -> str:
     """Content-address a request.
 
@@ -181,6 +191,28 @@ def request_key(request: dict) -> str:
     invalidates its old transcripts instead of replaying a stale shape.
     """
     return hashlib.sha256(canonical_json(request).encode("utf-8")).hexdigest()
+
+
+def _replace_atomically(path: Path, text: str) -> None:
+    """Write `text` to `path` so no reader ever sees a partial file.
+
+    The text goes to a temporary file in the same directory, then `os.replace`
+    moves it into place in one step. Written in place instead, a reader on
+    another thread could open the file while it was still being written and
+    fail to parse it: two identical requests sent side by side both miss the
+    store, both call, and the second one's read can land in the first one's
+    write. The temporary name is unique per call, starts with a dot and does
+    not end in `.json`, so nothing that lists transcripts mistakes one for a
+    recording. The bytes written are exactly the ones a direct write produced.
+    """
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        with open(temporary, "x", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 class TranscriptStore:
@@ -201,7 +233,41 @@ class TranscriptStore:
     def write(self, key: str, record: dict) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         # Canonical form: identical records serialize byte-identically (M0.5).
-        self.path_for(key).write_text(canonical_json(record) + "\n")
+        _replace_atomically(self.path_for(key), canonical_json(record) + "\n")
+
+    def seconds_path_for(self, key: str) -> Path:
+        """The sidecar holding how long the recorded call took (#453).
+
+        Beside the transcript, named by the same key, and never inside it: a
+        duration differs between two recordings of the same input, and the
+        transcript must not (M0.5). Not a `.json` file, so nothing that lists
+        transcripts by suffix mistakes it for one.
+        """
+        return self.root / f"{key}.seconds"
+
+    def write_seconds(self, key: str, seconds: float) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        _replace_atomically(
+            self.seconds_path_for(key), canonical_json({"recorded_seconds": seconds}) + "\n"
+        )
+
+    def read_seconds(self, key: str) -> float | None:
+        """How long the call took when it was recorded, or None if unknown.
+
+        None for a recording made before the sidecar existed, and for a sidecar
+        that cannot be read: the figure is an annotation, and losing it must
+        never fail a run.
+        """
+        path = self.seconds_path_for(key)
+        if not path.is_file():
+            return None
+        try:
+            value = json.loads(path.read_text()).get("recorded_seconds")
+        except (ValueError, AttributeError):
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
 
 
 def _default_completion_fn(**kwargs: Any) -> Any:
@@ -735,6 +801,29 @@ class ModelClient:
         # One entry per completed call, completion or embedding, as
         # {stage, key, served_from, usage} — see `observed_calls` (#264).
         self._observed_calls: list[dict[str, Any]] = []
+        # Told of each observed call as it completes, so a run record can be
+        # appended as the run goes and survive a failure part-way (#452). The
+        # lock holds the append and the notification together: stages call from
+        # worker threads, and without it the record's order could differ from
+        # `observed_calls`'.
+        self._call_listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._observe_lock = threading.Lock()
+
+    def add_call_listener(self, listener: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        """Call `listener` with a copy of each call observed from now on.
+
+        Returns a function that removes it. Provenance only: a listener sees
+        what `observed_calls` holds and can change nothing about a request.
+        """
+        with self._observe_lock:
+            self._call_listeners.append(listener)
+
+        def remove() -> None:
+            with self._observe_lock:
+                if listener in self._call_listeners:
+                    self._call_listeners.remove(listener)
+
+        return remove
 
     @property
     def calls_in_flight(self) -> int | None:
@@ -836,6 +925,8 @@ class ModelClient:
         seconds: float | None = None,
         controls: dict[str, Any] | None | object = _NOT_A_COMPLETION,
         label: str | None = None,
+        started_at: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> None:
         """Note what one call cost and where its answer came from.
 
@@ -872,6 +963,20 @@ class ModelClient:
             # same input (M0.5), and a duration never is. None for a
             # replayed call, which took no provider time this run.
             "seconds": seconds,
+            # How long the call took when it was RECORDED, from the sidecar
+            # beside its transcript (#453), so a replayed run can still say how
+            # long each call takes. A live call's own time is its recorded
+            # time. None for a recording older than the sidecar.
+            "recorded_seconds": seconds if seconds is not None else self.store.read_seconds(key),
+            # When the call started and finished, so it can be placed inside the
+            # run step that made it (#453).
+            "started_at": started_at or utc_now(),
+            "ended_at": utc_now(),
+            # What the call was asked about (#454): the ids its request covered,
+            # or the whole input it surveyed. Only here, never in the request,
+            # for `label`'s reason below. None when the call site named none,
+            # which `tests/test_call_subjects.py` forbids for the pipeline.
+            "subjects": subjects.record() if subjects is not None else None,
         }
         if controls is not _NOT_A_COMPLETION:
             observed["controls"] = None if controls is None else dict(controls)  # type: ignore[arg-type]
@@ -881,7 +986,10 @@ class ModelClient:
             # here, never in the request: it cannot change an answer, and in
             # the key it would re-key the stage's every recording.
             observed["label"] = label
-        self._observed_calls.append(observed)
+        with self._observe_lock:
+            self._observed_calls.append(observed)
+            for listener in self._call_listeners:
+                listener(dict(observed))
 
     @property
     def observed_calls(self) -> list[dict[str, Any]]:
@@ -895,6 +1003,18 @@ class ModelClient:
         nothing downstream should be able to edit the record of what was spent.
         """
         return [dict(call) for call in self._observed_calls]
+
+    @property
+    def observed_partitions(self) -> list[tuple[str, dict[str, Any]]]:
+        """Each partitioned call's partition record, with the stage label that
+        sent it, in the order observed. Copies, read by the run record (#455)."""
+        return [(stage, dict(record)) for stage, record in self._observed_partitions]
+
+    @property
+    def observed_prefilters(self) -> list[tuple[str, dict[str, Any]]]:
+        """Each prefilter record a stage reported (`observe_prefilter`), with its
+        stage label, in the order reported. Copies, read by the run record (#455)."""
+        return [(stage, dict(record)) for stage, record in self._observed_prefilters]
 
     def build_request(
         self,
@@ -959,11 +1079,13 @@ class ModelClient:
         stage: str | None = None,
         stage_controls: dict[str, Any] | None = None,
         label: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> ResponseModelT:
         """Return a validated response, from a live call or a transcript.
 
         `label` names what the call was about, for the usage record only — see
-        `_observe_call`. It never reaches the request or its key.
+        `_observe_call`. It never reaches the request or its key. `subjects`
+        is the same kind of thing, typed: every item the request covers (#454).
 
         `response_model` is what we *ask* for — it is the schema sent to the
         provider and hashed into the request key. `parse_as` is what we *accept*,
@@ -976,6 +1098,7 @@ class ModelClient:
         `SchemaValidationError` that discards every judgment in the batch. The
         stage then checks the ids itself — see `supplied_ids`.
         """
+        started_at = utc_now()
         request = self.build_request(messages, response_model, partition, stage_controls, stage)
         key = request_key(request)
         record = self.store.read(key)
@@ -1002,6 +1125,7 @@ class ModelClient:
             started = time.perf_counter()
             record = self._persist_live_call(key, request, parse_as or response_model, stage)
             seconds = time.perf_counter() - started
+            self.store.write_seconds(key, seconds)
         else:
             seconds = None
 
@@ -1018,6 +1142,8 @@ class ModelClient:
             seconds,
             controls=record.get("controls_applied"),
             label=label,
+            started_at=started_at,
+            subjects=subjects,
         )
         if partition is not None:
             # `stage` is deliberately NOT in `build_request`: it names which
@@ -1027,7 +1153,12 @@ class ModelClient:
             self._observed_partitions.append((stage or UNKNOWN_STAGE, partition))
         return self._validate(record["response"], parse_as or response_model)  # type: ignore[arg-type]
 
-    def embed(self, texts: Sequence[str], stage: str | None = None) -> list[list[float]]:
+    def embed(
+        self,
+        texts: Sequence[str],
+        stage: str | None = None,
+        subjects: CallSubjects | None = None,
+    ) -> list[list[float]]:
         """Vectors for `texts`, in order, from a live call or a transcript.
 
         Recorded and replayed exactly like `complete`, and for the same reason:
@@ -1058,6 +1189,7 @@ class ModelClient:
         if not texts:
             return []
 
+        started_at = utc_now()
         request = self.build_embedding_request(texts)
         key = request_key(request)
         record = self.store.read(key)
@@ -1078,6 +1210,7 @@ class ModelClient:
             started = time.perf_counter()
             record = self._persist_live_embedding(key, request, stage)
             seconds = time.perf_counter() - started
+            self.store.write_seconds(key, seconds)
         else:
             seconds = None
 
@@ -1086,7 +1219,16 @@ class ModelClient:
         # rather than a stage of its own: what a reader wants to know is what
         # linking cost, not what linking's embeddings cost separately, and
         # splitting them would attribute one stage's spend to two rows.
-        self._observe_call(stage, key, served_from, record, request["model"], seconds)
+        self._observe_call(
+            stage,
+            key,
+            served_from,
+            record,
+            request["model"],
+            seconds,
+            started_at=started_at,
+            subjects=subjects,
+        )
         return self._validate_embeddings(record["response"], len(texts))
 
     def build_embedding_request(self, texts: Sequence[str]) -> dict:
@@ -1108,6 +1250,7 @@ class ModelClient:
         run: Callable[[], dict],
         stage: str,
         label: str | None = None,
+        subjects: CallSubjects | None = None,
     ) -> Any:
         """The response to `request`, from a recording or by calling `run` once.
 
@@ -1121,6 +1264,7 @@ class ModelClient:
         Observed exactly as a completion is, so its cost and time reach the same
         usage summary under `stage`.
         """
+        started_at = utc_now()
         key = request_key(request)
         record = self.store.read(key)
         served_from = SERVED_FROM_RECORDING if record is not None else SERVED_FROM_PROVIDER
@@ -1140,10 +1284,19 @@ class ModelClient:
                 "usage": dict(produced.get("usage") or {}),
             }
             self.store.write(key, record)
+            self.store.write_seconds(key, seconds)
         else:
             seconds = None
         self._observe_call(
-            stage, key, served_from, record, str(request.get("model")), seconds, label=label
+            stage,
+            key,
+            served_from,
+            record,
+            str(request.get("model")),
+            seconds,
+            label=label,
+            started_at=started_at,
+            subjects=subjects,
         )
         return record["response"]
 

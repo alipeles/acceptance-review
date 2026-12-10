@@ -54,6 +54,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from acceptance.call_subjects import CallSubjects
 from acceptance.carry import carry_key, decide
 from acceptance.concurrency import map_calls
 from acceptance.defects.jev_context import CodeIndex, TargetedContext, build_context
@@ -368,6 +369,13 @@ def _decide_all(
         first_by_state.setdefault(state, index)
     jev_order = sorted(first_by_state.values())
 
+    def sharing(indexes: list[int]) -> CallSubjects:
+        """Every defect and test whose question one call answers (#454)."""
+        return CallSubjects.of(
+            defects=[items[index][0].defect.id for index in indexes],
+            tests=[items[index][0].test.test_id for index in indexes],
+        )
+
     def ask_jev(index: int) -> float:
         pair, req, ctx = items[index]
         return jev.ask(
@@ -376,6 +384,7 @@ def _decide_all(
             _JEV_QUESTIONS,
             JEV_STAGE,
             label=f"{pair.defect.id}/{pair.test.test_id}",
+            subjects=sharing([i for i, state in enumerate(states) if state == states[index]]),
         )["fails"].probability
 
     asked = dict(zip(jev_order, map_calls(jev_order, ask_jev)))
@@ -386,10 +395,10 @@ def _decide_all(
         for index, probability in enumerate(probabilities)
         if JEV_SURVIVES_AT < probability < JEV_FAILS_AT
     ]
-    subjects = {index: _subject(*items[index]) for index in unsure}
+    subject_texts = {index: _subject(*items[index]) for index in unsure}
     first_by_subject: dict[str, int] = {}
     for index in unsure:
-        first_by_subject.setdefault(subjects[index], index)
+        first_by_subject.setdefault(subject_texts[index], index)
     model_order = sorted(first_by_subject.values())
 
     def ask_model(index: int) -> object:
@@ -398,13 +407,14 @@ def _decide_all(
             assemble(
                 [
                     Block(BlockKind.INSTRUCTIONS, _SYSTEM_PROMPT),
-                    Block(BlockKind.SUBJECT, subjects[index]),
+                    Block(BlockKind.SUBJECT, subject_texts[index]),
                 ]
             ),
             _Fails,
             parse_as=_LenientFails,
             stage=_STAGE,
             label=f"{pair.defect.id}/{pair.test.test_id}",
+            subjects=sharing([i for i in unsure if subject_texts[i] == subject_texts[index]]),
         ).fails
 
     answered = dict(
@@ -420,7 +430,7 @@ def _decide_all(
         if probability <= JEV_SURVIVES_AT:
             decisions.append(_Decision(False, PairJudge.JEV, probability))
             continue
-        fails = answered[first_by_subject[subjects[index]]]
+        fails = answered[first_by_subject[subject_texts[index]]]
         if isinstance(fails, bool):
             decisions.append(_Decision(fails, PairJudge.MODEL, probability))
             continue

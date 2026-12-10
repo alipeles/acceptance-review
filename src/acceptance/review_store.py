@@ -26,10 +26,16 @@ class ReviewStore:
     def path_for(self, reviewed_revision: str) -> Path:
         return self.root / f"{reviewed_revision}.json"
 
+    @staticmethod
+    def serialize(review: Review) -> str:
+        """The exact text `write` stores. The run record saves the same text, so
+        its copy of a review is the stored one byte for byte (#455)."""
+        return review.to_canonical_json() + "\n"
+
     def write(self, review: Review) -> Path:
         self.root.mkdir(parents=True, exist_ok=True)
         path = self.path_for(review.reviewed_revision)
-        path.write_text(review.to_canonical_json() + "\n")
+        path.write_text(self.serialize(review), encoding="utf-8")
         return path
 
     def read(self, reviewed_revision: str) -> Review | None:

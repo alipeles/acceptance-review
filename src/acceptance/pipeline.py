@@ -95,8 +95,30 @@ from acceptance.review_state import (
     Review,
     UnrequestedChangeDisposition,
 )
+from acceptance.stage_outputs import (
+    CoverageOutput,
+    DeclarationOutput,
+    DefectEnumerationOutput,
+    DispositionOutput,
+    ExecutionTierOutput,
+    HeldBack,
+    LinkingOutput,
+    OpenQuestionOutput,
+    RecommendationOutput,
+    SupportDerivationOutput,
+    SynthesisOutput,
+    TestEvidenceOutput,
+    UnrequestedOutput,
+    VerdictOutput,
+)
+from acceptance.stages import StageLog
 from acceptance.supplied_ids import UnusableAnswer, UnusableAnswerLog
 from acceptance.verdict import derive_verdict
+
+# Why a step held an obligation back, as its saved output records it (#455).
+_NO_TESTS_OWED = "requires no test evidence"
+_NO_CODE_OWED = "requires no code evidence"
+_DERIVED_FROM_QUESTION = "derived from a resolved open question, so addressed by construction"
 
 _SEVERITY_BY_STATUS = {
     CoverageStatus.NOT_ADDRESSED: "high",
@@ -406,11 +428,17 @@ def run_review(
     ledger_sink: list | None = None,
     execution: ExecutionSettings | None = None,
     jev: JevProvider | None = None,
+    stages: StageLog | None = None,
 ) -> Review:
     """Run the full static review pipeline and return the assembled Review.
 
     `jev` replaces the provider the pair judge asks first (#385), for tests;
     `None` calls Jev itself, recorded and replayed through `client`.
+
+    Every step runs inside `stages.stage(...)`, named from `acceptance.stages`
+    (#453), so each is timed and counted whether or not it calls a model.
+    `stages` is the run record's log; without one the steps are timed into a
+    log nobody reads, which is what the benchmark gets.
 
     With `prior`, this is an incremental re-run (M7.5): obligations the new work
     could not have affected keep their prior judgments and the per-obligation
@@ -424,14 +452,26 @@ def run_review(
     # before the first such stage, which is decomposition — it supplies the
     # requirement ids.
     unusable = UnusableAnswerLog()
+    log = stages if stages is not None else StageLog()
 
-    parsed = parse_task_file(task_text)
+    with log.stage("task file parsing") as step:
+        parsed = parse_task_file(task_text)
+        step.produced(parsed_block_count(parsed))
+        step.output(parsed)
     # Claims (#436): every unit of the mandate, decided as background or not,
     # and a verbatim claim from each one that is not.
-    claim_set = build_claims(parsed, client, unusable)
+    with log.stage("unit classification") as step:
+        claim_set = build_claims(parsed, client, unusable)
+        step.given(len(claim_set.units))
+        step.produced(len(claim_set.claims))
+        step.output(claim_set)
     # Synthesis (#437): the obligation set built from those claims. Since #449
     # it is THE obligation set; nothing derives obligations per requirement.
-    synthesis = synthesize(claim_set, client, unusable)
+    with log.stage("synthesis") as step:
+        step.given(len(claim_set.claims))
+        synthesis = synthesize(claim_set, client, unusable)
+        step.produced(len(synthesis.obligations))
+        step.output(SynthesisOutput(obligations=synthesis.obligations, uncited=synthesis.uncited))
     # Linking stays as residual de-duplication (design §5 step 8), labelled by
     # claim. `ledger_prior` is a DIFFERENT kind of prior from `prior` above, and
     # the two are deliberately not merged: `prior` is a stored Review, selected by
@@ -439,14 +479,20 @@ def run_review(
     # the operator. Since #449 it carries merge decisions, defect sets and pair
     # verdicts, each keyed on content, and no longer the obligation set (#443
     # rebuilds that carry over claims).
-    linked = link_synthesized_obligations(
-        synthesis.obligations,
-        client,
-        unusable,
-        link_pair_batch_size,
-        link_distance_threshold,
-        ledger_prior,
-    )
+    with log.stage("obligation linking") as step:
+        step.given(len(synthesis.obligations))
+        linked = link_synthesized_obligations(
+            synthesis.obligations,
+            client,
+            unusable,
+            link_pair_batch_size,
+            link_distance_threshold,
+            ledger_prior,
+        )
+        step.produced(len(linked.obligations))
+        step.output(
+            LinkingOutput(obligations=linked.obligations, merge_decisions=linked.merge_decisions)
+        )
     # No stage raises a question about the mandate until #439, so this is empty;
     # resolution below still runs, so the path is in place when one does.
     decomposition_questions: list[OpenQuestion] = []
@@ -458,9 +504,21 @@ def run_review(
     # obligation nothing had judged, which is the silence the change exists to
     # remove. It depends only on the questions and the diff, so it is free to
     # move.
-    resolutions = resolve_open_questions(decomposition_questions, change_set, client, unusable)
-    open_questions = apply_open_question_resolutions(decomposition_questions, resolutions)
-    question_obligations = derive_obligations(open_questions, resolutions)
+    with log.stage("open-question judgment") as step:
+        step.given(len(decomposition_questions))
+        if not decomposition_questions:
+            step.skipped("no open questions were raised")
+        resolutions = resolve_open_questions(decomposition_questions, change_set, client, unusable)
+        open_questions = apply_open_question_resolutions(decomposition_questions, resolutions)
+        question_obligations = derive_obligations(open_questions, resolutions)
+        step.produced(len(question_obligations))
+        step.output(
+            OpenQuestionOutput(
+                open_questions=open_questions,
+                resolutions=resolutions,
+                obligations=question_obligations,
+            )
+        )
     derived_ids = {obligation.id for obligation in question_obligations}
     obligations = linked.obligations + question_obligations
 
@@ -493,13 +551,24 @@ def run_review(
     # migration: landing enumeration beside the existing chain rather than in
     # place of it is what lets a later rating movement be attributed to one
     # cause instead of three.
-    defect_sets = enumerate_defects(
-        needs_tests,
-        change_set,
-        client,
-        unusable,
-        prior=list(ledger_prior.defect_sets) if ledger_prior is not None else None,
-    )
+    with log.stage("defect enumeration") as step:
+        step.given(len(needs_tests))
+        if not needs_tests:
+            step.skipped("no obligation requires test evidence")
+        defect_sets = enumerate_defects(
+            needs_tests,
+            change_set,
+            client,
+            unusable,
+            prior=list(ledger_prior.defect_sets) if ledger_prior is not None else None,
+        )
+        step.produced(_defect_count(defect_sets))
+        step.output(
+            DefectEnumerationOutput(
+                defect_sets=defect_sets,
+                held_back=[HeldBack(obligation_id=o.id, reason=_NO_TESTS_OWED) for o in no_tests],
+            )
+        )
 
     # Every obligation reaches every stage below (#293). There used to be a
     # narrowing here — `obligations_to_rederive`, which dropped any obligation
@@ -515,7 +584,11 @@ def run_review(
     # requirements, so no stored judgement about it can be trusted (#144). The
     # ledger enforces it for the parts that still carry.
 
-    discovered = discover_tests(repo, change_set)
+    with log.stage("test discovery") as step:
+        step.given(len(change_set.files))
+        discovered = discover_tests(repo, change_set)
+        step.produced(len(discovered.tests))
+        step.output(discovered)
 
     # Pair judgement runs HERE — after discovery, because it needs the tests, and
     # before the mapping chain below only so a reader meets the two questions in
@@ -538,39 +611,57 @@ def run_review(
     #
     # Off unless the caller opted in: §8.3 makes execution conditional on a
     # feasibility probe, and #42 (M8.1) is that probe and does not exist yet.
-    attempts, executed_verdicts, set_aside_tests, execution_decision = _run_execution_tier(
-        defect_sets, discovered.tests, change_set, repo, client, unusable, execution
-    )
+    with log.stage("execution tier") as step:
+        step.given(_defect_count(defect_sets))
+        attempts, executed_verdicts, set_aside_tests, execution_decision = _run_execution_tier(
+            defect_sets, discovered.tests, change_set, repo, client, unusable, execution
+        )
+        if not execution_decision.run:
+            step.skipped(execution_decision.reason)
+        step.produced(len(attempts))
+        step.output(
+            ExecutionTierOutput(
+                decision=execution_decision,
+                attempts=attempts,
+                verdicts=executed_verdicts,
+                set_aside=set_aside_tests,
+            )
+        )
 
-    pair_mapping = judge_pairs(
-        # Only the defects injection could not reach. The FULL `defect_sets` still
-        # goes to `derive_support` below, so a criterion's denominator is
-        # unchanged — what shrinks is the question put to the model, not the bar.
-        remaining_defect_sets(attempts, defect_sets),
-        discovered.tests,
-        change_set,
-        client,
-        repo=repo,
-        tests_per_batch=tests_per_batch,
-        unusable=unusable,
-        prior=list(ledger_prior.pair_verdicts) if ledger_prior is not None else None,
-        # The second, weaker use of the run above (#340). `remaining_defect_sets`
-        # removes whole defects and needs a VERIFIED edit to do it; this removes
-        # individual pairs and needs only an observed one, because what it
-        # produces is not a verdict. The two are deliberately separate arguments:
-        # collapsing them would let an unverified edit do a verified edit's job.
-        skipped=pairs_not_worth_asking(attempts)
-        if (execution is not None and execution.route_pairs)
-        else None,
-        # #348: within whatever pairs the two filters above leave, walk each
-        # defect's tests in similarity order and stop once it is covered. It
-        # composes with them rather than replacing either — they decide which
-        # pairs reach the judge, this decides the order and where to stop.
-        stop_after_kills=stop_after_kills,
-        # Both judges are shown the requirement a defect threatens (#385).
-        requirements={o.id: requirement_text(o) for o in needs_tests},
-        jev=jev,
-    )
+    with log.stage("defect-to-test pair mapping") as step:
+        remaining = remaining_defect_sets(attempts, defect_sets)
+        step.given(_defect_count(remaining))
+        pair_mapping = judge_pairs(
+            # Only the defects injection could not reach. The FULL `defect_sets` still
+            # goes to `derive_support` below, so a criterion's denominator is
+            # unchanged — what shrinks is the question put to the model, not the bar.
+            remaining,
+            discovered.tests,
+            change_set,
+            client,
+            repo=repo,
+            tests_per_batch=tests_per_batch,
+            unusable=unusable,
+            prior=list(ledger_prior.pair_verdicts) if ledger_prior is not None else None,
+            # The second, weaker use of the run above (#340). `remaining_defect_sets`
+            # removes whole defects and needs a VERIFIED edit to do it; this removes
+            # individual pairs and needs only an observed one, because what it
+            # produces is not a verdict. The two are deliberately separate arguments:
+            # collapsing them would let an unverified edit do a verified edit's job.
+            skipped=pairs_not_worth_asking(attempts)
+            if (execution is not None and execution.route_pairs)
+            else None,
+            # #348: within whatever pairs the two filters above leave, walk each
+            # defect's tests in similarity order and stop once it is covered. It
+            # composes with them rather than replacing either — they decide which
+            # pairs reach the judge, this decides the order and where to stop.
+            stop_after_kills=stop_after_kills,
+            # Both judges are shown the requirement a defect threatens (#385).
+            requirements={o.id: requirement_text(o) for o in needs_tests},
+            jev=jev,
+        )
+        step.produced(len(pair_mapping.verdicts))
+        step.output(pair_mapping)
     # One list, two provenances. `PairVerdict.tier` is what tells them apart, and
     # `derive_support` reduces both with the same arithmetic — which is what
     # keeps the rating a single implementation rather than a static one and an
@@ -605,23 +696,30 @@ def run_review(
     # always recomputed. #292's anchored re-judgement is retired for the same
     # reason — it existed to stop a re-asked judge moving a rating for no reason,
     # and nothing is re-asked.
-    support = derive_support(needs_tests, defect_sets, verdicts, pair_mapping.unjudged)
-    needs_tests = apply_derived_support(needs_tests, support)
+    with log.stage("support derivation") as step:
+        step.given(len(needs_tests))
+        support = derive_support(needs_tests, defect_sets, verdicts, pair_mapping.unjudged)
+        needs_tests = apply_derived_support(needs_tests, support)
+        obligations = _in_original_order(obligations, needs_tests + no_tests)
+        # After the derivation, deliberately: an obligation whose judgment was
+        # never obtained must not carry a class inferred from its absence. A
+        # re-run cannot improve a judgment it did not re-examine, and neither can
+        # a first run claim one it never made.
+        obligations = _apply_indeterminate(obligations, unusable)
+        step.produced(len(support))
+        step.output(SupportDerivationOutput(support=support, obligations=obligations))
 
     # Still extracted, and still structural. The declaration comparison below
     # reads it, so it outlives the two stages that used to (#316). Its criterion
     # links are the derived edge now — test → defect → obligation — rather than
     # the retired mapping stage's answer.
-    test_evidence = extract_test_evidence(
-        repo, discovered.tests, change_set, tests_to_obligations(support)
-    )
-
-    obligations = _in_original_order(obligations, needs_tests + no_tests)
-    # After the derivation, deliberately: an obligation whose judgment was never
-    # obtained must not carry a class inferred from its absence. A re-run cannot
-    # improve a judgment it did not re-examine, and neither can a first run claim
-    # one it never made.
-    obligations = _apply_indeterminate(obligations, unusable)
+    with log.stage("test evidence extraction") as step:
+        step.given(len(discovered.tests))
+        test_evidence = extract_test_evidence(
+            repo, discovered.tests, change_set, tests_to_obligations(support)
+        )
+        step.produced(len(test_evidence))
+        step.output(TestEvidenceOutput(evidence=test_evidence))
 
     # A derived obligation is `addressed` by construction — its resolution had
     # to cite the hunks that answer the question, so the code is already located
@@ -636,113 +734,188 @@ def run_review(
     def _classifiable(obligation: Obligation) -> bool:
         return obligation.id not in derived_ids and obligation.required_evidence.requires_code
 
-    to_classify = [o for o in obligations if _classifiable(o)]
-    held_out = [o for o in obligations if not _classifiable(o)]
-    coverages = classify_coverage(to_classify, change_set, client, unusable)
-    obligations = _in_original_order(
-        obligations, _apply_coverage_status(to_classify, coverages) + held_out
-    )
-    unrequested = detect_unrequested_changes(obligations, change_set, client, unusable)
-    dispositioned = classify_dispositions(
-        unrequested, obligations, coverages, change_set, policy, client
-    )
-    prescribed = recommend_tests(
-        obligations, defect_sets, pair_mapping.verdicts, change_set, client, unusable
-    )
-    recommendations = prescribed.recommendations
-    # Re-applied after the recommendation stage, not only before it (#275). The
-    # first call above runs at strength time, and an obligation this stage was
-    # asked about and got no answer for is marked `indeterminate` here — after
-    # that first pass. Without the second application the mark would be recorded
-    # in the log and never reach the obligation, so the verdict would read the
-    # strength the classifier assigned and come back clean over a prescription
-    # nobody obtained.
-    obligations = _apply_indeterminate(obligations, unusable)
-
-    obligations_by_id = {obligation.id: obligation for obligation in obligations}
-    findings = [
-        coverage_finding(obligations_by_id[coverage.obligation_id], coverage)
-        for coverage in coverages
-        if coverage.status != CoverageStatus.ADDRESSED
-    ]
-
-    delta = None
-    if prior is not None:
-        # No findings are carried any more, and that is a consequence of #293
-        # rather than an omission. Findings here are coverage findings, and
-        # coverage is now classified for every obligation on every run — so there
-        # is no obligation this run failed to re-examine, and nothing whose gap
-        # could be silently dropped. The wholesale `merge_carried_forward` that
-        # used to do this had nothing left to carry once that narrowing went.
-        #
-        # Recommendations are the exception, and since #316 they are carried on
-        # the DEFECT axis. Every criterion is classified on every run now and
-        # every uncovered defect is prescribed for on every run, so the case this
-        # used to cover — a criterion keeping a stored rating and therefore never
-        # asked about — no longer exists. What is left is a defect the stage
-        # asked about and got no answer for (#275); the prior run's prescription
-        # for that same defect is still the right instruction, and without this
-        # one omitted answer would delete a still-open instruction from the
-        # report.
-        prescribed_ids = {recommendation.defect_id for recommendation in recommendations}
-        recommendations = recommendations + [
-            recommendation
-            for recommendation in carried_recommendations(prior, prescribed.unobtained)
-            if recommendation.defect_id not in prescribed_ids
-        ]
-    findings.extend(
-        finding
-        for finding in (unrequested_finding(change) for change in dispositioned)
-        if finding is not None
-    )
-    findings.extend(unusable_answer_finding(answer) for answer in unusable.answers)
-
-    if declaration_text is not None:
-        declaration = parse_declaration(declaration_text)
-        mismatches = compare_declaration(
-            declaration, obligations, change_set, test_evidence, client
+    with log.stage("coverage classification") as step:
+        to_classify = [o for o in obligations if _classifiable(o)]
+        held_out = [o for o in obligations if not _classifiable(o)]
+        step.given(len(to_classify))
+        if not to_classify:
+            step.skipped("no obligation requires code evidence")
+        coverages = classify_coverage(to_classify, change_set, client, unusable)
+        obligations = _in_original_order(
+            obligations, _apply_coverage_status(to_classify, coverages) + held_out
         )
-        findings.extend(declaration_mismatch_finding(m) for m in mismatches)
-    else:
-        declaration = None
-        findings.append(declaration_absent_finding())
+        step.produced(len(coverages))
+        step.output(
+            CoverageOutput(
+                coverages=coverages,
+                held_back=[
+                    HeldBack(
+                        obligation_id=o.id,
+                        reason=_DERIVED_FROM_QUESTION if o.id in derived_ids else _NO_CODE_OWED,
+                    )
+                    for o in held_out
+                ],
+                obligations=obligations,
+            )
+        )
+    with log.stage("unrequested-change detection") as step:
+        step.given(len(obligations))
+        unrequested = detect_unrequested_changes(obligations, change_set, client, unusable)
+        step.produced(len(unrequested))
+        step.output(UnrequestedOutput(changes=unrequested))
+    with log.stage("disposition judgment") as step:
+        step.given(len(unrequested))
+        if not unrequested:
+            step.skipped("no unrequested change was detected")
+        dispositioned = classify_dispositions(
+            unrequested, obligations, coverages, change_set, policy, client
+        )
+        step.produced(len(dispositioned))
+        step.output(DispositionOutput(dispositioned=dispositioned))
+    with log.stage("test recommendation") as step:
+        step.given(len(obligations))
+        prescribed = recommend_tests(
+            obligations, defect_sets, pair_mapping.verdicts, change_set, client, unusable
+        )
+        recommendations = prescribed.recommendations
+        # Re-applied after the recommendation stage, not only before it (#275).
+        # The first call above runs at strength time, and an obligation this
+        # stage was asked about and got no answer for is marked `indeterminate`
+        # here — after that first pass. Without the second application the mark
+        # would be recorded in the log and never reach the obligation, so the
+        # verdict would read the strength the classifier assigned and come back
+        # clean over a prescription nobody obtained.
+        obligations = _apply_indeterminate(obligations, unusable)
+        if prior is not None:
+            # No findings are carried any more, and that is a consequence of
+            # #293 rather than an omission. Findings here are coverage findings,
+            # and coverage is now classified for every obligation on every run —
+            # so there is no obligation this run failed to re-examine, and
+            # nothing whose gap could be silently dropped. The wholesale
+            # `merge_carried_forward` that used to do this had nothing left to
+            # carry once that narrowing went.
+            #
+            # Recommendations are the exception, and since #316 they are carried
+            # on the DEFECT axis. Every criterion is classified on every run now
+            # and every uncovered defect is prescribed for on every run, so the
+            # case this used to cover — a criterion keeping a stored rating and
+            # therefore never asked about — no longer exists. What is left is a
+            # defect the stage asked about and got no answer for (#275); the
+            # prior run's prescription for that same defect is still the right
+            # instruction, and without this one omitted answer would delete a
+            # still-open instruction from the report.
+            prescribed_ids = {recommendation.defect_id for recommendation in recommendations}
+            recommendations = recommendations + [
+                recommendation
+                for recommendation in carried_recommendations(prior, prescribed.unobtained)
+                if recommendation.defect_id not in prescribed_ids
+            ]
+        step.produced(len(recommendations))
+        step.output(
+            RecommendationOutput(
+                prescribed=prescribed,
+                carried=recommendations[len(prescribed.recommendations) :],
+                obligations=obligations,
+            )
+        )
 
-    completion = derive_verdict(obligations, findings, open_questions, claim_set, synthesis.uncited)
-    if prior is not None:
-        delta = compute_delta(prior, obligations, completion.verdict.value)
+    with log.stage("declaration comparison") as step:
+        if declaration_text is not None:
+            declaration = parse_declaration(declaration_text)
+            step.given(len(obligations))
+            mismatches = compare_declaration(
+                declaration, obligations, change_set, test_evidence, client
+            )
+            step.produced(len(mismatches))
+        else:
+            declaration = None
+            mismatches = []
+            step.skipped("no declaration was supplied")
+        step.output(DeclarationOutput(declaration=declaration, mismatches=mismatches))
 
-    return Review(
-        mode="local",
-        reviewed_revision=reviewed_revision,
-        task_source=task_source_for(task_text, task_identifier),
-        delta=delta,
-        # Stamped here, at the end, rather than accepted from the caller: only
-        # after the calls have run does the client know which determinism
-        # controls the provider honoured (#160).
-        provenance=provenance_for(client),
-        obligation_map=obligations,
-        # Synthesis's output before linking, kept as provenance (#144). No reader
-        # sees it; it is what makes a movement in `obligation_map` attributable
-        # to synthesis or to linking rather than ambiguous between them.
-        derived_obligation_map=synthesis.obligations,
-        claim_set=claim_set,
-        synthesized_obligations=synthesis.obligations,
-        uncited_claims=synthesis.uncited,
-        open_questions=open_questions,
-        defect_sets=defect_sets,
-        # Both provenances, in one list, distinguished by `PairVerdict.tier`.
-        # Storing only the judged half would leave a stored review unable to
-        # reproduce its own rating, since the executed verdicts are what several
-        # criteria rest on.
-        pair_verdicts=verdicts,
-        unjudged_pairs=pair_mapping.unjudged,
-        mutation_attempts=attempts,
-        set_aside_tests=set_aside_tests,
-        execution_decision=execution_decision,
-        change_set=change_set,
-        declaration=declaration,
-        findings=findings,
-        recommendations=recommendations,
-        unobtained_recommendations=prescribed.unobtained,
-        completion=completion,
+    with log.stage("verdict") as step:
+        obligations_by_id = {obligation.id: obligation for obligation in obligations}
+        findings = [
+            coverage_finding(obligations_by_id[coverage.obligation_id], coverage)
+            for coverage in coverages
+            if coverage.status != CoverageStatus.ADDRESSED
+        ]
+        findings.extend(
+            finding
+            for finding in (unrequested_finding(change) for change in dispositioned)
+            if finding is not None
+        )
+        findings.extend(unusable_answer_finding(answer) for answer in unusable.answers)
+        if declaration is not None:
+            findings.extend(declaration_mismatch_finding(m) for m in mismatches)
+        else:
+            findings.append(declaration_absent_finding())
+        step.given(len(findings))
+
+        completion = derive_verdict(
+            obligations, findings, open_questions, claim_set, synthesis.uncited
+        )
+        delta = None
+        if prior is not None:
+            delta = compute_delta(prior, obligations, completion.verdict.value)
+
+        review = Review(
+            mode="local",
+            reviewed_revision=reviewed_revision,
+            task_source=task_source_for(task_text, task_identifier),
+            delta=delta,
+            # Stamped here, at the end, rather than accepted from the caller:
+            # only after the calls have run does the client know which
+            # determinism controls the provider honoured (#160).
+            provenance=provenance_for(client),
+            obligation_map=obligations,
+            # Synthesis's output before linking, kept as provenance (#144). No
+            # reader sees it; it is what makes a movement in `obligation_map`
+            # attributable to synthesis or to linking rather than ambiguous
+            # between them.
+            derived_obligation_map=synthesis.obligations,
+            claim_set=claim_set,
+            synthesized_obligations=synthesis.obligations,
+            uncited_claims=synthesis.uncited,
+            open_questions=open_questions,
+            defect_sets=defect_sets,
+            # Both provenances, in one list, distinguished by `PairVerdict.tier`.
+            # Storing only the judged half would leave a stored review unable to
+            # reproduce its own rating, since the executed verdicts are what
+            # several criteria rest on.
+            pair_verdicts=verdicts,
+            unjudged_pairs=pair_mapping.unjudged,
+            mutation_attempts=attempts,
+            set_aside_tests=set_aside_tests,
+            execution_decision=execution_decision,
+            change_set=change_set,
+            declaration=declaration,
+            findings=findings,
+            recommendations=recommendations,
+            unobtained_recommendations=prescribed.unobtained,
+            completion=completion,
+        )
+        step.produced(1)
+        # The whole Review is saved by the step that stores it; this step's own
+        # file is what it derived.
+        step.output(VerdictOutput(findings=findings, completion=completion, delta=delta))
+    return review
+
+
+def parsed_block_count(parsed) -> int:
+    """How many blocks the task file parse routed, across all its fields."""
+    return sum(
+        len(blocks)
+        for blocks in (
+            parsed.behavior,
+            parsed.constraints,
+            parsed.scope_exclusions,
+            parsed.completion_expectations,
+            parsed.context,
+            parsed.unclaimed,
+        )
     )
+
+
+def _defect_count(defect_sets: list[DefectSet]) -> int:
+    return sum(len(defect_set.defects) for defect_set in defect_sets)

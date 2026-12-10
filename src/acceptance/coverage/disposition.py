@@ -76,6 +76,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
+from acceptance.call_subjects import CallSubjects, WholeInput
 from acceptance.config import ScopeExpansionPolicy
 from acceptance.coverage.classify import CoverageStatus, ImplementationCoverage
 from acceptance.coverage.prompt import DiffRef
@@ -432,7 +433,17 @@ def _judge_disposition(
             _subject_block(change, change_set),
         ]
     )
-    result = client.complete(messages, _DispositionJudgment, stage=_STAGE)
+    result = client.complete(
+        messages,
+        _DispositionJudgment,
+        stage=_STAGE,
+        # An unrequested change has no id; the hunks it covers name it. One
+        # with no hunk (detection drops those) was judged against the change.
+        subjects=CallSubjects.of(
+            whole=None if change.diff_refs else WholeInput.CHANGE,
+            hunks=[f"{ref.file}#{ref.hunk_header}" for ref in change.diff_refs],
+        ),
+    )
     return _dispositioned(change, result.disposition, result.rationale, decided_by="model")
 
 
