@@ -8,7 +8,7 @@
 // before this run (evidence cost less spend). Stored words (the result, a
 // step's name, the reason a step did nothing, an error) are shown as stored.
 
-import { money, result as runResult, revisions, seconds, since } from './runs-format.js';
+import { label, money, result as runResult, revisions, seconds, since } from './runs-format.js';
 
 const DASH = '—';
 
@@ -114,9 +114,13 @@ export function header(view, now = Date.now()) {
   const error = stopped(run, view.progress);
   if (state === 'running') shown.detail = going(view, now);
   const live = isWatched(view);
+  const named = label(summary);
   return {
     crumb: `${run.command} ${run.run_id.slice(0, 8)}`,
-    title: run.task_path || 'no task file',
+    title: named.title,
+    // The task file, shown beside the label in smaller type (#492); null when
+    // the title already is the file name.
+    taskFile: named.file,
     meta,
     // A run that stopped says where and why once, in `error`, not twice.
     result: { ...shown, detail: error ? '' : shown.detail, rationale: summary.rationale || '' },

@@ -231,7 +231,8 @@ def test_a_check_run_is_listed_as_running_before_it_finishes(
         "process_alive": None,
         "current": None,
         "upcoming": [],
-        "last_stage": "result storage",
+        # The label step runs last (#492).
+        "last_stage": "run labelling",
     }
 
 

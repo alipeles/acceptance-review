@@ -252,8 +252,10 @@ def test_a_completed_check(screen):
     row = rows["a41c09e77d2b5f10"]
     assert row["started"] == "Today 14:02"
     assert row["command"] == "check"
+    # Its saved task text has no Task section, so the fallback is the file name.
     assert row["task"] == {
         "title": "current-task.md",
+        "file": None,
         "sub": "run a41c09e77d2b5f10 · continues 27526bbc",
     }
     assert row["revisions"] == "9527671 → 48220c4"
@@ -320,6 +322,44 @@ def test_the_filter_buttons_count_and_select_runs(screen):
     assert formatted["counts"] == {"all": 6, "check": 5, "decompose": 1, "failed": 2}
     assert set(formatted["filtered"]["failed"]) == {"0d5e81c3a7f92b46", "20261101-older-layout"}
     assert formatted["filtered"]["decompose"] == ["71b7cce4f5e19e64"]
+
+
+# --- what each run is about (#492) ------------------------------------------------
+
+
+def test_a_run_with_a_stored_label_shows_it_with_the_task_file_beside_it():
+    entry = _entry_with_verdict("incomplete")
+    entry["label"] = {
+        "text": "Coupon codes with a capped discount",
+        "source": "model",
+        "task_file": "t.md",
+    }
+    (row,) = _format({"runs": [entry]})["rows"]
+    assert row["task"]["title"] == "Coupon codes with a capped discount"
+    assert row["task"]["file"] == "t.md"
+
+
+def test_an_old_run_shows_its_first_task_sentence_and_one_without_saved_text_its_file(screen):
+    _, rows = screen
+    # The committed fixture check predates labels; its saved task text has a
+    # Task section, so it shows that section's first sentence.
+    assert rows[CHECK_FIXTURE]["task"]["title"] == (
+        "The schedule pays the loan off in equal monthly payments."
+    )
+    assert rows[CHECK_FIXTURE]["task"]["file"] == "task.md"
+    # The older layout saved no task text, so only its file name is left.
+    assert rows["20261101-older-layout"]["task"]["title"] == "task.md"
+    assert rows["20261101-older-layout"]["task"]["file"] is None
+
+
+def test_only_a_run_with_no_task_section_to_read_is_titled_by_its_file_name(cli_listing, screen):
+    formatted, _ = screen
+    for entry, row in zip(cli_listing["runs"], formatted["rows"], strict=True):
+        if entry["label"]["source"] == "file name":
+            assert row["task"]["title"] == entry["run"]["task_path"]
+        else:
+            assert row["task"]["title"] == entry["label"]["text"] != entry["run"]["task_path"]
+            assert row["task"]["file"] == entry["run"]["task_path"]
 
 
 def test_no_runs_at_all(tmp_path):

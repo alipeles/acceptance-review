@@ -95,11 +95,24 @@ export function revisions(run) {
   return `${run.base ? shortRevision(run.base) : '?'} → ${run.head ? shortRevision(run.head) : '?'}`;
 }
 
+// What the run is about, from the read layer's `label` (#492): the label the
+// model wrote, or, for a run without one, the first sentence of its Task
+// section, or else the file name. `file` is the task file, shown beside the
+// label in smaller type; null when the title already is the file name.
+export function label(entry) {
+  const run = entry.run;
+  const stored = entry.label;
+  if (!stored || stored.source === 'file name') {
+    return { title: run.task_path || (stored && stored.text) || 'no task file', file: null };
+  }
+  return { title: stored.text, file: run.task_path || stored.task_file || null };
+}
+
 export function task(entry) {
   const run = entry.run;
   const sub = [`run ${run.run_id}`];
   if (run.continues) sub.push(`continues ${run.continues.slice(0, 8)}`);
-  return { title: run.task_path || 'no task file', sub: sub.join(' · ') };
+  return { ...label(entry), sub: sub.join(' · ') };
 }
 
 const VERDICT_TONES = {

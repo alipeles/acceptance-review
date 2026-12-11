@@ -27,7 +27,9 @@ const RENDER = {
   command: (c) => h('span', { class: 'mono cell-strong' }, c.command),
   task: (c) =>
     h('span', { class: 'cell-stack' },
-      h('span', { class: 'cell-title' }, c.task.title),
+      h('span', { class: 'cell-title' },
+        h('span', { 'data-label': true }, c.task.title),
+        c.task.file ? h('span', { class: 'mono cell-file', 'data-task-file': true }, c.task.file) : null),
       h('span', { class: 'mono cell-sub' }, c.task.sub)),
   revisions: (c) => h('span', { class: 'mono cell-rev' }, c.revisions),
   result: (c) =>

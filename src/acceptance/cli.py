@@ -60,7 +60,7 @@ from acceptance.requirement.claims import build_claims
 from acceptance.requirement.ledger import LedgerEntry, LedgerStore, MergeDecision, new_run_id
 from acceptance.requirement.linking import link_synthesized_obligations
 from acceptance.requirement.synthesis import synthesize
-from acceptance.requirement.task_file import parse_task_file
+from acceptance.requirement.task_file import ParsedTaskFile, parse_task_file
 from acceptance.rerun import find_prior_review, task_digest
 from acceptance.review_state import (
     ChangeSet,
@@ -72,6 +72,7 @@ from acceptance.review_state import (
     UnitDecision,
 )
 from acceptance.review_store import ReviewStore
+from acceptance.run_label import LABEL_STAGE, write_label
 from acceptance.run_record import (
     DECOMPOSE_RESULT_FILE,
     REVIEW_FILE,
@@ -97,6 +98,7 @@ from acceptance.stage_outputs import (
     LinkingOutput,
     PriorRunLookupOutput,
     ResultStorageOutput,
+    RunLabellingOutput,
     SynthesisOutput,
 )
 from acceptance.supplied_ids import UnusableAnswerLog
@@ -404,7 +406,34 @@ def _check(
             ledger_run_id = run_id
         step.produced(written)
         step.output(ResultStorageOutput(review_path=str(review_path), ledger_run_id=ledger_run_id))
+    _label_run(recorder, parse_task_file(task_text), client)
     return review
+
+
+def _label_run(recorder: RunRecorder, parsed: ParsedTaskFile, client: ModelClient) -> None:
+    """Write the run's label to `run.json` (#492); a failed call never fails the run.
+
+    Runs after the review is built and stored, so the label call cannot reach
+    the review, even through its record of which model each stage used. On any
+    failure the step records why and the read layer shows its fallback.
+    """
+    with recorder.stages.stage(LABEL_STAGE) as step:
+        step.given(1 if parsed.behavior else 0)
+        try:
+            label = write_label(parsed, client)
+        except Exception as error:  # noqa: BLE001 - the label must never fail the run
+            failure = f"{type(error).__name__}: {error}"
+            first_line = failure.splitlines()[0] if failure else type(error).__name__
+            step.skipped(f"the label call failed, so the list shows a fallback ({first_line})")
+            step.produced(0)
+            step.output(RunLabellingOutput(failure=failure))
+            return
+        if label is None:
+            step.skipped("the task file has no Task section to label")
+        else:
+            recorder.note(label=label)
+        step.produced(0 if label is None else 1)
+        step.output(RunLabellingOutput(label=label))
 
 
 # The artifact M7.3 used to write. Nothing writes it now (M7.3.r1) — a run only
@@ -574,6 +603,7 @@ def _decompose(
         recorder.save(DECOMPOSE_RESULT_FILE, canonical_json(result.to_dict()) + "\n")
         step.produced(1)
         step.output(ResultStorageOutput(ledger_run_id=run_id))
+    _label_run(recorder, parsed, client)
     return result, unusable
 
 

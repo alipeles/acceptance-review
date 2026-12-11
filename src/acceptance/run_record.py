@@ -156,6 +156,12 @@ class RunRecord(BaseModel):
     # starts and left in place when the run ends, so it also names the last
     # step a run reached. None before the first step, and before #463.
     current_stage: StageStarted | None = None
+    # A few words saying what the task is, written by the model at the end of
+    # the run (#492, `acceptance.run_label`). None while the run is going, when
+    # the label call failed or had no Task section to read, and in a record
+    # written before #492; the read layer then computes a fallback, and nothing
+    # is written back. Run identity, so never in review state.
+    label: str | None = None
 
 
 class RunStore:
