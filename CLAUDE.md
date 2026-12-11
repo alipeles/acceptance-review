@@ -500,6 +500,20 @@ able to see what each stage of a run was given and produced is expected to
 help get decomposition right, and the gates would run on the stage M11 is
 still rebuilding. This block is deleted by #444, the milestone's `CLAUDE.md` task.
 
+#### Gate 1 is data only and Gate 2 is suspended, for every task, until further notice
+
+Decided by the owner 2026-12-11. This overrides the two gates above for
+every task, in every milestone. **Run `decompose` on every task**,
+and save the run under `dogfood-logs/` in the usual layout. Do not treat
+it as a gate. Nobody confirms the breakdown, the open questions are not
+triaged as a stop, and the work continues whatever the run says. Note
+anything surprising in the run's `judgement.md`, and queue tool defects
+as usual. **Gate 2 is suspended**: no `check` before a PR, and no clean
+result required. The owner's reason: the work now is getting the tool to
+work better, mostly by looking at simpler cases (such as the
+sample-invoice project), not by dogfooding the tool on itself. Delete
+this block when the owner restores the gates.
+
 ### Rules that apply at both gates
 
 - **Read the test recommendations before forming an opinion.** When an obligation
