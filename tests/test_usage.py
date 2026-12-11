@@ -209,6 +209,7 @@ def test_every_pipeline_stage_appears_in_the_reported_order():
     from acceptance.coverage.classify import _STAGE as CLASSIFY
     from acceptance.coverage.declaration_comparison import _STAGE as DECLARATION
     from acceptance.coverage.disposition import _STAGE as DISPOSITION
+    from acceptance.coverage.disposition import RISK_CALLS as RISK
     from acceptance.coverage.open_questions import _STAGE as OPEN_QUESTIONS
     from acceptance.coverage.recommendations import _STAGE as RECOMMENDATIONS
     from acceptance.coverage.unrequested import _STAGE as UNREQUESTED
@@ -238,6 +239,7 @@ def test_every_pipeline_stage_appears_in_the_reported_order():
         CLASSIFY,
         UNREQUESTED,
         DISPOSITION,
+        RISK,
         RECOMMENDATIONS,
         DECLARATION,
     }
