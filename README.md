@@ -80,4 +80,4 @@ safe to ship. Use at your own risk.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Proprietary, all rights reserved. See [LICENSE](LICENSE).
