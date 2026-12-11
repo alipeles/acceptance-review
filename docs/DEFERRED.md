@@ -8340,3 +8340,13 @@ the record.
 - **What's wrong:** every run in the list reads "task.md" plus a run id, which says nothing about what was reviewed. The owner asked for the issue title. The checker reads only the task file (local-only invariant, §3.1), so a title has to come from the task file.
 - **Recommendation:** (1) label each run with the first sentence of its Task section by default, falling back to the file name; no format change. (2) Optionally take a title from the file's top heading (`# Task: Volume pricing`). Part 2 changes the task-file format of spec §7.1, so it needs the owner's approval. Rejected: reading the title from an issue tracker, which would break the local-only invariant.
 - **Status:** open
+
+### [2026-12-10] A decision-record deliverable is given an obligation that requires test evidence
+- **Kind:** filing
+- **Found during:** #485, Gate 1 (run 2e97f05eea1f761e, `dogfood-logs/485-gate1-run1/` on branch `485-risky-label`)
+- **Where:** src/acceptance/requirement/ (evidence requirement assigned during decomposition)
+- **Severity:** should-fix
+- **What's wrong:** the task sentence "A decision record explains the change and which verdict a risky change produces…" yielded `decision-record [requested_behavior/explicit, code_and_tests]`. A document cannot be evidenced by a test, so the obligation can never be strongly supported, and Gate 2 on any task that ships a Decision Record cannot come back clean.
+- **Why I didn't act:** decomposition is M11's area (umbrella #435, the decomposition redesign) and out of scope for #485.
+- **Drafted fix:** filing, sub-issue of #181 (decomposition defects). Title: "A decision-record deliverable is given an obligation that requires test evidence". Body: the quotation above, the run id, and why it blocks a clean Gate 2. Acceptance: a requirement whose deliverable is a document gets an evidence requirement that does not demand tests, with a stated reason. Check first whether M11's new decomposition already handles it.
+- **Status:** open
