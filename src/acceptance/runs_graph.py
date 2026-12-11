@@ -193,12 +193,44 @@ class ClaimsToObligations(BaseModel):
     from_open_questions: list[str] = Field(default_factory=list)
 
 
+class PairCatchView(BaseModel):
+    """One defect-test pair a stored verdict says the test catches."""
+
+    defect_id: str
+    test_id: str
+    reason: str = ""
+    # The verdict's `EvidenceTier` by name, lower case with hyphens: `static`
+    # for a prediction made by reading, `defect-killed` for a catch the
+    # sandboxed test runs observed.
+    tier: str
+    # The step whose saved output holds the verdict.
+    stage: str
+    # The model calls that judged this pair, numbered as `GraphNode.calls` is.
+    calls: list[int] = Field(default_factory=list)
+
+
+class DefectsToTests(BaseModel):
+    """The verdicts between defects and tests (#488): every pair judged to
+    catch, and how many pairs were judged or left unjudged in all.
+
+    Only the catches are listed one by one. A pair judged not to catch has no
+    line on the graph, so listing them would draw nothing; they are counted.
+    """
+
+    judged: int = 0
+    catching: int = 0
+    unjudged: int = 0
+    catches: list[PairCatchView] = Field(default_factory=list)
+
+
 class GraphSteps(BaseModel):
     """Each step's own output between two kinds of node, for the viewer to
     unhide (#488). None where the run saved no output for that step."""
 
     task_text_to_claims: list[UnitDecisionView] | None = None
     claims_to_obligations: ClaimsToObligations | None = None
+    # A `check` run that saved pair judgement or execution tier output.
+    defects_to_tests: DefectsToTests | None = None
 
 
 class TestGroupKind(str, Enum):
@@ -599,13 +631,52 @@ def _judging_calls(calls: list[dict[str, Any]]) -> list[tuple[int, set[str], set
     return found
 
 
+def _calls_matching(judging: list[tuple[int, set[str], set[str], int]], match: Any) -> list[int]:
+    """The numbers of the judging calls `match` accepts, fewest items first."""
+    chosen = [(size, number) for number, ds, ts, size in judging if match(ds, ts)]
+    return [number for _size, number in sorted(chosen)]
+
+
+def _defects_to_tests(
+    stage_of: list[tuple[PairVerdict, str]],
+    unjudged: list[UnjudgedPair],
+    judging: list[tuple[int, set[str], set[str], int]],
+) -> DefectsToTests:
+    """Every pair judged to catch, once per pair, first verdict first.
+
+    The execution tier's verdicts come before the pair judgement's in
+    `stage_of`, so where both say a pair catches, the observed catch is the one
+    listed.
+    """
+    catches: dict[tuple[str, str], PairCatchView] = {}
+    for verdict, stage in stage_of:
+        key = (verdict.defect_id, verdict.test_id)
+        if not verdict.kills or key in catches:
+            continue
+        catches[key] = PairCatchView(
+            defect_id=verdict.defect_id,
+            test_id=verdict.test_id,
+            reason=verdict.reason,
+            tier=verdict.tier.name.lower().replace("_", "-"),
+            stage=stage,
+            calls=_calls_matching(
+                judging, lambda ds, ts, d=verdict.defect_id, t=verdict.test_id: d in ds and t in ts
+            ),
+        )
+    return DefectsToTests(
+        judged=len(stage_of),
+        catching=sum(1 for verdict, _ in stage_of if verdict.kills),
+        unjudged=len(unjudged),
+        catches=list(catches.values()),
+    )
+
+
 def _attach_judging_calls(
     nodes: dict[str, GraphNode],
     edges: dict[tuple[str, str], GraphEdge],
-    calls: list[dict[str, Any]],
+    judging: list[tuple[int, set[str], set[str], int]],
 ) -> None:
     """Set `GraphNode.calls` on every defect and test node."""
-    judging = _judging_calls(calls)
     catches: dict[str, set[str]] = {}
     caught_by: dict[str, set[str]] = {}
     for edge in edges.values():
@@ -616,8 +687,7 @@ def _attach_judging_calls(
         caught_by.setdefault(defect, set()).add(test)
 
     def numbers(match: Any) -> list[int]:
-        chosen = [(size, number) for number, ds, ts, size in judging if match(ds, ts)]
-        return [number for _size, number in sorted(chosen)]
+        return _calls_matching(judging, match)
 
     for node in nodes.values():
         if node.kind is GraphNodeKind.TEST:
@@ -789,7 +859,10 @@ def build(directory: Path, record: RunRecord) -> RunGraph:
             )
         add_edge(node_id(GraphNodeKind.DEFECT, verdict.defect_id), test, "PairVerdict.kills", stage)
 
-    _attach_judging_calls(nodes, edges, read_calls(directory))
+    judging = _judging_calls(read_calls(directory))
+    _attach_judging_calls(nodes, edges, judging)
+    if judged is not None or executed is not None:
+        graph.steps.defects_to_tests = _defects_to_tests(stage_of, unjudged, judging)
 
     # Every test discovery found.
     discovery = read_stage_output(directory, DISCOVERY_STAGE)
@@ -813,6 +886,7 @@ def build(directory: Path, record: RunRecord) -> RunGraph:
 __all__ = [
     "ClaimsToObligations",
     "DefectStatus",
+    "DefectsToTests",
     "DraftObligation",
     "GraphEdge",
     "GraphNode",
@@ -823,6 +897,7 @@ __all__ = [
     "LinkedObligation",
     "MergeDecisionView",
     "ObligationStatus",
+    "PairCatchView",
     "RunGraph",
     "TestGroup",
     "TestGroupKind",

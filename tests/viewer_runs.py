@@ -2428,14 +2428,52 @@ def _graph_one_survivor_run(root: Path) -> None:
     _write_review(directory, review.model_copy(update={"obligation_map": rated}))
 
 
+# `GRAPH_ADDED_RUN` (#488) is `GRAPH_RUN` with one more obligation, which
+# open-question judgment added after linking: `first-of-month-counts`, citing
+# claim-03. No saved run, committed or real, has one.
+
+GRAPH_ADDED_RUN = "488a9a9b1e0c0005"
+ADDED = "first-of-month-counts"
+
+
+def _graph_added_run(root: Path) -> None:
+    directory = _copy_fixture(root, root / GRAPH_RUN, GRAPH_ADDED_RUN)
+    units = _load(directory, "unit classification")
+    claim = {c.id: c for c in units.claims}
+    added = Obligation(
+        id=ADDED,
+        description="A payment made on the first of a month counts for that month",
+        type=ObligationType.REQUESTED_BEHAVIOR,
+        importance="normal",
+        explicit=False,
+        observable_behavior="A payment dated the first is listed under that month",
+        required_evidence=RequiredEvidence.CODE_AND_TESTS,
+        claims=[Reference(kind="claim", id="claim-03")],
+        source_spans=[claim["claim-03"].span],
+    )
+    questions = _load(directory, "open-question judgment")
+    _write_output(
+        directory,
+        "open-question judgment",
+        questions.model_copy(update={"obligations": [added]}),
+    )
+    review = _review_of(directory)
+    final = added.model_copy(update={"coverage_status": "addressed"})
+    _write_review(
+        directory,
+        review.model_copy(update={"obligation_map": [*review.obligation_map, final]}),
+    )
+
+
 def write_graph_states(root: Path) -> Path:
-    """The Obligation screen's runs and the Graph tab's four runs under
+    """The Obligation screen's runs and the Graph tab's five runs under
     `root`. Returns `root`."""
     write_obligation_states(root)
     _graph_run(root)
     _graph_no_defect_run(root)
     _graph_no_pairs_run(root)
     _graph_one_survivor_run(root)
+    _graph_added_run(root)
     return root
 
 

@@ -406,6 +406,9 @@ def test_each_click_through_link_opens_the_screen_it_names_for_its_node(
         if node_id.startswith("group:"):
             group = next(g for g in graph["tests"]["groups"] if f"group:{g['kind']}" == node_id)
             assert rest == f"stages/{quote(group['stage'])}"
+        elif node_id.startswith("gap:"):
+            # The gap with nothing to unhide (#488) links to its one step.
+            assert rest == f"stages/{quote('defect enumeration')}"
         elif node["kind"] == "obligation":
             assert rest == f"obligations/{quote(node['ref'], safe='')}"
         elif node["kind"] in ("task_text", "claim"):

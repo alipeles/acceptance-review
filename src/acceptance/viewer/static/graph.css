@@ -76,9 +76,40 @@
 .graph-node.tone-undecided, .graph-swatch.tone-undecided { background: var(--paper); border: 2px dashed #545B69; }
 .graph-node.tone-undecided .graph-node-sub { color: var(--ink-2); }
 
+/* A step's own output (#488): tinted so it reads as intermediate. A merge is
+ * marked with a thicker blue border and says "merged from N drafts". */
+.graph-node.tone-step, .graph-swatch.tone-step { background: #EEF1F6; border: 1px solid var(--line); }
+.graph-node.tone-merge, .graph-swatch.tone-merge { background: #EEF3FF; border: 2px solid #2F5BD0; }
+.graph-node.tone-merge .graph-node-sub { color: #1F3F99; }
+/* An obligation open-question judgment added, while its gap is open. */
+.graph-node.is-added { box-shadow: inset 5px 0 0 #2F5BD0; padding-left: 12px; }
+
+.graph-head.is-step .graph-head-title { color: #1F3F99; }
+.graph-head-link { font-size: 11px; }
+.graph-gap {
+  position: absolute;
+  top: 2px;
+  width: 68px;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 13px;
+  cursor: pointer;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.graph-gap.is-on { background: #EEF3FF; border-color: #2F5BD0; color: #1F3F99; }
+.graph-gap:disabled { cursor: default; color: var(--ink-3); border-style: dashed; }
+
 .graph-node:hover { box-shadow: 0 0 0 2px var(--accent); }
 .graph-node.is-pinned { box-shadow: 0 0 0 3px var(--accent); }
 .graph-node.is-dim { opacity: 0.3; }
+.graph-node.is-added:hover { box-shadow: inset 5px 0 0 #2F5BD0, 0 0 0 2px var(--accent); }
+.graph-node.is-added.is-pinned { box-shadow: inset 5px 0 0 #2F5BD0, 0 0 0 3px var(--accent); }
 
 /* Fixed to the bottom of the window, so a tall graph never pushes it off
  * screen. `.graph-screen` keeps room for it at the foot of the page. */
