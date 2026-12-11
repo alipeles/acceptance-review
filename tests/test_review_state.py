@@ -293,7 +293,7 @@ def test_disposition_on_a_non_unrequested_finding_is_rejected():
             produced_by=Component.STATIC_ANALYZER,
             links=[Link(kind="requirement", ref="task.md:1")],
             related_obligation="Some obligation",
-            disposition=UnrequestedChangeDisposition.RISKY,
+            disposition=UnrequestedChangeDisposition.SEPARABLE,
         )
 
 
@@ -303,6 +303,57 @@ def test_unrequested_change_finding_without_a_disposition_is_allowed():
     finding = _unrequested_finding(disposition=None)
     assert finding.disposition is None
     assert _round_trip(finding) == finding
+
+
+# --- DR-485: risky is a label beside the disposition ---------------------------
+
+
+def test_the_disposition_no_longer_offers_risky():
+    assert {d.value for d in UnrequestedChangeDisposition} == {"in_service", "separable"}
+
+
+def test_an_in_service_and_a_separable_finding_can_each_be_labelled_risky():
+    for disposition in UnrequestedChangeDisposition:
+        finding = _unrequested_finding(
+            disposition=disposition, risky=True, risk_rationale="raises an existing rate"
+        )
+        assert (finding.disposition, finding.risky) == (disposition, True)
+        assert finding.risk_rationale == "raises an existing rate"
+        assert _round_trip(finding) == finding
+
+
+def test_a_risky_label_without_its_own_rationale_is_rejected():
+    for missing in (None, "", "   "):
+        with pytest.raises(ValueError):
+            _unrequested_finding(risky=True, risk_rationale=missing)
+
+
+def test_the_risky_label_on_a_non_unrequested_finding_is_rejected():
+    for label in ({"risky": True, "risk_rationale": "r"}, {"risky": False}):
+        with pytest.raises(ValueError):
+            Finding(
+                type="coverage_gap",
+                severity="high",
+                description="...",
+                evidence_tier=EvidenceTier.STATIC,
+                produced_by=Component.STATIC_ANALYZER,
+                links=[Link(kind="requirement", ref="task.md:1")],
+                related_obligation="Some obligation",
+                **label,
+            )
+
+
+def test_a_stored_risky_disposition_reads_as_separable_and_risky():
+    """A review stored before DR-485 has `disposition: "risky"`; the old prompt
+    defined it as removable, which is `separable`."""
+    stored = _unrequested_finding().to_dict()
+    stored["disposition"] = "risky"
+
+    finding = Finding.from_dict(stored)
+
+    assert finding.disposition is UnrequestedChangeDisposition.SEPARABLE
+    assert finding.risky is True
+    assert finding.risk_rationale
 
 
 def test_review_round_trips_empty():

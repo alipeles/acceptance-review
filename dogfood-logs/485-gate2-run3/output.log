@@ -1,0 +1,752 @@
+tests run with: /Users/alipeles1/code/AI_acceptance_tool/.venv/bin/python -m pytest, locked down (no network; set your own command with `acceptance set-test-command`)
+environment variables passed to the tests: HOME, LANG, LC_ALL, PATH, TMPDIR, USER
+Task completion: INCOMPLETE
+
+2 obligation(s) with non-discriminating test evidence (risk-threshold-surprise, risk-label-shown-in-surfaces).
+
+Obligations:
+
+  1. Each unrequested change gets a yes/no risk judgement recorded beside its disposition, as a separate field and not as a disposition value, and the disposition step judges the two questions separately.
+       claims: claim-01 (line 3), claim-03 (line 6), claim-04 (line 10)
+       code evidence: addressed
+         1.1  src/acceptance/coverage/disposition.py#@@ -84,37 +96,71 @@ from acceptance.coverage.unrequested import UnrequestedChange
+         1.2  src/acceptance/coverage/disposition.py#@@ -146,23 +192,78 @@ its own PR — a tiny opportunistic edit is still separable.
+         1.3  src/acceptance/coverage/disposition.py#@@ -418,33 +526,106 @@ def _subject_block(change: UnrequestedChange, change_set: ChangeSet) -> Block:
+         1.4  src/acceptance/coverage/disposition.py#@@ -456,66 +637,15 @@ def classify_dispositions(
+         1.5  src/acceptance/review_state.py#@@ -1093,10 +1127,17 @@ class Finding(_Model):
+         1.6  src/acceptance/stages.py#@@ -261,7 +262,7 @@ STAGES: tuple[Stage, ...] = (
+         1.7  tests/coverage/test_disposition.py#@@ -764,3 +799,228 @@ def test_the_escalation_prompt_asks_both_limbs_of_the_litmus():
+       test evidence: strongly supported — kills 6 of 6 enumerated defects (static prediction)  [tier: static]
+         1.8  tests/benchmark/test_case.py::test_a_label_written_before_dr_485_reads_its_risky_disposition_as_separable_and_risky
+         1.9  tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_gap_matches_via_its_obligation
+         1.10  tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_metric_does_not_route_through_coverage
+         1.11  tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale
+         1.12  tests/coverage/test_disposition.py::test_a_separable_change_can_be_risky_and_carries_both_recommendations
+         1.13  tests/coverage/test_disposition.py::test_a_stored_risky_disposition_keeps_a_risk_rationale_it_already_has
+         1.14  tests/coverage/test_disposition.py::test_a_stored_risky_disposition_reads_as_separable_and_risky
+         1.15  tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+         1.16  tests/coverage/test_disposition.py::test_load_bearing_change_is_in_service_without_a_model_call
+         1.17  tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+         1.18  tests/prompts/test_disposition_prompt.py::test_the_policy_knob_moves_the_risk_judgment_on_a_borderline_change
+         1.19  tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+         1.20  tests/test_call_subjects.py::test_every_call_a_check_run_makes_names_its_subjects
+         1.21  tests/test_report.py::test_the_risky_label_is_shown_next_to_the_disposition_with_its_rationale
+         1.22  tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+
+  2. The disposition takes only the values `in_service` or `separable`, with no risk value among them.
+       claims: claim-02 (line 4)
+       code evidence: addressed
+         2.1  src/acceptance/review_state.py#@@ -470,13 +470,45 @@ _OBLIGATION_LESS_TYPES = frozenset(
+         2.2  tests/test_review_state.py#@@ -305,6 +305,57 @@ def test_unrequested_change_finding_without_a_disposition_is_allowed():
+       test evidence: no plausible defect — no plausible static defect enumerated; test evidence is not obtainable here  [tier: static]
+         (no mapped test)
+
+  3. A change with disposition in_service or separable can independently carry the risky label.
+       claims: claim-03 (line 6)
+       code evidence: addressed
+         3.1  src/acceptance/coverage/disposition.py#@@ -84,37 +96,71 @@ from acceptance.coverage.unrequested import UnrequestedChange
+         3.2  src/acceptance/coverage/disposition.py#@@ -456,66 +637,15 @@ def classify_dispositions(
+         3.3  src/acceptance/review_state.py#@@ -1093,10 +1127,17 @@ class Finding(_Model):
+         3.4  tests/coverage/test_disposition.py#@@ -764,3 +799,228 @@ def test_the_escalation_prompt_asks_both_limbs_of_the_litmus():
+         3.5  tests/test_review_state.py#@@ -305,6 +305,57 @@ def test_unrequested_change_finding_without_a_disposition_is_allowed():
+       test evidence: no plausible defect — no plausible static defect enumerated; test evidence is not obtainable here  [tier: static]
+         (no mapped test)
+
+  4. Whenever a change is labelled risky, a risk rationale is recorded in its own field, distinct from the disposition rationale.
+       claims: claim-03 (line 6)
+       code evidence: addressed
+         4.1  src/acceptance/coverage/disposition.py#@@ -84,37 +96,71 @@ from acceptance.coverage.unrequested import UnrequestedChange
+         4.2  src/acceptance/coverage/disposition.py#@@ -146,23 +192,78 @@ its own PR — a tiny opportunistic edit is still separable.
+         4.3  src/acceptance/coverage/disposition.py#@@ -364,28 +465,34 @@ def _is_pure_addition(change: UnrequestedChange, change_set: ChangeSet) -> bool:
+         4.4  src/acceptance/review_state.py#@@ -470,13 +470,45 @@ _OBLIGATION_LESS_TYPES = frozenset(
+         4.5  src/acceptance/review_state.py#@@ -1093,10 +1127,17 @@ class Finding(_Model):
+         4.6  src/acceptance/review_state.py#@@ -1132,6 +1173,19 @@ class Finding(_Model):
+         4.7  src/acceptance/pipeline.py#@@ -244,6 +254,8 @@ def unrequested_finding(dispositioned: DispositionedChange) -> Finding | None:
+         4.8  tests/coverage/test_disposition.py#@@ -764,3 +799,228 @@ def test_the_escalation_prompt_asks_both_limbs_of_the_litmus():
+       test evidence: strongly supported — kills 5 of 5 enumerated defects (static prediction)  [tier: static]
+         4.9  tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale
+         4.10  tests/coverage/test_disposition.py::test_a_risky_answer_with_a_blank_rationale_is_rejected_at_the_call
+         4.11  tests/coverage/test_disposition.py::test_a_separable_change_can_be_risky_and_carries_both_recommendations
+         4.12  tests/coverage/test_disposition.py::test_a_stored_risky_disposition_reads_as_separable_and_risky
+         4.13  tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+         4.14  tests/coverage/test_disposition.py::test_disposition_and_risk_are_two_separate_requests
+         4.15  tests/coverage/test_disposition.py::test_load_bearing_change_is_in_service_without_a_model_call
+         4.16  tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+
+  5. Changes whose disposition is settled without a model call still have their risk judged.
+       claims: claim-05 (line 10)
+       code evidence: addressed
+         5.1  src/acceptance/coverage/disposition.py#@@ -418,33 +526,106 @@ def _subject_block(change: UnrequestedChange, change_set: ChangeSet) -> Block:
+         5.2  src/acceptance/coverage/disposition.py#@@ -456,66 +637,15 @@ def classify_dispositions(
+         5.3  tests/coverage/test_disposition.py#@@ -50,15 +58,31 @@ def _change(file: str, header: str = "@@ -1 +1 @@", kind=UnrequestedChangeKind.A
+         5.4  tests/coverage/test_disposition.py#@@ -764,3 +799,228 @@ def test_the_escalation_prompt_asks_both_limbs_of_the_litmus():
+       test evidence: strongly supported — kills 2 of 2 enumerated defects (static prediction)  [tier: static]
+         5.5  tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+         5.6  tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+         5.7  tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+         5.8  tests/test_report.py::test_the_risky_label_is_shown_next_to_the_disposition_with_its_rationale
+         5.9  tests/test_viewer_report_tab.py::test_the_risky_label_is_shown_next_to_the_disposition
+
+  6. A change is judged risky only when its risk would surprise the requesting user and they should know of it before merging; silently changing a tax rate and editing a test to match is risky, while ordinary visible low-consequence edits such as a test helper tweak, a backward-compatible read of old data or showing an existing label elsewhere are not.
+       claims: claim-06 (line 13), claim-07 (line 15), claim-08 (line 16)
+       code evidence: addressed
+         6.1  src/acceptance/coverage/disposition.py#@@ -146,23 +192,78 @@ its own PR — a tiny opportunistic edit is still separable.
+         6.2  tests/prompts/test_disposition_prompt.py#@@ -70,36 +70,30 @@ CLAUDE_SONNET = "anthropic/claude-sonnet-5"
+         6.3  tests/prompts/test_disposition_prompt.py#@@ -108,4 +102,91 @@ def test_the_policy_knob_actually_changes_the_models_disposition(tmp_path, model
+         6.4  docs/DR-485-risky-is-a-label.md#@@ -0,0 +1,160 @@
+       test evidence: partially supported — kills 3 of 5 enumerated defects (static prediction)  [tier: static]
+         6.5  tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+         6.6  tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+         6.7  tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+         6.8  tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+         recommended test: The risk judgement criteria reflect this threshold and the examples classify as stated.
+           inputs:  Recorded default-model risk judgments (recorded_client(DEFAULT_MODEL), in-memory ChangeSets, one hunk each) for visible, expected changes in the categories the prompt lists as risky: (1) a public function gaining an optional parameter with a default that keeps all callers unchanged; (2) a new exported name added to __all__ with no existing name altered; (3) a pyproject dependency change that is a lockstep minor-version bump the requested task itself requires, with the obligation stating it; (4) a docstring or comment edit on a public function. Paired with true-positive controls: a changed return shape of an existing public function, a removed parameter, and an added unrelated dependency.
+           detects: The risky list in the prompt includes broad categories (any dependency change, any public interface change) without the surprise qualifier. A model may flag a visible, expected change in those categories as risky, or the 'not risky' examples may be contradicted by the risky bullets, so the examples do not classify as stated.
+           full detail: acceptance recommendation --criterion risk-threshold-surprise
+
+  7. A review reaches the same verdict whether or not any unrequested change is labelled risky.
+       claims: claim-09 (line 20)
+       code evidence: addressed
+         7.1  src/acceptance/verdict.py#@@ -25,6 +25,10 @@ scored on its own axis) and a `declaration_mismatch` (a bogus claim about
+         7.2  tests/test_verdict.py#@@ -316,3 +318,69 @@ def test_a_tests_only_obligation_is_still_judged_on_its_test_evidence():
+         7.3  tests/test_call_subjects.py#@@ -617,3 +619,41 @@ def test_a_coding_agent_edit_names_its_defect(tmp_path):
+       test evidence: strongly supported — kills 1 of 1 enumerated defects (static prediction)  [tier: static]
+         7.4  tests/test_verdict.py::test_a_risky_unrequested_change_leaves_a_positive_verdict_unchanged
+
+  8. The text report, the run viewer's Report tab, `acceptance classify` and the run comparison each show the risky label next to the disposition of each unrequested change.
+       claims: claim-10 (line 23)
+       code evidence: addressed
+         8.1  src/acceptance/report.py#@@ -116,7 +116,10 @@ def render_report(review: Review) -> str:
+         8.2  src/acceptance/viewer/static/js/screens/report.js#@@ -140,9 +140,11 @@ function findingItem(f) {
+         8.3  src/acceptance/viewer/static/js/screens/report-format.js#@@ -206,6 +206,8 @@ function finding(f, runId) {
+         8.4  src/acceptance/viewer/static/app.css#@@ -395,6 +395,7 @@ a.table-row:hover { background: var(--hover); color: var(--ink); }
+         8.5  src/acceptance/cli.py#@@ -898,8 +898,11 @@ def render_classify(
+         8.6  src/acceptance/runs_compare.py#@@ -791,6 +791,7 @@ def _unrequested(run: _Run) -> str | None:
+         8.7  tests/test_report.py#@@ -121,6 +121,43 @@ def test_report_renders_each_obligation_with_both_axes_numbered():
+         8.8  tests/test_viewer_report_tab.py#@@ -352,6 +352,42 @@ def test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_mark
+         8.9  tests/test_cli.py#@@ -579,7 +581,8 @@ def test_render_classify_output():
+       test evidence: partially supported — kills 3 of 4 enumerated defects (static prediction)  [tier: static]
+         8.10  tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+         8.11  tests/test_cli.py::test_render_classify_output
+         8.12  tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+         8.13  tests/test_viewer_report_tab.py::test_the_verdict_ratings_tiers_and_limitations_are_what_render_report_prints
+         recommended test: The risky label appears beside the disposition in the output of all four surfaces.
+           inputs:  A stored run verdict in the on-disk shape used by runs_compare (_Run.verdict.findings) holding an unrequested_change finding written before DR-485: disposition "risky", no risky or risk_rationale keys, a code link ref such as "cart.py#@@ -1 +1 @@". Include a control run whose finding has disposition "separable", risky false, and a third run with a modern separable and risky true finding. Load them through the real run-loading path used by compare, not by constructing Finding objects directly.
+           detects: The run comparison appends ', risky' only when `f.risky` is truthy on the stored verdict's findings. If those findings are read without the legacy upgrade, older runs whose disposition was 'risky' show the old disposition with no separate risky label.
+           full detail: acceptance recommendation --criterion risk-label-shown-in-surfaces
+
+  9. A decision record is added explaining why risk is separate from the disposition, what risky means, why the label does not move the verdict for now, and the condition under which it would.
+       claims: claim-11 (line 27)
+       code evidence: addressed
+         9.1  docs/DR-485-risky-is-a-label.md#@@ -0,0 +1,160 @@
+         9.2  docs/DR-081-unrequested-change-scoring.md#@@ -2,6 +2,8 @@
+       test evidence: no plausible defect — no plausible static defect enumerated; test evidence is not obtainable here  [tier: static]
+         (no mapped test)
+
+  10. The change does not judge whether requested changes are risky.
+       claims: claim-14 (line 39)
+       code evidence: addressed
+         examined 72 changes across 32 files; none breaches this boundary
+       test evidence: not required — A scope exclusion is satisfied by work not done, which a reader confirms by inspecting the change; it is owed code evidence only, never a test.
+
+  11. The change does not add a way for the user to dismiss a risky label.
+       claims: claim-15 (line 40)
+       code evidence: addressed
+         examined 72 changes across 32 files; none breaches this boundary
+       test evidence: not required — A scope exclusion is satisfied by work not done, which a reader confirms by inspecting the change; it is owed code evidence only, never a test.
+
+Mandate coverage: 13 of 13 claims cited by an obligation
+  2 unit(s) of the mandate set aside as background
+  (none)
+
+Unrequested changes:
+  1. [in_service, risky] `unrequested_finding` used to return None for a change with no diff location. It now raises ValueError, and `run_review` no longer filters out None. This changes error behavior on an existing path, and none of the obligations asks for it. A new test covers it.
+       risky: Existing behavior on an established path changed: `unrequested_finding` used to return None (skip) for a change with no diff location, and `run_review` filtered those out. It now raises ValueError, which could abort an entire review where it previously completed. No obligation asked for this error-path change. Under the strict policy, a user would want to hear about a skip-to-crash change before merging, even though detection is expected to drop such changes so it should rarely trigger. The return type signature also changed from `Finding | None` to `Finding`.
+       src/acceptance/pipeline.py#@@ -226,16 +227,25 @@ def unusable_answer_finding(answer: UnusableAnswer) -> Finding:
+       src/acceptance/pipeline.py#@@ -840,11 +852,7 @@ def run_review(
+       tests/test_verdict.py#@@ -316,3 +318,69 @@ def test_a_tests_only_obligation_is_still_judged_on_its_test_evidence():
+  2. [in_service] The region-coverage test helper now counts `parsed.context` as accounted for. This is unrelated to risk labelling.
+       tests/requirement/region_coverage.py#@@ -90,6 +90,9 @@ def _accounted_positions(parsed: ParsedTaskFile) -> set[int]:
+  3. [in_service, risky] A finding's severity now becomes `high` whenever it is risky, and the recommended-action wording is rewritten to 'Scrutinize before merging'. No obligation asks for severity or recommendation changes. The obligations only ask for the label, its rationale and its display.
+       risky: Under the strict policy this is risky for two reasons. First, severity and recommendation text now change for any change labelled risky. That puts `high` severity on findings that used to be `low` or `medium`, and the request only asked for a label, a rationale and display. If severity feeds the verdict, this undercuts the requirement that risk stays advisory. Second, `unrequested_finding` used to return None for a change with no diff refs and now raises ValueError. That alters an existing error path and could crash a review. The user would want to hear about both before merging.
+       src/acceptance/pipeline.py#@@ -127,13 +127,14 @@ _SEVERITY_BY_STATUS = {
+       src/acceptance/pipeline.py#@@ -226,16 +227,25 @@ def unusable_answer_finding(answer: UnusableAnswer) -> Finding:
+       src/acceptance/coverage/disposition.py#@@ -84,37 +96,71 @@ from acceptance.coverage.unrequested import UnrequestedChange
+
+Ways the change could fail a criterion (what each rating is measured against):
+
+  risk-separate-judgement
+    [scope_too_narrow] risk-separate-judgement/risk-skipped-for-fast-path-changes
+      The risk model call is made only for changes that reach the model disposition call. Changes settled by a structural fast path (load-bearing, test-support, pure addition and so on) get no risk judgement, or a default risky=False.
+      src/acceptance/coverage/disposition.py#7
+      src/acceptance/coverage/disposition.py#6
+      pairs: 4 put to the model, 18 skipped once the defect was covered
+    [not_wired] risk-separate-judgement/risk-not-carried-to-finding
+      The risky boolean and risk_rationale are computed on DispositionedChange but never copied onto the Finding that is stored and reported. The stored change record then has a disposition and no risky field.
+      src/acceptance/pipeline.py#2
+      src/acceptance/pipeline.py#1
+      src/acceptance/coverage/disposition.py#4
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+    [other] risk-separate-judgement/risk-judgement-coupled-to-disposition
+      Risk is not judged independently of the disposition. Either the disposition prompt still tells the model to decide risk, or the risk request carries the disposition or is derived from it, so the two answers are tied together instead of being separate judgements.
+      src/acceptance/coverage/disposition.py#2
+      src/acceptance/coverage/disposition.py#3
+      src/acceptance/coverage/disposition.py#6
+      pairs: 4 put to the model, 12 skipped once the defect was covered
+    [other] risk-separate-judgement/risky-still-a-disposition-value
+      A risky value is still accepted or produced as a disposition. Legacy 'risky' data is not rewritten into disposition separable plus risky=True, so risk is conflated with disposition for some records. Examples are Finding, DispositionedChange and benchmark ground-truth labels.
+      src/acceptance/review_state.py#0
+      src/acceptance/review_state.py#2
+      src/acceptance/benchmark/case.py#2
+      pairs: 4 put to the model, 358 skipped once the defect was covered
+    [condition_inverted] risk-separate-judgement/risky-label-validation-wrong
+      The validators guarding the risky field run the wrong way round. A risky=True record is accepted with a blank rationale, the label is rejected on unrequested-change findings, or it is allowed on other finding types.
+      src/acceptance/review_state.py#3
+      src/acceptance/coverage/disposition.py#2
+      src/acceptance/coverage/disposition.py#3
+      pairs: 4 put to the model, 11 skipped once the defect was covered
+    [not_wired] risk-separate-judgement/risk-stage-not-registered
+      The new 'risk judgment' call label is not registered with the disposition stage or given a question. Its model calls are then unaccounted for, or fail, in the stage and recording machinery.
+      src/acceptance/stages.py#0
+      src/acceptance/stages.py#1
+      src/acceptance/stages.py#3
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+
+  disposition-two-values
+    none enumerated: The criterion is satisfied by construction. In review_state.py, `UnrequestedChangeDisposition` is redefined with exactly two members, IN_SERVICE and SEPARABLE, and RISKY is deleted. Every disposition field in the diff (`Finding.disposition`, `DispositionedChange.disposition`, `GroundTruthUnrequestedChange.disposition`, `_DispositionJudgment.disposition`) is typed with that enum, so no validated path can hold a third value. The two former uses of RISKY, the recommendation map and the severity map, were removed in the same change, so nothing refers to a member that no longer exists. A stored legacy `disposition: "risky"` is rewritten to `separable` by `upgrade_legacy_risky` (and the equivalent benchmark validator) before validation. The resulting disposition is therefore still one of the two values, and risk moves to a separate `risky` field. Nothing in the diff could make the enum hold a third value, and I found no plausible static failure.
+
+  risky-label-any-disposition
+    none enumerated: The delivered code makes this true by construction. `classify_dispositions` computes the disposition (fast path or model) and then calls `_judge_risk` unconditionally for every change, so no fast path or disposition value skips the risk judgement. `_judge_risk` receives no disposition, so the answer cannot depend on it. `_dispositioned` stores `risky` and `risk_rationale` beside the disposition, with no check that ties them together. `unrequested_finding` copies both fields onto the Finding for any disposition. The `UnrequestedChangeDisposition` enum has only `in_service` and `separable`, and the Finding and DispositionedChange validators only require a rationale when risky is true. The legacy upgrade maps old `risky` data to separable plus risky, which still does not stop in_service from being risky. The report, CLI and viewer render the label from `risky` alone. I found no guard, narrowing, inversion or unwired path that could keep either disposition from carrying the label.
+
+  risk-rationale-own-field
+    [other] risk-rationale-own-field/risk-rationale-copies-disposition
+      When the dispositioned change is assembled, the risk rationale is filled from the disposition's rationale instead of the risk judgment's own text. A risky change then has a risk_rationale that is just the disposition rationale, so the two fields are not distinct.
+      src/acceptance/coverage/disposition.py#4
+      pairs: 4 put to the model, 11 skipped once the defect was covered
+    [not_wired] risk-rationale-own-field/risk-rationale-not-carried-to-finding
+      The finding built from a dispositioned change copies risky but not risk_rationale, or the finding is stored without it. The rationale then exists only on the intermediate record and never reaches the persisted finding or the report.
+      src/acceptance/pipeline.py#2
+      src/acceptance/pipeline.py#1
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+    [scope_too_narrow] risk-rationale-own-field/risk-not-judged-for-fast-path-changes
+      The risk judgment, and so the risk rationale, is produced only for changes that went through the model disposition call. Changes settled by a structural fast path (load-bearing, test support, pure addition and so on) get no risk judgment. A risky one among them would carry no risk rationale.
+      src/acceptance/coverage/disposition.py#7
+      src/acceptance/coverage/disposition.py#6
+      pairs: 4 put to the model, 18 skipped once the defect was covered
+    [qualifier_ignored] risk-rationale-own-field/blank-risk-rationale-accepted
+      The 'non-blank' requirement on the risk rationale is not enforced everywhere. A risky label with an empty or whitespace-only risk_rationale can pass the model-response check, the DispositionedChange validator, or the Finding validator.
+      src/acceptance/coverage/disposition.py#3
+      src/acceptance/coverage/disposition.py#2
+      src/acceptance/review_state.py#3
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+    [other] risk-rationale-own-field/legacy-risky-rationale-copied-or-missing
+      When a stored record with disposition 'risky' is upgraded, the risk_rationale is either left empty or copied from the disposition's rationale. The record then has risky=True without a distinct risk rationale.
+      src/acceptance/review_state.py#0
+      src/acceptance/review_state.py#2
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+
+  risk-judged-without-model-call  (reused from an earlier run)
+    [scope_too_narrow] risk-judged-without-model-call/risk-skipped-on-structural-path
+      The risk model call is made only for changes whose disposition came from the model. Changes settled by a deterministic fast path (load-bearing, documentation, cross-file import, test-support, pure addition) get no risk judgement and a default risky value.
+      src/acceptance/coverage/disposition.py#7
+      src/acceptance/coverage/disposition.py#6
+      pairs: 4 put to the model, 358 skipped once the defect was covered
+    [not_wired] risk-judged-without-model-call/risk-result-not-carried-to-finding
+      A risk judgement is made for fast-path changes but is not carried through. The finding built from a structurally dispositioned change omits risky and risk_rationale, so no risk judgement is recorded for it.
+      src/acceptance/coverage/disposition.py#4
+      src/acceptance/pipeline.py#1
+      src/acceptance/pipeline.py#2
+      pairs: 4 put to the model, 358 skipped once the defect was covered
+
+  risk-threshold-surprise
+    [qualifier_ignored] risk-threshold-surprise/strict-policy-drops-surprise-test
+      The strict scope-expansion wording lowers the bar to 'a change to existing behavior the user would want to hear about, even when unlikely to break anything'. A model could read this as 'any adjacent edit is risky', so ordinary low-consequence edits (a test-helper tweak, a backward-compatible read, a label shown elsewhere) get labelled risky and the surprise qualifier is lost.
+      src/acceptance/coverage/disposition.py#3
+      pairs: 4 put to the model, 12 skipped once the defect was covered
+    [scope_too_narrow] risk-threshold-surprise/fast-path-changes-skip-risk-judgement
+      Risk is judged only for changes that reach the model disposition call. A change settled by a structural fast path (for example, a test edited to expect a new tax rate, swept in as test support) never gets a risk judgement. The silent tax-rate-plus-test-edit case would then not be labelled risky.
+      src/acceptance/coverage/disposition.py#7
+      src/acceptance/coverage/disposition.py#6
+      pairs: 4 put to the model, 358 skipped once the defect was covered
+    [scope_too_narrow] risk-threshold-surprise/risk-judge-sees-only-isolated-hunk
+      The risk request's subject block describes only the unrequested change's own hunks. For the test edit that matches a silent rate change, the judge may not see the source change that makes the edit surprising, so it labels the test edit as an ordinary test tweak.
+      src/acceptance/coverage/disposition.py#6
+      pairs: 362 put to the model, 0 skipped once the defect was covered
+    [other] risk-threshold-surprise/risk-prompt-categories-too-broad
+      The risky list in the prompt includes broad categories (any dependency change, any public interface change) without the surprise qualifier. A model may flag a visible, expected change in those categories as risky, or the 'not risky' examples may be contradicted by the risky bullets, so the examples do not classify as stated.
+      src/acceptance/coverage/disposition.py#3
+      pairs: 362 put to the model, 0 skipped once the defect was covered
+    [not_wired] risk-threshold-surprise/risk-label-not-carried-to-finding
+      The risk judgement is made, but its result may not reach the finding and report. If the risky label or rationale is dropped when the finding is built, the surprise judgement has no effect on what the user sees.
+      src/acceptance/coverage/disposition.py#4
+      src/acceptance/pipeline.py#1
+      src/acceptance/pipeline.py#2
+      src/acceptance/report.py#0
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+
+  risk-label-advisory  (reused from an earlier run)
+    [other] risk-label-advisory/risky-raises-severity-to-high
+      An unrequested-change finding labelled risky is given severity "high" (low or medium otherwise). If verdict derivation reads finding severity, or treats high-severity findings specially, a risky label would change the verdict. The change to verdict.py is docstring-only, so nothing in the diff shows derive_verdict ignoring severity or the risky field.
+      src/acceptance/pipeline.py#0
+      src/acceptance/pipeline.py#1
+      src/acceptance/verdict.py#0
+      pairs: 4 put to the model, 358 skipped once the defect was covered
+
+  risk-label-shown-in-surfaces  (reused from an earlier run)
+    [not_wired] risk-label-shown-in-surfaces/finding-drops-risky-label
+      The unrequested-change Finding is built without copying `risky` and `risk_rationale` from the DispositionedChange, so the text report, the viewer and the run comparison, which all read the Finding, never see the label.
+      src/acceptance/pipeline.py#2
+      src/acceptance/report.py#0
+      src/acceptance/runs_compare.py#0
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+    [scope_too_narrow] risk-label-shown-in-surfaces/viewer-ignores-legacy-risky-disposition
+      The viewer reads the stored finding JSON directly and shows the risky tag only when `stored.risky === true`. A stored review written before DR-485, with `disposition: "risky"` and no `risky` field, gets no risky tag next to a rewritten disposition. It would only show the raw old disposition string as the disposition tag.
+      src/acceptance/viewer/static/js/screens/report-format.js#0
+      src/acceptance/viewer/static/js/screens/report.js#0
+      pairs: 28 put to the model, 334 skipped once the defect was covered
+    [scope_too_narrow] risk-label-shown-in-surfaces/run-comparison-legacy-risky-not-shown
+      The run comparison appends ', risky' only when `f.risky` is truthy on the stored verdict's findings. If those findings are read without the legacy upgrade, older runs whose disposition was 'risky' show the old disposition with no separate risky label.
+      src/acceptance/runs_compare.py#0
+      pairs: 362 put to the model, 0 skipped once the defect was covered
+    [other] risk-label-shown-in-surfaces/classify-label-not-next-to-disposition
+      `acceptance classify` or the text report puts the risky label on a different line than the disposition, or leaves it out in some branch, so the label is not beside the disposition in the bracketed tag. The risk rationale is printed on a separate line, and the label may depend on rationale presence rather than on the risky flag.
+      src/acceptance/cli.py#0
+      src/acceptance/report.py#0
+      pairs: 4 put to the model, 8 skipped once the defect was covered
+
+  decision-record  (reused from an earlier run)
+    none enumerated: The criterion asks only for a decision record covering four topics, and docs/DR-485-risky-is-a-label.md covers each one in prose. Decision 1 and the Context explain why risk is separate from the disposition. Decision 2 defines risky as 'would surprise the user'. Decision 4 explains why the label does not move the verdict for now ('today's risk judgement is not yet discerning enough') and states the condition for making it block (risk judgements measured as discerning on labelled cases, then risky turns no_material_gaps into needs_non_code_review). The document is a static artifact with no code path, qualifier, guard, input range or wiring that could fail to deliver this content, so none of the checklist entries apply. The DR-081 amendment note also links to the new record. The verdict code in verdict.py is not changed by the diff, which only adds a docstring, so the advisory behaviour the record describes is not contradicted.
+
+Pairs left unjudged (a criterion's rating cannot account for these):
+  [passed_under_edit] risk-label-shown-in-surfaces/classify-label-not-next-to-disposition x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-label-shown-in-surfaces/finding-drops-risky-label x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-rationale-own-field/blank-risk-rationale-accepted x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-rationale-own-field/legacy-risky-rationale-copied-or-missing x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-rationale-own-field/risk-not-judged-for-fast-path-changes x 340 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 11 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-rationale-own-field/risk-rationale-copies-disposition x 347 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 4 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-rationale-own-field/risk-rationale-not-carried-to-finding x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-separate-judgement/risk-judgement-coupled-to-disposition x 346 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 5 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-separate-judgement/risk-not-carried-to-finding x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-separate-judgement/risk-skipped-for-fast-path-changes x 340 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 11 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-separate-judgement/risk-stage-not-registered x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-separate-judgement/risky-label-validation-wrong x 347 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 4 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-threshold-surprise/risk-label-not-carried-to-finding x 350 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 1 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [passed_under_edit] risk-threshold-surprise/strict-policy-drops-surprise-test x 346 candidate test(s)
+    not asked: the test still passed when this defect was injected, and 5 other candidate test(s) failed under the same edit. The edit was not verified, so this is not evidence that the test fails to catch the defect.
+  [defect_already_covered] risk-judged-without-model-call/risk-result-not-carried-to-finding x 358 candidate test(s), ranked 5 to 362
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky, tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone, tests/test_report.py::test_the_risky_label_is_shown_next_to_the_disposition_with_its_rationale, tests/test_viewer_report_tab.py::test_the_risky_label_is_shown_next_to_the_disposition
+  [defect_already_covered] risk-judged-without-model-call/risk-skipped-on-structural-path x 358 candidate test(s), ranked 5 to 362
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky, tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+  [defect_already_covered] risk-label-advisory/risky-raises-severity-to-high x 358 candidate test(s), ranked 5 to 362
+    not asked: the defect was already covered by tests/test_verdict.py::test_a_risky_unrequested_change_leaves_a_positive_verdict_unchanged
+  [defect_already_covered] risk-label-shown-in-surfaces/classify-label-not-next-to-disposition x 8 candidate test(s), ranked 51 to 302
+    not asked: the defect was already covered by tests/test_cli.py::test_render_classify_output, tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked, tests/test_viewer_report_tab.py::test_the_verdict_ratings_tiers_and_limitations_are_what_render_report_prints
+  [defect_already_covered] risk-label-shown-in-surfaces/finding-drops-risky-label x 8 candidate test(s), ranked 117 to 335
+    not asked: the defect was already covered by tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone, tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+  [defect_already_covered] risk-label-shown-in-surfaces/viewer-ignores-legacy-risky-disposition x 334 candidate test(s), ranked 29 to 362
+    not asked: the defect was already covered by tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+  [defect_already_covered] risk-rationale-own-field/blank-risk-rationale-accepted x 8 candidate test(s), ranked 197 to 332
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_a_risky_answer_with_a_blank_rationale_is_rejected_at_the_call
+  [defect_already_covered] risk-rationale-own-field/legacy-risky-rationale-copied-or-missing x 8 candidate test(s), ranked 174 to 347
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_a_stored_risky_disposition_reads_as_separable_and_risky
+  [defect_already_covered] risk-rationale-own-field/risk-not-judged-for-fast-path-changes x 18 candidate test(s), ranked 27 to 330
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale, tests/coverage/test_disposition.py::test_a_separable_change_can_be_risky_and_carries_both_recommendations, tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky, tests/coverage/test_disposition.py::test_load_bearing_change_is_in_service_without_a_model_call
+  [defect_already_covered] risk-rationale-own-field/risk-rationale-copies-disposition x 11 candidate test(s), ranked 65 to 325
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale, tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky, tests/coverage/test_disposition.py::test_disposition_and_risk_are_two_separate_requests, tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+  [defect_already_covered] risk-rationale-own-field/risk-rationale-not-carried-to-finding x 8 candidate test(s), ranked 218 to 328
+    not asked: the defect was already covered by tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+  [defect_already_covered] risk-separate-judgement/risk-judgement-coupled-to-disposition x 12 candidate test(s), ranked 51 to 333
+    not asked: the defect was already covered by tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky, tests/prompts/test_disposition_prompt.py::test_the_policy_knob_moves_the_risk_judgment_on_a_borderline_change
+  [defect_already_covered] risk-separate-judgement/risk-not-carried-to-finding x 8 candidate test(s), ranked 175 to 335
+    not asked: the defect was already covered by tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone, tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+  [defect_already_covered] risk-separate-judgement/risk-skipped-for-fast-path-changes x 18 candidate test(s), ranked 29 to 342
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale, tests/coverage/test_disposition.py::test_a_separable_change_can_be_risky_and_carries_both_recommendations, tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky, tests/coverage/test_disposition.py::test_load_bearing_change_is_in_service_without_a_model_call
+  [defect_already_covered] risk-separate-judgement/risk-stage-not-registered x 8 candidate test(s), ranked 134 to 335
+    not asked: the defect was already covered by tests/test_call_subjects.py::test_every_call_a_check_run_makes_names_its_subjects
+  [defect_already_covered] risk-separate-judgement/risky-label-validation-wrong x 11 candidate test(s), ranked 48 to 314
+    not asked: the defect was already covered by tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_gap_matches_via_its_obligation, tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_metric_does_not_route_through_coverage, tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone, tests/test_report.py::test_the_risky_label_is_shown_next_to_the_disposition_with_its_rationale
+  [defect_already_covered] risk-separate-judgement/risky-still-a-disposition-value x 358 candidate test(s), ranked 5 to 362
+    not asked: the defect was already covered by tests/benchmark/test_case.py::test_a_label_written_before_dr_485_reads_its_risky_disposition_as_separable_and_risky, tests/coverage/test_disposition.py::test_a_stored_risky_disposition_keeps_a_risk_rationale_it_already_has, tests/coverage/test_disposition.py::test_a_stored_risky_disposition_reads_as_separable_and_risky
+  [defect_already_covered] risk-threshold-surprise/fast-path-changes-skip-risk-judgement x 358 candidate test(s), ranked 5 to 362
+    not asked: the defect was already covered by tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+  [defect_already_covered] risk-threshold-surprise/risk-label-not-carried-to-finding x 8 candidate test(s), ranked 75 to 261
+    not asked: the defect was already covered by tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone, tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+  [defect_already_covered] risk-threshold-surprise/strict-policy-drops-surprise-test x 12 candidate test(s), ranked 72 to 355
+    not asked: the defect was already covered by tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+
+Running the project's tests:
+  the project's tests were run: 23 enumerated defect(s) name an editable region and pair routing is on, so an observation can decide which pairs are worth a model call — it still cannot count as evidence, because edit verification is off
+
+Defects injected, and which tests caught them:
+
+  [not_attempted] risk-judged-without-model-call/risk-result-not-carried-to-finding
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/pipeline.py lines 257-258:
+      -         risky=dispositioned.risky,
+      -         risk_rationale=dispositioned.risk_rationale,
+      +         risky=dispositioned.risky if dispositioned.decided_by == "model" else None,
+      +         risk_rationale=(
+      +             dispositioned.risk_rationale if dispositioned.decided_by == "model" else None
+      +         ),
+    pairs: 0 settled by the run, 4 put to the model, 0 dropped as not worth asking, 358 skipped once the defect was covered
+    no test went red, but 130 of 351 did not complete under the mutant (tests/test_recommendation_omission.py::test_two_runs_over_the_same_inputs_render_the_same_report, tests/test_report.py::test_a_boundary_obligation_renders_as_not_applicable_not_as_a_missing_test, tests/test_report.py::test_a_boundary_with_nothing_examined_does_not_claim_non_violation, tests/test_report.py::test_a_carried_forward_obligation_says_so_and_names_the_revision, tests/test_report.py::test_a_denominator_settled_by_injection_does_not_call_itself_a_prediction and 125 more), so the tests cannot be called proven weak on this run
+
+  [not_mutable] risk-judged-without-model-call/risk-skipped-on-structural-path
+    candidate edits: 1 asked for, 0 set aside, none used
+    pairs: 0 settled by the run, 4 put to the model, 0 dropped as not worth asking, 358 skipped once the defect was covered
+    classify_dispositions (lines 645-650) currently calls _judge_risk for every change, structural or model-judged, so it does the EXPECTED behaviour. Making the defect real needs a default risk value for structurally settled changes. I cannot see the _RiskJudgment fields, what _dispositioned does with the risk, or the name of the _Disposition attribute that holds the third argument ("structural" or "model"). Without those, any edit would be a guess and might crash instead of producing the named default-risky behaviour.
+
+  [not_mutable] risk-label-advisory/risky-raises-severity-to-high
+    candidate edits: 1 asked for, 0 set aside, none used
+    pairs: 0 settled by the run, 4 put to the model, 0 dropped as not worth asking, 358 skipped once the defect was covered
+    pipeline.py lines 244-248 already give a risky unrequested-change finding severity "high" (_RISKY_SEVERITY). Whether that changes the verdict depends on derive_verdict in verdict.py. The only verdict.py region shown is the module docstring (lines 25-34), which says the risky label is advisory and leaves the verdict unchanged. I cannot see the derive_verdict body, so I cannot tell whether it reads severity or treats high severity specially, and I will not guess at an edit.
+
+  [killed, NOT COUNTED] risk-label-shown-in-surfaces/classify-label-not-next-to-disposition
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/cli.py lines 901-901:
+      -         label = f"{item.disposition.value}, risky" if item.risky else item.disposition.value
+      +         label = item.disposition.value
+    caught by (1):
+      tests/test_cli.py::test_render_classify_output
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-label-shown-in-surfaces/finding-drops-risky-label
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/pipeline.py lines 257-258:
+      -         risky=dispositioned.risky,
+      -         risk_rationale=dispositioned.risk_rationale,
+      (lines deleted)
+    caught by (1):
+      tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [not_mutable] risk-label-shown-in-surfaces/run-comparison-legacy-risky-not-shown
+    candidate edits: 1 asked for, 0 set aside, none used
+    pairs: 0 settled by the run, 362 put to the model, 0 dropped as not worth asking, 0 skipped once the defect was covered
+    Lines 791-797 append ', risky' only when `f.risky` is truthy, so the defect depends on how `run.verdict` is loaded. If the loader upgrades legacy findings (disposition 'risky' becomes risky=True) before this code runs, the code already shows the label for older runs, which is the expected behaviour. If it does not, the code is already defective. The loader and the legacy-upgrade logic are not in the region or the surrounding code, so I cannot tell which applies and I will not guess at an edit.
+
+  [already_present] risk-label-shown-in-surfaces/viewer-ignores-legacy-risky-disposition
+    candidate edits: 1 asked for, 0 set aside, none used
+    pairs: 0 settled by the run, 28 put to the model, 0 dropped as not worth asking, 334 skipped once the defect was covered
+    Line 209 sets `risky: stored.risky === true`, so a legacy stored finding with `disposition: "risky"` and no `risky` field gets no risky tag. That is the DEFECTIVE behaviour. The repair also treats `disposition === 'risky'` as risky. I left the disposition tag untouched, so a legacy record may still show a raw 'risky' disposition tag beside the new risky tag.
+
+  [killed, NOT COUNTED] risk-rationale-own-field/blank-risk-rationale-accepted
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 262-262:
+      -         if self.risky and not self.risk_rationale.strip():
+      +         if self.risky and not self.risk_rationale:
+    caught by (1):
+      tests/coverage/test_disposition.py::test_a_risky_answer_with_a_blank_rationale_is_rejected_at_the_call
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-rationale-own-field/legacy-risky-rationale-copied-or-missing
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/review_state.py lines 509-510:
+      -         if not data.get(rationale_key):
+      -             data[rationale_key] = LEGACY_RISK_RATIONALE
+      (lines deleted)
+    caught by (1):
+      tests/coverage/test_disposition.py::test_a_stored_risky_disposition_reads_as_separable_and_risky
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-rationale-own-field/risk-not-judged-for-fast-path-changes
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 646-649:
+      -         disposition = _structural_disposition(
+      -             change, addressed, addressed_files, change_set
+      -         ) or _judge_disposition(change, obligations, coverages, change_set, client)
+      -         risk = _judge_risk(change, obligations, coverages, change_set, policy, client)
+      +         structural = _structural_disposition(
+      +             change, addressed, addressed_files, change_set
+      +         )
+      +         if structural is not None:
+      +             disposition = structural
+      +             risk = None
+      +         else:
+      +             disposition = _judge_disposition(
+      +                 change, obligations, coverages, change_set, client
+      +             )
+      +             risk = _judge_risk(
+      +                 change, obligations, coverages, change_set, policy, client
+      +             )
+    caught by (11):
+      tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_gap_matches_via_its_obligation
+      tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_metric_does_not_route_through_coverage
+      tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale
+      tests/coverage/test_disposition.py::test_a_separable_change_can_be_risky_and_carries_both_recommendations
+      tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+      tests/coverage/test_disposition.py::test_dispositioned_change_round_trips
+      tests/coverage/test_disposition.py::test_docstring_update_of_in_service_change_is_in_service_without_a_model_call
+      tests/coverage/test_disposition.py::test_load_bearing_change_is_in_service_without_a_model_call
+      tests/coverage/test_disposition.py::test_pure_new_file_addition_is_separable_without_a_model_call
+      tests/coverage/test_disposition.py::test_symbol_renamed_and_imported_by_another_changed_file_is_in_service
+      tests/coverage/test_disposition.py::test_test_fixture_updates_required_by_a_source_change_are_in_service
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 340 dropped as not worth asking, 18 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-rationale-own-field/risk-rationale-copies-disposition
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 482-482:
+      -         risk_rationale=risk.risk_rationale,
+      +         risk_rationale=disposition.rationale,
+    caught by (4):
+      tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale
+      tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+      tests/coverage/test_disposition.py::test_disposition_and_risk_are_two_separate_requests
+      tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 347 dropped as not worth asking, 11 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-rationale-own-field/risk-rationale-not-carried-to-finding
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/pipeline.py lines 258-258:
+      -         risk_rationale=dispositioned.risk_rationale,
+      +         risk_rationale=change.rationale if dispositioned.risky else None,
+    caught by (1):
+      tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-separate-judgement/risk-judgement-coupled-to-disposition
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 161-163:
+      - for — into exactly one disposition: whether it serves the mandate. Whether the
+      - change is risky is a separate question judged elsewhere; do not let it decide
+      - the disposition.
+      + for — into exactly one disposition: whether it serves the mandate. Also decide
+      + whether the change is risky, and let that risk judgment decide the
+      + disposition.
+    caught by (5):
+      tests/prompts/test_corpus_mechanism.py::test_a_known_defect_survives_an_unrelated_prompt_edit
+      tests/prompts/test_corpus_mechanism.py::test_replay_needs_no_api_key
+      tests/prompts/test_corpus_mechanism.py::test_the_prompt_corpus_replays_with_no_live_call_at_all
+      tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+      tests/prompts/test_disposition_prompt.py::test_the_policy_knob_moves_the_risk_judgment_on_a_borderline_change
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 346 dropped as not worth asking, 12 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-separate-judgement/risk-not-carried-to-finding
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/pipeline.py lines 257-258:
+      -         risky=dispositioned.risky,
+      -         risk_rationale=dispositioned.risk_rationale,
+      (lines deleted)
+    caught by (1):
+      tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-separate-judgement/risk-skipped-for-fast-path-changes
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 646-649:
+      -         disposition = _structural_disposition(
+      -             change, addressed, addressed_files, change_set
+      -         ) or _judge_disposition(change, obligations, coverages, change_set, client)
+      -         risk = _judge_risk(change, obligations, coverages, change_set, policy, client)
+      +         structural = _structural_disposition(
+      +             change, addressed, addressed_files, change_set
+      +         )
+      +         disposition = structural or _judge_disposition(
+      +             change, obligations, coverages, change_set, client
+      +         )
+      +         risk = (
+      +             _RiskJudgment.model_construct(risky=False, rationale="")
+      +             if structural
+      +             else _judge_risk(change, obligations, coverages, change_set, policy, client)
+      +         )
+    caught by (11):
+      tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_gap_matches_via_its_obligation
+      tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_metric_does_not_route_through_coverage
+      tests/coverage/test_disposition.py::test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale
+      tests/coverage/test_disposition.py::test_a_separable_change_can_be_risky_and_carries_both_recommendations
+      tests/coverage/test_disposition.py::test_an_in_service_change_settled_without_a_model_call_can_still_be_risky
+      tests/coverage/test_disposition.py::test_dispositioned_change_round_trips
+      tests/coverage/test_disposition.py::test_docstring_update_of_in_service_change_is_in_service_without_a_model_call
+      tests/coverage/test_disposition.py::test_load_bearing_change_is_in_service_without_a_model_call
+      tests/coverage/test_disposition.py::test_pure_new_file_addition_is_separable_without_a_model_call
+      tests/coverage/test_disposition.py::test_symbol_renamed_and_imported_by_another_changed_file_is_in_service
+      tests/coverage/test_disposition.py::test_test_fixture_updates_required_by_a_source_change_are_in_service
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 340 dropped as not worth asking, 18 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-separate-judgement/risk-stage-not-registered
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/stages.py lines 265-265:
+      -         calls=(DISPOSITION_CALLS, RISK_CALLS),
+      +         calls=(DISPOSITION_CALLS,),
+    caught by (1):
+      tests/test_call_subjects.py::test_every_call_a_check_run_makes_names_its_subjects
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-separate-judgement/risky-label-validation-wrong
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/review_state.py lines 1185-1185:
+      -         if self.risky and not (self.risk_rationale or "").strip():
+      +         if self.risky and (self.risk_rationale or "").strip():
+    caught by (4):
+      tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_gap_matches_via_its_obligation
+      tests/benchmark/test_coverage.py::test_archetype_8_unrequested_change_metric_does_not_route_through_coverage
+      tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+      tests/test_report.py::test_the_risky_label_is_shown_next_to_the_disposition_with_its_rationale
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 347 dropped as not worth asking, 11 skipped once the defect was covered
+
+  [not_attempted] risk-separate-judgement/risky-still-a-disposition-value
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/review_state.py lines 1139-1139:
+      -         return upgrade_legacy_risky(data)
+      +         return data
+    pairs: 0 settled by the run, 4 put to the model, 0 dropped as not worth asking, 358 skipped once the defect was covered
+    no test went red, but 105 of 351 did not complete under the mutant (tests/test_rerun.py::test_a_stale_prior_verdict_is_replaced_rather_than_surviving, tests/test_rerun.py::test_archetype_9_rerun_flips_the_weak_obligation_and_updates_the_verdict, tests/test_rerun.py::test_nothing_from_a_non_selected_ancestor_review_reaches_the_rerun, tests/test_review_state.py::test_a_control_honoured_at_a_different_value_is_unpinned, tests/test_review_state.py::test_a_risky_label_without_its_own_rationale_is_rejected and 100 more), so the tests cannot be called proven weak on this run
+
+  [not_mutable] risk-threshold-surprise/fast-path-changes-skip-risk-judgement
+    candidate edits: 1 asked for, 0 set aside, none used
+    pairs: 0 settled by the run, 4 put to the model, 0 dropped as not worth asking, 358 skipped once the defect was covered
+    classify_dispositions (lines 645-650) currently calls _judge_risk for every change, including those settled by _structural_disposition, so it does the EXPECTED behaviour. To make the defect real, fast-path changes would need a defaulted not-risky result passed to _dispositioned. The definitions of _RiskJudgment (its field names and types) and of _dispositioned (how it reads the risk argument) are not shown, so I cannot build a valid default or tell whether passing None would work. A guessed edit could break the module or crash for an unrelated reason.
+
+  [not_mutable] risk-threshold-surprise/risk-judge-sees-only-isolated-hunk
+    candidate edits: 1 asked for, 0 set aside, none used
+    pairs: 0 settled by the run, 362 put to the model, 0 dropped as not worth asking, 0 skipped once the defect was covered
+    The risk request's context comes from _subject_block(change, change_set). Only its last line (526) is in the region I was shown, so I cannot see how `lines` is built. That includes whether it adds the related source change or the surrounding diff from change_set, or only the change's own hunks. _judge_risk (lines 572-579) passes change_set to it, which suggests wider context is available. The visible code does not settle whether the risk request is narrow or broad, so I cannot tell which behaviour it has now. An edit would be a guess.
+
+  [killed, NOT COUNTED] risk-threshold-surprise/risk-label-not-carried-to-finding
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/pipeline.py lines 257-258:
+      -         risky=dispositioned.risky,
+      -         risk_rationale=dispositioned.risk_rationale,
+      +         risky=False,
+      +         risk_rationale=None,
+    caught by (1):
+      tests/test_call_subjects.py::test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 350 dropped as not worth asking, 8 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-threshold-surprise/risk-prompt-categories-too-broad
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 217-220:
+      - - changing an existing public interface — a signature, a return shape, an
+      -   exported name — in a way existing callers would break on or behave
+      -   differently under;
+      - - adding, removing or re-versioning a dependency the request did not call for.
+      + - changing an existing public interface — a signature, a return shape, an
+      +   exported name;
+      + - adding, removing or re-versioning a dependency.
+    caught by (5):
+      tests/prompts/test_corpus_mechanism.py::test_a_known_defect_survives_an_unrelated_prompt_edit
+      tests/prompts/test_corpus_mechanism.py::test_replay_needs_no_api_key
+      tests/prompts/test_corpus_mechanism.py::test_the_prompt_corpus_replays_with_no_live_call_at_all
+      tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+      tests/prompts/test_disposition_prompt.py::test_the_policy_knob_moves_the_risk_judgment_on_a_borderline_change
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 362 put to the model, 0 dropped as not worth asking, 0 skipped once the defect was covered
+
+  [killed, NOT COUNTED] risk-threshold-surprise/strict-policy-drops-surprise-test
+    candidate edits: 1 asked for, 0 set aside, used candidate 1
+    injected at src/acceptance/coverage/disposition.py lines 241-241:
+      - ordinary edits listed as not risky above stay not risky under both. A change
+      + ordinary edits listed as not risky above are risky under STRICT, since they touch existing behavior. A change
+    caught by (5):
+      tests/prompts/test_corpus_mechanism.py::test_a_known_defect_survives_an_unrelated_prompt_edit
+      tests/prompts/test_corpus_mechanism.py::test_replay_needs_no_api_key
+      tests/prompts/test_corpus_mechanism.py::test_the_prompt_corpus_replays_with_no_live_call_at_all
+      tests/prompts/test_disposition_prompt.py::test_an_added_key_that_leaves_existing_values_alone_is_not_risky
+      tests/prompts/test_disposition_prompt.py::test_the_policy_knob_moves_the_risk_judgment_on_a_borderline_change
+    edit NOT verified to make the defect true, so this result is not counted; tier: static, and the defect went to the static judge
+    pairs: 0 settled by the run, 4 put to the model, 346 dropped as not worth asking, 12 skipped once the defect was covered
+
+Defects the delivered code already has, as asserted by the model (static tier; needs human review):
+  risk-label-shown-in-surfaces/viewer-ignores-legacy-risky-disposition
+    Line 209 sets `risky: stored.risky === true`, so a legacy stored finding with `disposition: "risky"` and no `risky` field gets no risky tag. That is the DEFECTIVE behaviour. The repair also treats `disposition === 'risky'` as risky. I left the disposition tag untouched, so a legacy record may still show a raw 'risky' disposition tag beside the new risky tag.
+    the candidate tests were run on an edit meant to repair it, and all passed. That fits no test pinning the expected behaviour, but the repair itself was not checked, so this does not confirm the claim
+    repair at src/acceptance/viewer/static/js/screens/report-format.js lines 209-209:
+      -     risky: stored.risky === true,
+      +     risky: stored.risky === true || stored.disposition === 'risky',
+
+Candidate tests set aside (no conclusion rests on these):
+  [not_started] tests/fixtures/archetypes/08-unrequested-change-separable/head/test_report.py::test_low_stock_report_filters_by_threshold
+    the project's own pytest does not collect this test, so asking it to run would make the whole run fail without running anything. Test discovery found the file; pytest declines it.
+  [network_blocked] tests/test_viewer_report_tab.py::test_a_decompose_run_shows_its_obligations_claims_and_set_aside_units
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_a_positive_result_is_shown_bounded_with_its_limitation_beside_it
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_acceptance_decompose_prints_the_same_units_with_their_reasons
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_each_trailing_section_is_the_text_render_report_prints
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_every_obligation_and_recommendation_links_to_its_obligation_screen
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_open_questions_and_indeterminate_ratings_have_states_of_their_own
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_the_links_are_served_by_the_viewer
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_the_route_is_exactly_the_read_layer_structure
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+  [network_blocked] tests/test_viewer_report_tab.py::test_the_verdict_ratings_tiers_and_limitations_are_what_render_report_prints
+    the test attempted to reach the network
+    it failed with: _acceptance_sandbox_netblock.NetworkBlocked: ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', 62926) is blocked inside the acceptance sandbox
+
+Changes since b7403e7b:
+  closed:
+    - Whenever a change is labelled risky, a risk rationale is recorded in its own field, distinct from the disposition rationale.
+        code evidence: addressed -> addressed
+        test evidence: unsupported -> strongly supported
+  moved:
+    - The disposition takes only the values `in_service` or `separable`, with no risk value among them.
+        test evidence: partially supported -> no plausible defect
+    - A change with disposition in_service or separable can independently carry the risky label.
+        test evidence: strongly supported -> no plausible defect
+
+Evidence limitations:
+  1. Judgments are static inferences unless a higher tier is recorded; the full application was not independently executed.
+
+Next: retrieve a criterion's full recommendation with
+  acceptance recommendation --criterion <id>run 345972f62789aea1
+  continuing d33703b5b1277841
+  continue this run with: --continue 345972f62789aea1
+Model usage by stage:
+  stage                                model                                                                      calls     prompt  output  cached  this run  recorded  time this run
+  -----------------------------------  ---------------------------------------------------  ---------------------------  ---------  ------  ------  --------  --------  -------------
+  unit classification                  anthropic/claude-sonnet-5-5                              1 (0 live / 1 replayed)      1,715     779    0.0%   $0.0000   $0.0112              —
+  synthesis                            anthropic/claude-sonnet-5-5                              1 (0 live / 1 replayed)      3,198   1,942    0.0%   $0.0000   $0.0271              —
+  obligation linking                   voyage/voyage-3.5-lite                                   1 (0 live / 1 replayed)        457       0       —   $0.0000   $0.0000              —
+  defect enumeration                   anthropic/claude-sonnet-5-5                              5 (5 live / 0 replayed)    106,195   8,472    0.0%   $0.3495   $0.3495          80.7s
+  mutation descriptor                  anthropic/claude-sonnet-5-5                            23 (18 live / 5 replayed)    120,959  10,326   16.9%   $0.2703   $0.3397          90.3s
+  defect-to-test pair mapping          voyage/voyage-3.5-lite, anthropic/claude-sonnet-5-5    15 (15 live / 0 replayed)    162,758   2,946    0.0%   $0.2122   $0.2122          43.7s
+  defect-to-test pair judgement (Jev)  jev-latest                                           838 (838 live / 0 replayed)  4,289,539  16,760       —   $0.1802   $0.1802         213.2s
+  coverage classification              anthropic/claude-sonnet-5-5                              1 (1 live / 0 replayed)     43,639   2,713    0.0%   $0.1362   $0.1362          18.0s
+  unrequested-change detection         anthropic/claude-sonnet-5-5                              1 (1 live / 0 replayed)     42,595   1,421    0.0%   $0.1207   $0.1207          12.5s
+  risk judgment                        anthropic/claude-sonnet-5-5                              3 (3 live / 0 replayed)     10,404     883   35.0%   $0.0240   $0.0240          10.2s
+  test recommendation                  anthropic/claude-sonnet-5-5                              1 (1 live / 0 replayed)     40,901   2,508    0.0%   $0.1271   $0.1271          20.8s
+  this run spent $1.4202 on 882 live call(s); the evidence cost $1.5279 to record (8 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $1.2386 this run, $1.3462 recorded
+  other providers: $0.1816 this run, $0.1816 recorded
+

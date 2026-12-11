@@ -601,6 +601,13 @@ _EMPTY_BY_SCHEMA = {
     "_Discrimination": {"discriminations": []},
     "_Coverage": {"classifications": []},
     "_Detections": {"unrequested_changes": []},
+    # Risk of an unrequested change (DR-485), asked of every one. Not risky by
+    # default, so a test with no opinion about risk gets the verdict it got
+    # before risk could move it.
+    "_RiskJudgment": {
+        "risky": False,
+        "risk_rationale": "No existing behaviour changes (test double).",
+    },
     "_Judgments": {"resolutions": []},
     "_Recommendations": {"recommendations": []},
     "_Mismatches": {"mismatches": []},

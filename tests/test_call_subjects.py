@@ -492,6 +492,8 @@ def test_each_stage_names_the_items_its_request_covers(two_checks):
 
     # The disposition call names the hunk of the change it judged.
     assert by_stage["disposition judgment"] == [CallSubjects.of(hunks=["notes.py#@@ -1 +1 @@"])]
+    # ...and so does its separate risk call (DR-485).
+    assert by_stage["risk judgment"] == [CallSubjects.of(hunks=["notes.py#@@ -1 +1 @@"])]
 
     # Recommendations: the batch's defects, and nothing else.
     (recommendation,) = by_stage["test recommendation"]
@@ -617,3 +619,41 @@ def test_a_coding_agent_edit_names_its_defect(tmp_path):
     assert call["stage"] == AGENT_STAGE
     assert call["label"] == DEFECT.id
     assert _subjects(call) == CallSubjects.of(defects=[DEFECT.id])
+
+
+def test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone(
+    loan_repo, tmp_path, monkeypatch
+):
+    """DR-485 wiring, end to end through `run_check`: the risk call's answer
+    lands on the stored finding beside its disposition, and the label is
+    advisory: the review's verdict is the same whichever way risk was judged.
+    The same run with the change judged not risky is the control: everything
+    else is identical."""
+
+    def judged(risky: bool):
+        client = _client()
+        inner = client._completion_fn
+
+        def completion_fn(**kwargs):
+            if kwargs["response_format"]["json_schema"]["name"] != "_RiskJudgment":
+                return inner(**kwargs)
+            answer = {"risky": risky, "risk_rationale": f"risky={risky}: the banner changed"}
+            return _fake_response(json.dumps(answer))
+
+        client._completion_fn = completion_fn
+        return client
+
+    safe, _, _ = _check(loan_repo, tmp_path, monkeypatch, "safe", client=judged(False))
+    risky, _, _ = _check(loan_repo, tmp_path, monkeypatch, "risky", client=judged(True))
+
+    def change(review):
+        (finding,) = [f for f in review.findings if f.type == "unrequested_change"]
+        return finding
+
+    assert (change(safe).disposition.value, change(safe).risky) == ("separable", False)
+    assert (change(risky).disposition.value, change(risky).risky) == ("separable", True)
+    assert change(risky).risk_rationale == "risky=True: the banner changed"
+    assert change(risky).severity == "high"
+    # Advisory for now (DR-485): the verdict and its reasons do not move. That a
+    # risky change leaves a POSITIVE verdict alone too is `test_verdict.py`'s.
+    assert safe.completion == risky.completion

@@ -121,6 +121,43 @@ def test_report_renders_each_obligation_with_both_axes_numbered():
     assert "next-instruction.md" not in report
 
 
+def test_the_risky_label_is_shown_next_to_the_disposition_with_its_rationale():
+    """DR-485: a change of either disposition can be risky; the report shows
+    the label beside the disposition, and a change not labelled risky shows
+    only its disposition."""
+
+    def change(description: str, disposition, risky: bool) -> Finding:
+        return Finding(
+            type=UNREQUESTED_CHANGE,
+            severity="high" if risky else "low",
+            description=description,
+            evidence_tier=EvidenceTier.STATIC,
+            produced_by=Component.STATIC_ANALYZER,
+            links=[Link(kind="code", ref=f"tax.py#{description}")],
+            disposition=disposition,
+            risky=risky,
+            risk_rationale="raises an existing rate" if risky else "nothing existing changes",
+        )
+
+    review = Review(
+        mode="local",
+        reviewed_revision="abc",
+        findings=[
+            change("NY rate raised", UnrequestedChangeDisposition.IN_SERVICE, True),
+            change("helper split out", UnrequestedChangeDisposition.SEPARABLE, True),
+            change("docstring", UnrequestedChangeDisposition.IN_SERVICE, False),
+        ],
+    )
+
+    report = render_report(review)
+
+    assert "  1. [in_service, risky] NY rate raised" in report
+    assert "  2. [separable, risky] helper split out" in report
+    assert "  3. [in_service] docstring" in report
+    assert report.count("       risky: raises an existing rate") == 2
+    assert "nothing existing changes" not in report
+
+
 def test_status_is_stated_in_words_not_symbols():
     review = Review(
         mode="local",

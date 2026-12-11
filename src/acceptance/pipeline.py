@@ -127,13 +127,14 @@ _SEVERITY_BY_STATUS = {
     CoverageStatus.REQUIRES_NON_CODE_EVIDENCE: "low",
 }
 
-# An in_service change is accepted; separable should be split; risky demands
-# scrutiny — so severity tracks disposition, not the change's raw kind.
+# An in_service change is accepted; separable should be split; a risky one,
+# whatever its disposition, demands scrutiny (DR-485) — so severity tracks the
+# disposition and the risk label, not the change's raw kind.
 _SEVERITY_BY_DISPOSITION = {
     UnrequestedChangeDisposition.IN_SERVICE: "low",
     UnrequestedChangeDisposition.SEPARABLE: "medium",
-    UnrequestedChangeDisposition.RISKY: "high",
 }
+_RISKY_SEVERITY = "high"
 
 
 def coverage_finding(obligation: Obligation, coverage: ImplementationCoverage) -> Finding:
@@ -226,16 +227,25 @@ def unusable_answer_finding(answer: UnusableAnswer) -> Finding:
     )
 
 
-def unrequested_finding(dispositioned: DispositionedChange) -> Finding | None:
+def unrequested_finding(dispositioned: DispositionedChange) -> Finding:
     change = dispositioned.change
-    # No diff location to point to means nothing a human can act on; the
-    # required-link invariant (Finding._require_at_least_one_link) would
-    # reject it anyway, so skip rather than fabricate a link.
+    # Detection (`coverage/unrequested.py`) drops every change with no
+    # resolvable hunk, so one cannot reach here. Fail loudly if it does:
+    # skipping it would hide a change, risky or not, from the review and its
+    # report, and a finding needs a link (Finding._require_at_least_one_link)
+    # we would have to fabricate.
     if not change.diff_refs:
-        return None
+        raise ValueError(
+            "an unrequested change with no diff location reached the findings; "
+            "detection is expected to drop these"
+        )
     return Finding(
         type=UNREQUESTED_CHANGE,
-        severity=_SEVERITY_BY_DISPOSITION[dispositioned.disposition],
+        severity=(
+            _RISKY_SEVERITY
+            if dispositioned.risky
+            else _SEVERITY_BY_DISPOSITION[dispositioned.disposition]
+        ),
         description=change.rationale,
         evidence_tier=EvidenceTier.STATIC,
         produced_by=Component.STATIC_ANALYZER,
@@ -244,6 +254,8 @@ def unrequested_finding(dispositioned: DispositionedChange) -> Finding | None:
             for ref in change.diff_refs
         ],
         disposition=dispositioned.disposition,
+        risky=dispositioned.risky,
+        risk_rationale=dispositioned.risk_rationale,
         recommended_action=dispositioned.recommendation,
     )
 
@@ -840,11 +852,7 @@ def run_review(
             for coverage in coverages
             if coverage.status != CoverageStatus.ADDRESSED
         ]
-        findings.extend(
-            finding
-            for finding in (unrequested_finding(change) for change in dispositioned)
-            if finding is not None
-        )
+        findings.extend(unrequested_finding(change) for change in dispositioned)
         findings.extend(unusable_answer_finding(answer) for answer in unusable.answers)
         if declaration is not None:
             findings.extend(declaration_mismatch_finding(m) for m in mismatches)
