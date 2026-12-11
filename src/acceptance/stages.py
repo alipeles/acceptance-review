@@ -57,6 +57,7 @@ from acceptance.mutation.verification import _MATCH_STAGE as VERIFICATION_CALLS
 from acceptance.requirement.claims import UNIT_STAGE as UNIT_CALLS
 from acceptance.requirement.linking import _STAGE as LINKING_CALLS
 from acceptance.requirement.synthesis import SYNTHESIS_STAGE as SYNTHESIS_CALLS
+from acceptance.run_label import LABEL_STAGE as LABEL_CALLS
 
 CHECK = "check"
 DECOMPOSE = "decompose"
@@ -315,6 +316,18 @@ STAGES: tuple[Stage, ...] = (
         reads=(_INPUT, LINKING_CALLS, ENUMERATION_CALLS, _EXECUTION, PAIR_CALLS, _VERDICT),
         phase=VERDICT_PHASE,
     ),
+    # Last, after the review is stored, so nothing it does can reach the review
+    # (#492). Its answer goes to `run.json` only.
+    Stage(
+        LABEL_CALLS,
+        StageKind.MODEL,
+        given="task sections",
+        produces="labels",
+        calls=(LABEL_CALLS,),
+        commands=_BOTH,
+        reads=(_PARSE,),
+        phase=VERDICT_PHASE,
+    ),
 )
 
 STAGE_BY_NAME: dict[str, Stage] = {stage.name: stage for stage in STAGES}
@@ -357,6 +370,9 @@ PURPOSES: dict[str, str] = {
     _VERDICT: "Derives the completion verdict from the findings.",
     "result storage": "Saves the review and the run's ledger entry, so a later run can build "
     "on them.",
+    LABEL_CALLS: "Asks a small model for a few words saying what the task is, so the list of "
+    "runs can tell this run from others. The label goes in the run's record only, never in "
+    "the review.",
 }
 
 
@@ -382,6 +398,7 @@ QUESTIONS: dict[str, str] = {
     RISK_CALLS: "Would the unrequested change in {about} surprise the requester?",
     RECOMMENDATION_CALLS: "What test would catch {about}?",
     DECLARATION_CALLS: "Does the builder's declaration match what the review found, for {about}?",
+    LABEL_CALLS: "What few words say what {about} asks for?",
 }
 EMBEDDING_QUESTION = "Where do {about} sit in embedding space, so that close ones can be compared?"
 

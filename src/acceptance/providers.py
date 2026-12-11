@@ -132,6 +132,10 @@ ANTHROPIC_CAPABILITIES = Capabilities(
 ANTHROPIC_PRICES_PER_MTOK: dict[str, dict[str, float]] = {
     "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_write": 2.50},
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00},
+    # Input and output read from Anthropic's pricing on 2026-12-11, for prompts up
+    # to 100K tokens; the cache figures are the usual 0.1x read and 1.25x
+    # five-minute write (#492). Only the run label uses it.
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
 }
 
 #: A batched call's price as a share of the same call sent directly.

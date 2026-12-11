@@ -13,6 +13,7 @@ from acceptance.runs import (
     CallDetail,
     ObligationList,
     ObligationView,
+    RunLabel,
     RunList,
     RunProgress,
     RunView,
@@ -37,6 +38,15 @@ def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
         return "  " + "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip()
 
     return [line(header), line(tuple("-" * w for w in widths)), *(line(row) for row in rows)]
+
+
+def _label(label: RunLabel | None, task_path: str | None) -> str:
+    """The run's label with its task file beside it, as the viewer shows them (#492)."""
+    if label is None:
+        return task_path or "—"
+    if label.source == "file name" or label.task_file is None:
+        return task_path or label.text
+    return f"{label.text}  ({task_path or label.task_file})"
 
 
 def _calls(totals: RunTotals | None) -> str:
@@ -66,7 +76,7 @@ def render_run_list(listing: RunList) -> str:
                 _seconds(entry.wall_seconds),
                 _money(run.totals.run_spend_usd if run.totals else None),
                 _money(run.totals.evidence_cost_usd if run.totals else None),
-                run.task_path or "—",
+                _label(entry.label, run.task_path),
             )
         )
     header = (
@@ -149,7 +159,7 @@ def render_run(view: RunView) -> str:
         f"  started:     {run.started_at}",
         f"  ended:       {run.ended_at or '—'}",
         f"  wall time:   {_seconds(summary.wall_seconds)}",
-        f"  task:        {run.task_path or '—'}",
+        f"  task:        {_label(summary.label, run.task_path)}",
         f"  revisions:   {run.base or '—'} .. {run.head or '—'}",
         f"  mode:        {run.mode}",
     ]

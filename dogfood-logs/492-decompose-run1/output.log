@@ -1,0 +1,111 @@
+run 17f4e5980dcdcd56
+  obligations: 11 synthesized, 11 after linking
+  continue this run with: --continue 17f4e5980dcdcd56
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,514     682    0.0%   $0.0098   $0.0098           8.1s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,049   1,942    0.0%   $0.0268   $0.0268          12.4s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     503       0       —   $0.0000   $0.0000           0.3s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     715      20    0.0%   $0.0001   $0.0001           2.4s
+  this run spent $0.0367 on 4 live call(s); the evidence cost $0.0367 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0367 this run, $0.0367 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 11 from 12 claim(s); 1 unit(s) set aside as background
+
+  run-label-generated  [requested_behavior/explicit, code_and_tests]
+     Each check and decompose run gets a short, few-word label describing its task,
+     produced by one small model call over the parsed Task section.
+     look for: After a check or decompose run, a short label exists for the run, and a
+     single label model call taking the parsed Task section appears in the run.
+     < claim-01 (line 2): Each `check` and `decompose` run gets a short label of a few
+       words saying what its task is, for example "Coupon codes with a capped discount".
+     < claim-02 (line 3): One small model call over the parsed Task section writes it.
+
+  label-call-properties  [requested_behavior/explicit, code_and_tests]
+     The label model call is schema-constrained, recorded and replayable like every
+     other model call, appears in the run's record of model calls, and uses a cheap
+     model.
+     look for: The run's model-call record contains the label call with its schema;
+     replaying the run reproduces the label from the recording; the call is configured
+     with a cheap model.
+     < claim-03 (line 4): The call is schema-constrained, recorded and replayable like
+       every other model call, appears in the run's record of model calls, and uses a
+       cheap model.
+
+  label-stored-in-run-json  [requested_behavior/explicit, code_and_tests]
+     The generated label is stored in the run's record, run.json.
+     look for: run.json of a new run contains the label.
+     < claim-04 (line 8): The label is stored in the run's record (`run.json`).
+
+  label-shown-in-viewer  [requested_behavior/explicit, code_and_tests]
+     The list of runs and the header of a run's page show the label, with the task file
+     name beside it in smaller type.
+     look for: In the viewer, the runs list rows and run page header display the label
+     with the task file name next to it in smaller type.
+     < claim-05 (line 8): The list of runs and the header of a run's page show the
+       label, with the task file name beside it in smaller type.
+
+  old-run-fallback-label  [requested_behavior/explicit, code_and_tests]
+     A run with no stored label shows the shortened first sentence of its Task section,
+     or the task file name when it has no Task section.
+     look for: Viewing an old run without a label shows a shortened first Task sentence;
+     with no Task section it shows the file name.
+     < claim-06 (line 10): A run written before this change has no stored label: it
+       shows the first sentence of its Task section, shortened, or the file name when
+       there is no Task section.
+
+  fallback-computed-on-read  [requested_behavior/explicit, code_and_tests]
+     The fallback label is computed when the run is read, and old runs' stored files are
+     left unmodified.
+     look for: Reading an old run leaves its files unchanged, with no label written to
+     its run.json.
+     < claim-07 (line 12): That fallback is computed when the run is read; nothing is
+       written into old runs.
+
+  label-failure-tolerated  [requested_behavior/explicit, code_and_tests]
+     If the label model call fails, the run still completes and displays the fallback
+     label.
+     look for: With the label call forced to fail, the run finishes successfully and the
+     viewer shows the fallback label.
+     < claim-08 (line 13): If the label call fails, the run still completes and shows
+       the fallback.
+
+  label-in-acceptance-runs  [requested_behavior/explicit, code_and_tests]
+     The `acceptance runs` command output includes each run's label.
+     look for: Running `acceptance runs` prints the label for each run.
+     < claim-09 (line 14): The label can be read from `acceptance runs` as well as from
+       the viewer.
+
+  label-isolated-from-review  [requested_behavior/explicit, code_and_tests]
+     The label does not appear in review state, the stored review or the rendered
+     report, which stay byte-identical across reruns.
+     look for: Review state, stored review and rendered report contain no label and are
+     byte-identical across reruns of the same task.
+     < claim-10 (line 18): The label never enters review state, the stored review or the
+       rendered report, which stay byte-identical across reruns.
+
+  no-task-format-change  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter the task-file format, such as by introducing a `# Task:
+     <title>` heading.
+     look for: Task-file parsing or format changes, such as support for a `# Task:
+     <title>` heading, appearing in the diff.
+     < claim-11 (line 22): No change to the task-file format, such as a `# Task:
+       <title>` heading.
+
+  label-from-task-file-only  [constraint/explicit, code_only]
+     The label is derived from the task file content only, not from an issue tracker.
+     look for: Label generation takes only task-file content as input, with no issue
+     tracker lookup in the code.
+     < claim-13 (line 27): The checker reads only the task file, so the label has to
+       come from the task file rather than from an issue tracker.
+
+Units set aside as background (no claim was built from these):
+  - unit-12 (line 25): Every run in the list of runs, and every run page header,
+    currently reads "task.md" plus a run id, so twenty runs over five different tasks
+    look the same.
+    reason: Describes the current state and motivation: runs all look the same.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+

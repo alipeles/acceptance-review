@@ -33,6 +33,7 @@ import pytest
 from acceptance import llm
 from acceptance.cli import build_parser, main, run_runs_command
 from acceptance.config import RunConfig
+from acceptance.run_label import LABEL_STAGE
 from acceptance.run_record import DEFAULT_RUNS_ROOT, RUN_FILE, RunRecord
 from acceptance.runs import (
     RunFormatError,
@@ -59,6 +60,10 @@ _KEPT = "b64c23b17249bb7b6f8754b7fb3abf91fdeaa0122f55d87db197b5f429b0a3ee"
 # The first call of the older run (unit classification); also kept.
 _OLDER_KEPT = "b49e7ad9b357b1358aa9e29e4557ed57526538a6694bd0788a76f5dae16b2c6e"
 _TARGET = "equal-payments"
+
+# The steps the committed fixture check ran: every step `check` runs, less the
+# label step, which was added after the fixture was recorded (#492).
+_FIXTURE_STEPS = [stage.name for stage in stages_for(CHECK) if stage.name != LABEL_STAGE]
 
 # A recording in the shape `ModelClient._live_call` writes: the request with
 # its schema and controls, the response, the usage and what was honoured.
@@ -202,7 +207,7 @@ def test_a_runs_summary_reads_its_parts_and_totals(runs):
     assert summary.run.run_id == _CHECK
     assert summary.parts.calls and summary.parts.stages and summary.parts.review
     assert not summary.parts.decompose_result
-    assert summary.parts.outputs == [stage.name for stage in stages_for(CHECK)]
+    assert summary.parts.outputs == _FIXTURE_STEPS
     totals = summary.totals
     assert totals.calls == 22
     assert totals.calls == totals.provider_calls + totals.replayed_calls
@@ -270,7 +275,7 @@ def test_a_cli_runs_totals_equal_the_footer_that_run_printed(
 
 def test_a_runs_stages_come_in_order_each_with_its_figures(runs):
     stages = runs.stages(_CHECK)
-    assert [s.line.name for s in stages] == [stage.name for stage in stages_for(CHECK)]
+    assert [s.line.name for s in stages] == _FIXTURE_STEPS
     for view in stages:
         # The calls attributed by label agree with those the step counted as
         # they happened.

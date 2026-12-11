@@ -298,6 +298,25 @@ def test_the_header_at_the_mockups_scale(screens):
     assert header["meta"][4]["link"] == {"text": "27526bbc", "href": "/runs/27526bbc2830607e"}
 
 
+def test_the_header_names_what_the_run_is_about_with_the_task_file_beside_it(views, screens):
+    # A run written before #492 has no stored label: the header shows the first
+    # sentence of its saved Task section, and the file name in smaller type.
+    header = screens[FIXTURE_CHECK]["screen"]["header"]
+    assert header["title"] == "The schedule pays the loan off in equal monthly payments."
+    assert header["taskFile"] == "task.md"
+    # A stored label wins over the fallback.
+    view = json.loads(json.dumps(views[FIXTURE_CHECK]))
+    view["summary"]["label"] = {
+        "text": "Equal loan payments",
+        "source": "model",
+        "task_file": "task.md",
+    }
+    header = _run_harness({"view": view})["screen"]["header"]
+    assert (header["title"], header["taskFile"]) == ("Equal loan payments", "task.md")
+    # A run with nothing but its file name shows that once.
+    assert screens[CHECK]["screen"]["header"]["taskFile"] is None
+
+
 def test_the_result_and_its_reason_are_shown_exactly_as_stored(views, screens):
     for run_id in ALL:
         result = screens[run_id]["screen"]["header"]["result"]

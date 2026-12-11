@@ -49,6 +49,7 @@ from acceptance.review_state import (
     ReviewProvenance,
     StageControls,
 )
+from acceptance.run_label import LABEL_STAGE
 
 # A `provider/model` string. Provider-agnostic: swap freely via --model /
 # RunConfig. `anthropic/` goes through the native Anthropic adapter, any other
@@ -61,7 +62,11 @@ from acceptance.review_state import (
 DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
 
 # Stages that name their own model, overriding the run's (#317). A stage absent
-# here runs on `model`, which is every stage at present.
+# here runs on `model`, which is every review stage.
+#
+# `run labelling` writes the few-word label the list of runs shows (#492). It
+# judges nothing the review uses, and its answer never enters review state, so
+# it runs on the cheapest Claude model, Haiku 5.5, rather than the run's.
 #
 # `decompose-summary` used to name `openai/gpt-5.4` here: `gpt-5.4-mini` failed
 # it in three different ways across three prompt versions (returning nothing,
@@ -71,7 +76,8 @@ DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
 #
 # WHICH model is right for a stage is a judgement that belongs with the stage,
 # not with this table's mechanism — the mechanism is what #317 delivers.
-DEFAULT_STAGE_MODELS: dict[str, str] = {}
+LABEL_MODEL = "anthropic/claude-haiku-5-5"
+DEFAULT_STAGE_MODELS: dict[str, str] = {LABEL_STAGE: LABEL_MODEL}
 
 # Fixed by default so the "fixed seed/temperature + cached transcripts"
 # strategy this module documents is actually in force. The value is arbitrary;

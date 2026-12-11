@@ -169,6 +169,17 @@ class ResultStorageOutput(PersistableModel):
     ledger_run_id: str | None = None
 
 
+class RunLabellingOutput(PersistableModel):
+    """The run's label (#492), as the step wrote it to `run.json`.
+
+    `label` is None when no label was written; `failure` then says why the call
+    failed, and is None when there was no Task section to label.
+    """
+
+    label: str | None = None
+    failure: str | None = None
+
+
 # The model each step's output file parses back into.
 OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "input reading": InputReadingOutput,
@@ -192,6 +203,7 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "declaration comparison": DeclarationOutput,
     "verdict": VerdictOutput,
     "result storage": ResultStorageOutput,
+    "run labelling": RunLabellingOutput,
 }
 
 

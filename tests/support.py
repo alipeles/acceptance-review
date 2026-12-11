@@ -566,6 +566,8 @@ def client_dispatching(
 # judgment. Since M7.4's shared pipeline, `run_check` makes real model calls, so
 # these tests must inject a client instead of relying on an empty skeleton.
 _EMPTY_BY_SCHEMA = {
+    # The run label (#492), the last call of every check and decompose run.
+    "_Label": {"label": "A test task"},
     # Unit classification (#436). Completed by `_completed` from the call's unit
     # ids, every unit marked `feeds`.
     "_UnitDecisions": {},

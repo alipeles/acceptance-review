@@ -26,6 +26,7 @@ from acceptance.llm import (
     _extract_usage,
     provider_of,
 )
+from acceptance.run_label import LABEL_STAGE
 from acceptance.usage import _PIPELINE_ORDER, render, report, summarize
 from tests.support import constant_embedding_fn
 
@@ -242,6 +243,8 @@ def test_every_pipeline_stage_appears_in_the_reported_order():
         RISK,
         RECOMMENDATIONS,
         DECLARATION,
+        # The run label, last, after the review is stored (#492).
+        LABEL_STAGE,
     }
 
     missing = declared - set(_PIPELINE_ORDER)

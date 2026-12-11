@@ -50,7 +50,11 @@ export function head(header) {
         { class: 'run-head-title' },
         h('div', { class: 'run-crumb' },
           h('a', { href: '/runs', 'data-link': true }, 'Runs'), ` / ${header.crumb}`),
-        h('h1', {}, header.title),
+        h('h1', {},
+          h('span', { 'data-label': true }, header.title),
+          header.taskFile
+            ? h('span', { class: 'mono run-task-file', 'data-task-file': true }, header.taskFile)
+            : null),
         h('div', { class: 'mono run-meta' },
           header.meta.map((m) => h('span', {}, m.text,
             m.link ? h('a', { href: m.link.href, 'data-link': true }, m.link.text) : null))),

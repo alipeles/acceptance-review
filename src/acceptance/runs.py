@@ -10,8 +10,9 @@ the CLI, and each command's `--json` is one of the models below, dumped.
 `Runs` answers six questions, each with a typed model:
 
 - `list` — the runs, newest first, filterable by command, outcome and task.
-  Reads each run's `run.json` and nothing else, so it stays cheap over a long
-  history; the figures it shows are the totals a run wrote there when it ended.
+  Reads each run's `run.json`, and for a run with no stored label its saved
+  task text too (#492), so it stays cheap over a long history; the figures it
+  shows are the totals a run wrote there when it ended.
 - `run` — one run's summary (`RunSummary`) and its steps in order (`StageView`).
 - `progress` — where a run stands (`RunProgress`, #463): the step it is in and
   the calls that step has completed so far, the steps still to come, and
@@ -53,7 +54,7 @@ from datetime import datetime
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -78,6 +79,7 @@ from acceptance.review_state import (
     UnjudgedPair,
     UnobtainedRecommendation,
 )
+from acceptance.run_label import fallback_label
 from acceptance.run_record import (
     CALLS_FILE,
     DECOMPOSE_RESULT_FILE,
@@ -97,6 +99,7 @@ from acceptance.stage_outputs import (
     DefectTrace,
     ExecutionTierOutput,
     HeldBack,
+    InputReadingOutput,
     LinkingOutput,
     ObligationTrace,
     RecommendationOutput,
@@ -409,6 +412,24 @@ class RunParts(BaseModel):
     decompose_result: bool
 
 
+LabelSource = Literal["model", "task sentence", "file name"]
+
+
+class RunLabel(BaseModel):
+    """What a run is about, in a few words, and where those words came from (#492).
+
+    `model` is the label the run's label call wrote to `run.json`. A run with
+    none (written before #492, or whose call failed) gets a fallback computed
+    here and never written back: the first sentence of its Task section,
+    shortened (`task sentence`), or else its task file's name (`file name`).
+    `task_file` is the task file's name, shown beside the label.
+    """
+
+    text: str
+    source: LabelSource
+    task_file: str | None = None
+
+
 class RunListEntry(BaseModel):
     """One run as the list shows it, read from its `run.json` alone.
 
@@ -435,6 +456,8 @@ class RunListEntry(BaseModel):
     # process gone): its model-call figures so far, summed by `usage.summarize`
     # over `calls.jsonl` as it stands. `run.totals` is written only at the end.
     totals_so_far: RunTotals | None = None
+    # What the run is about (#492). None only for a run with no task file.
+    label: RunLabel | None = None
 
 
 class UnreadableRun(BaseModel):
@@ -467,6 +490,8 @@ class RunSummary(BaseModel):
     totals: RunTotals
     by_label: list[StageUsage] = Field(default_factory=list)
     parts: RunParts
+    # What the run is about (#492), as the list shows it.
+    label: RunLabel | None = None
 
 
 class StepInProgress(BaseModel):
@@ -959,6 +984,29 @@ class ObligationList(BaseModel):
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
+def run_label(record: RunRecord, directory: Path | str) -> RunLabel | None:
+    """What the run is about: its stored label, or else a fallback (#492).
+
+    The fallback reads the task text the run saved at its first step
+    (`outputs/input-reading.json`), never the task file on disk, which may have
+    changed since. Nothing is written back. None for a run with no task file.
+    """
+    task_file = Path(record.task_path).name if record.task_path else None
+    if record.label:
+        return RunLabel(text=record.label, source="model", task_file=task_file)
+    try:
+        saved = read_stage_output(directory, "input reading")
+    except (OSError, ValueError, ValidationError):
+        saved = None
+    if isinstance(saved, InputReadingOutput):
+        sentence = fallback_label(saved.task_text)
+        if sentence:
+            return RunLabel(text=sentence, source="task sentence", task_file=task_file)
+    if task_file is None:
+        return None
+    return RunLabel(text=task_file, source="file name", task_file=task_file)
+
+
 def _wall_seconds(record: RunRecord) -> float | None:
     if record.ended_at is None:
         return None
@@ -1132,6 +1180,7 @@ class Runs:
                     totals_so_far=summarize_usage(read_calls(child)).totals()
                     if record.status == "running"
                     else None,
+                    label=run_label(record, child),
                 )
             )
         listing.runs.sort(key=lambda entry: (entry.run.started_at, entry.run.run_id), reverse=True)
@@ -1161,6 +1210,7 @@ class Runs:
                 review=(directory / REVIEW_FILE).is_file(),
                 decompose_result=(directory / DECOMPOSE_RESULT_FILE).is_file(),
             ),
+            label=run_label(record, directory),
         )
 
     def stages(self, run_id: str) -> list[StageView] | None:
