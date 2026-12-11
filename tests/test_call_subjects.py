@@ -43,7 +43,6 @@ from acceptance.review_store import ReviewStore
 from acceptance.run_record import RunRecord, RunStore, record_run
 from acceptance.runs import calls_about, read_calls
 from acceptance.stages import call_label_order
-from acceptance.verdict import derive_verdict
 from tests.support import FakeJev, _fake_response, _supplied_enum, client_dispatching
 from tests.test_stage_attribution import _benchmark_imports, _product_modules
 
@@ -622,13 +621,14 @@ def test_a_coding_agent_edit_names_its_defect(tmp_path):
     assert _subjects(call) == CallSubjects.of(defects=[DEFECT.id])
 
 
-def test_a_risky_unrequested_change_reaches_the_review_and_its_verdict(
+def test_a_risky_unrequested_change_reaches_the_review_and_leaves_its_verdict_alone(
     loan_repo, tmp_path, monkeypatch
 ):
     """DR-485 wiring, end to end through `run_check`: the risk call's answer
-    lands on the stored finding beside its disposition, and a risky change
-    keeps the review from `no_material_gaps`. The same run with the change
-    judged not risky is the control: everything else is identical."""
+    lands on the stored finding beside its disposition, and the label is
+    advisory: the review's verdict is the same whichever way risk was judged.
+    The same run with the change judged not risky is the control: everything
+    else is identical."""
 
     def judged(risky: bool):
         client = _client()
@@ -654,19 +654,6 @@ def test_a_risky_unrequested_change_reaches_the_review_and_its_verdict(
     assert (change(risky).disposition.value, change(risky).risky) == ("separable", True)
     assert change(risky).risk_rationale == "risky=True: the banner changed"
     assert change(risky).severity == "high"
-    # This fixture's review is `incomplete` either way, and a risky change never
-    # softens a verdict that is already negative. That it blocks a POSITIVE one
-    # is `test_verdict.py`'s; here, that the finding the verdict reads is the
-    # one the risk call produced.
-    assert safe.completion.verdict.value == risky.completion.verdict.value == "incomplete"
-    assert (
-        derive_verdict(
-            [
-                o.model_copy(update={"evidence_class": "strongly_supported"})
-                for o in risky.obligation_map
-            ],
-            [f for f in risky.findings if f.type != "coverage_gap"],
-            [],
-        ).verdict.value
-        == "needs_non_code_review"
-    )
+    # Advisory for now (DR-485): the verdict and its reasons do not move. That a
+    # risky change leaves a POSITIVE verdict alone too is `test_verdict.py`'s.
+    assert safe.completion == risky.completion

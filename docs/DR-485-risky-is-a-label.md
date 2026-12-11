@@ -1,8 +1,8 @@
-# Decision Record 485 — Risky is a label beside the disposition, and it blocks a positive verdict
+# Decision Record 485 — Risky is a label beside the disposition, advisory for now
 
-*Resolves issue #485. Status: accepted (owner, 2026-12-10). Track: checker.
-Supersedes two parts of DR-081: the three-value disposition in decision 4, and
-the rule that unrequested changes never move the verdict.*
+*Resolves issue #485. Status: accepted (owner, 2026-12-10; revised 2026-12-11).
+Track: checker. Amends DR-081 decision 4: the disposition loses its `risky`
+value. DR-081 decision 5, that unrequested changes are advisory, stands.*
 
 ---
 
@@ -15,12 +15,11 @@ choose. Risk is a different question from whether a change serves the
 mandate. A change can be needed by an obligation and still be dangerous, and
 a change nothing needs can be harmless.
 
-DR-081 also made every unrequested change advisory: it never moved the
-verdict. On the sample-invoice `due-date` branch the change silently raised
-the New York tax rate from 0.04 to 0.045 and edited `tests/test_cli.py` to
-expect the new total. The review flagged the tax change `[risky]` and still
-returned `no_material_gaps` (run a528fd12008cab69). The test edit was swept
-into `in_service` by the test-support fast path, which never looked at risk.
+On the sample-invoice `due-date` branch the change silently raised the New
+York tax rate from 0.04 to 0.045 and edited `tests/test_cli.py` to expect the
+new total. The review flagged the tax change `[risky]` and returned
+`no_material_gaps` (run a528fd12008cab69). The test edit was swept into
+`in_service` by the test-support fast path, which never looked at risk.
 
 ## Decisions
 
@@ -28,46 +27,69 @@ into `in_service` by the test-support fast path, which never looked at risk.
 
 `UnrequestedChangeDisposition` keeps `in_service` and `separable`, and still
 answers only "does the mandate need this change?". Each unrequested-change
-finding gains `risky: bool` and `risk_rationale: str`. A finding labelled
-risky must carry its own rationale, separate from the disposition's. Both
-fields are allowed only on unrequested-change findings, as `disposition` is.
+finding gains `risky` and `risk_rationale`. A change labelled risky must carry
+a non-blank risk rationale, in its own field apart from the disposition's
+rationale. Both fields are allowed only on unrequested-change findings, as
+`disposition` is.
+
+`risky` is True or False on every record written after this change. It is
+None only on records written before it, which never judged risk on its own;
+reading them as False would invent a judgement nobody made.
 
 Stored data written before this change carries `disposition: "risky"`. The
 old prompt defined that value as "removable per (a) and (b), but it edits
 existing public interface…", and removable is the definition of `separable`.
-So it is read as `separable` plus risky, with the stored rationale as the
-risk rationale, and old run records and reviews stay readable.
+So it is read as `separable` plus risky. Its stored rationale explained the
+disposition and stays there; the risk rationale gets a fixed text saying the
+record predates separate risk judgement, never a copy of the disposition's.
 
 The two benchmark archetype labels that said `"disposition": "risky"`
 (`08-unrequested-change` and `08-unrequested-change-risky-adjacent`) were
 rewritten to `"disposition": "separable", "risky": true`, with owner approval.
 This translates the labels into the new schema rather than correcting them:
-both changes are removable. Per-disposition accuracy is not scored, so no
-metric moves.
+both changes are removable. `GroundTruthUnrequestedChange.risky` defaults to
+False, so a label need not state it. Per-disposition accuracy is not scored,
+so no metric moves.
 
-### 2. Risk is judged by its own model call, for every unrequested change
+### 2. Risky means "would surprise the user", not "carries some risk"
+
+In the owner's words, risky is "a level of risk that would surprise the user
+and that they should know about", not "has any risk at all". A change is
+risky only if a reasonable person who asked for this task would be surprised
+to find it and would want to know before merging. Silently changing a tax rate
+and editing the test to match is risky. Ordinary, visible, low-consequence
+edits are not: a test-helper tweak, a backward-compatible read of old data, an
+extra place a label is shown.
+
+The first version of the risk prompt asked whether a change "could hide a
+regression". At this task's own Gate 2 (run e0c5efba0a60ae93) it labelled all
+four of the branch's unrequested changes risky, including a test-helper fix
+and the approved legacy read above. A label that fires on everything carries
+no information.
+
+### 3. Risk is judged by its own model call, for every unrequested change
 
 The disposition step keeps its fast paths and its model call, but the
-disposition prompt no longer mentions risk. A separate risk call (call label
-`risk judgment`, inside the disposition stage) is made for EVERY unrequested
-change, including those a fast path settled without a model call. A fast path
-proves a change is needed. It proves nothing about whether the change is
-safe, and the `due-date` test edit is exactly a change that is both.
+disposition prompt no longer mentions risk, and its request no longer carries
+the scope-expansion policy, which it never used. A separate risk call (call
+label `risk judgment`, inside the disposition stage) is made for EVERY
+unrequested change, including those a fast path settled without a model call.
+A fast path proves a change is needed. It proves nothing about whether the
+change is safe, and the `due-date` test edit is exactly a change that is both.
 
 The risk request carries no disposition. Each question is judged on its own,
 and a change to the disposition prompt never moves the risk call's request
 key.
 
 The strict/loose scope-expansion setting moves to the risk prompt, because
-that is the answer it changes. Under the strict setting, any edit to existing
-adjacent behavior is risky. Under the loose setting, such an edit is not
-risky on that account alone. Public-interface edits, dependency edits, and
-edits to an existing test's expected values are risky under both. Recorded
-evidence: archetype `08-unrequested-change-risky-adjacent` answers risky under
-the strict setting and not risky under the loose one, on `gpt-5.4-mini`,
-`claude-sonnet-5-5`, and (strict only) `claude-sonnet-5`. In every case the
-disposition is `separable` under both settings
-(`tests/prompts/test_disposition_prompt.py`).
+that is the answer it changes. Under the strict setting the user wants to know
+about every edit to existing behavior adjacent to the request, so any such
+edit is risky. Under the loose setting only the surprise test applies.
+Recorded evidence: archetype `08-unrequested-change-risky-adjacent` (a new
+`shipped_count` key added to `ship_order`'s order) answers risky under the
+strict setting and not risky under the loose one, on `gpt-5.4-mini`,
+`claude-sonnet-5-5`, and (strict only) `claude-sonnet-5`. The disposition is
+`separable` in every case (`tests/prompts/test_disposition_prompt.py`).
 
 The cost is one more call per unrequested change.
 
@@ -75,34 +97,28 @@ Rejected alternative: one combined call returning disposition and risk, with
 a risk-only call for fast-path changes. A combined call invites the model to
 tie the two answers together, which is how the old prompt defined `risky`.
 
-### 3. A risky change turns `no_material_gaps` into `needs_non_code_review`
+### 4. The risky label does not move the verdict, for now
 
-`derive_verdict` does not return `no_material_gaps` when any unrequested
-change is labelled risky. It returns `needs_non_code_review`, and the
-rationale names each risky change by its location. A verdict that is already
-negative stays as it was: `needs_clarification`, `incomplete` and
-`unable_to_determine` keep their precedence. When the verdict is already
-`needs_non_code_review` for obligation reasons, the rationale counts the risky
-changes too. No verdict value was added.
+A risky change is advisory, like the disposition. It is carried on the finding
+and shown in the report, but `derive_verdict` ignores it, as DR-081 decision 5
+says for every unrequested change.
 
-Why `needs_non_code_review`:
+Why not block now: today's risk judgement is not yet discerning enough. A
+label that fires on ordinary edits would turn every review with one into a
+non-positive verdict, and a human would learn to ignore it.
 
-- Whether a risky unrequested change was wanted is a question of intent.
-  DR-081 decision 3 already says the tool cannot see intent, and neither the
-  code nor the tests can settle it. On `due-date` the test was edited to
-  expect the new rate, so the tests prove nothing.
-- This verdict already means "a human must look at something the repository
-  cannot answer", and this repo's own process treats it as a pause.
+The condition for making it block: risk judgements are measured as
+discerning, meaning they label the surprising changes risky and leave the
+ordinary ones alone, on labelled cases. When that holds, a risky change is
+meant to turn `no_material_gaps` into `needs_non_code_review`. That verdict
+fits because whether a surprising change was wanted is a question of intent,
+which neither the code nor the tests can settle (on `due-date` the test was
+edited to expect the new rate). Making it block is follow-up work.
 
-Rejected:
+The first version of this record made the label block at once. It was
+reversed on 2026-12-11, for the reason above.
 
-- `incomplete`: it says requested work is missing or weakly tested. Here
-  nothing requested is missing.
-- `needs_clarification`: it is about an ambiguous mandate, and it outranks
-  real gaps, so it would hide them.
-- `unable_to_determine`: the review did determine something.
-
-### 4. No dismissal
+### 5. No dismissal
 
 The owner decided there is no mechanism to dismiss a risky label: "The user
 already has the ability to ignore recommendations. There's nothing special
@@ -112,15 +128,15 @@ about this one."
 
 - Severity of an unrequested-change finding is `high` when risky, otherwise
   `low` (in service) or `medium` (separable). The recommended action says
-  "Scrutinize" when risky, adds "consider splitting" when separable, and is
-  empty for a non-risky in-service change.
+  "Scrutinize before merging" when risky, adds "consider splitting" when
+  separable, and is empty for a non-risky in-service change.
 - The text report shows `[in_service, risky]` or `[separable, risky]` followed
   by the risk rationale. The viewer's Report tab shows a `risky` tag next to
   the disposition tag. `acceptance classify` and the run comparison show the
   same label.
 - Every review with an unrequested change makes one more model call.
-- The disposition stage's recordings were re-recorded: 5 disposition and 5
-  risk recordings.
+- The disposition stage's recordings were re-recorded: 3 disposition (strict
+  and loose now share one request per model) and 5 risk recordings.
 
 ## Out of scope
 

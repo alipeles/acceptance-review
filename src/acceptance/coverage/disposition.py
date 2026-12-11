@@ -10,8 +10,10 @@ whether it serves the mandate:
   in its own PR / backlog item. Removing it leaves every obligation complete.
 
 And, judged SEPARATELY, a **risky** yes/no label with its own rationale: does
-the change edit existing public interface, dependencies, or adjacent behavior
-in a way that could hide a regression? Risk is a different axis from
+the change carry a level of risk that would surprise the user who asked for
+the task, and that they should know about before merging? Not "does it carry
+any risk at all". The label is advisory for now: it never moves the verdict
+(DR-485). Risk is a different axis from
 disposition (DR-485): an in-service change can be risky, and so can a
 separable one. So the risk question is its own model call, made for EVERY
 unrequested change — including the ones a fast path below settled as
@@ -110,7 +112,8 @@ _SPLIT_RECOMMENDATION = (
     "Consider splitting this into its own PR / backlog item — it is separable from the mandate."
 )
 _SCRUTINIZE_RECOMMENDATION = (
-    "Scrutinize: this edits existing public/adjacent behavior and could hide a regression."
+    "Scrutinize before merging: this change could surprise you; it alters existing "
+    "behavior the request did not mention."
 )
 
 
@@ -142,11 +145,15 @@ class DispositionedChange(PersistableModel):
     @model_validator(mode="before")
     @classmethod
     def _read_legacy_risky_disposition(cls, data: object) -> object:
-        if isinstance(data, dict) and "risk_rationale" not in data:
-            data = upgrade_legacy_risky(data)
-            if isinstance(data, dict) and data.get("risky") and data.get("rationale"):
-                data["risk_rationale"] = data["rationale"]
-        return data
+        # The legacy record's rationale explained the disposition; it stays
+        # there. The risk label gets the fixed legacy text, never a copy.
+        return upgrade_legacy_risky(data)
+
+    @model_validator(mode="after")
+    def _risky_needs_its_own_rationale(self) -> DispositionedChange:
+        if self.risky and not (self.risk_rationale or "").strip():
+            raise ValueError("a risky change needs a non-blank risk_rationale")
+        return self
 
 
 _SYSTEM_PROMPT = """\
@@ -195,30 +202,43 @@ called for — is RISKY. This is a separate question from whether the change
 serves the mandate, which is judged elsewhere: a change some obligation needs
 can be risky, and a change nothing needs can be safe. Judge risk on its own.
 
-A change is risky when it alters something that existed before this diff in a
-way that could hide a regression:
-- it edits an existing public interface — a signature, a return shape, an
-  exported name — in a way existing callers could notice;
-- it changes dependencies — added, removed, or re-versioned;
-- it changes existing behavior adjacent to the requested work — a constant, a
-  rate, a default, a threshold, a branch, an error path — that existing callers
-  rely on;
-- it changes an existing test's expected value or assertion so that the test
-  passes against changed behavior, rather than adding a test for new behavior.
+Risky does NOT mean "carries some risk". Almost every edit carries some. A
+change is risky only when it carries a level of risk that would SURPRISE the
+user who asked for this task, and that they would want to know about before
+merging. Ask: would a reasonable person who wrote these obligations, reading
+only their own request, be surprised to find this change in the diff, and
+would it matter to them?
 
-Not risky: purely additive code that no existing caller reaches; comments and
-docstrings; new tests for new behavior; fixtures those tests need; an optional
-parameter whose default keeps every existing caller's behavior.
+Risky — surprising and consequential:
+- silently changing existing behavior that users or callers rely on — a tax
+  rate, a price, a limit, a default, an error path — that the request never
+  mentioned, especially when an existing test's expected value was edited to
+  match, so the tests no longer catch it;
+- changing an existing public interface — a signature, a return shape, an
+  exported name — in a way existing callers would break on or behave
+  differently under;
+- adding, removing or re-versioning a dependency the request did not call for.
 
-Policy knob: under a STRICT scope-expansion policy, any edit to existing
-adjacent behavior is risky. Under a LOOSE policy, an edit to existing adjacent
-behavior is NOT risky on that account alone. Public-interface edits,
-dependency edits, and edits to an existing test's expected values are risky
-under BOTH policies.
+Not risky — ordinary, visible, low-consequence:
+- a tweak to a test helper or fixture;
+- a backward-compatible read of data written in an older format;
+- showing an existing value in one more place, or another output format of it;
+- purely additive code no existing caller reaches, or a new field or key
+  added while every existing field's value stays as it was; comments and
+  docstrings;
+  new tests for new behavior; an optional parameter whose default keeps every
+  existing caller's behavior;
+- a consequence of the requested work that the requester would expect it to
+  bring with it.
+
+Policy knob: under a STRICT scope-expansion policy, the user wants to know
+about every edit to existing behavior adjacent to the request, however small:
+treat any such edit as risky. Under a LOOSE policy, apply only the surprise
+test above. A change that is risky under LOOSE is risky under STRICT too.
 
 Return `risky` (true or false) and a short `risk_rationale`: when risky, name
-the concrete existing behavior that could regress; when not, say why nothing
-existing can."""
+the existing behavior that changed and why the user would want to know; when
+not, say why the change would not surprise them."""
 
 
 class _DispositionJudgment(StrictResponseModel):
@@ -455,10 +475,11 @@ def _dispositioned(
 def _obligations_block(
     obligations: list[Obligation],
     coverages: list[ImplementationCoverage],
-    policy: ScopeExpansionPolicy,
+    policy: ScopeExpansionPolicy | None = None,
 ) -> Block:
-    """The policy and the obligations with their coverage — the part that is the
-    same in every disposition call of a run.
+    """The obligations with their coverage, and the scope-expansion policy when
+    the question uses it (only risk does) — the part that is the same in every
+    call of one question in a run.
 
     One call is made per unrequested change, so a run with several of them issues
     several requests that differ only in the change under review. Holding this
@@ -468,7 +489,8 @@ def _obligations_block(
     stage's own content rather than `prompt.obligations_block`.
     """
     status_by_id = {c.obligation_id: c.status.value for c in coverages}
-    lines = [f"Scope-expansion policy: {policy.value}", "", "## Obligations (with coverage)"]
+    lines = [f"Scope-expansion policy: {policy.value}", ""] if policy is not None else []
+    lines.append("## Obligations (with coverage)")
     for obligation in obligations:
         status = status_by_id.get(obligation.id, "unclassified")
         lines.append(f"- id={obligation.id} [{status}]: {obligation.description}")
@@ -505,12 +527,11 @@ def _judge_disposition(
     obligations: list[Obligation],
     coverages: list[ImplementationCoverage],
     change_set: ChangeSet,
-    policy: ScopeExpansionPolicy,
     client: ModelClient,
 ) -> _Disposition:
     messages = assemble(
         [
-            _obligations_block(obligations, coverages, policy),
+            _obligations_block(obligations, coverages),
             Block(BlockKind.INSTRUCTIONS, _SYSTEM_PROMPT),
             _subject_block(change, change_set),
         ]
@@ -529,7 +550,7 @@ def _judge_risk(
     policy: ScopeExpansionPolicy,
     client: ModelClient,
 ) -> _RiskJudgment:
-    """Whether this change could hide a regression — asked of EVERY unrequested
+    """Whether this change would surprise the requester — asked of EVERY unrequested
     change, however its disposition was settled (DR-485).
 
     The request carries no disposition: risk is judged on its own, so a change
@@ -611,7 +632,7 @@ def classify_dispositions(
     for change in changes:
         disposition = _structural_disposition(
             change, addressed, addressed_files, change_set
-        ) or _judge_disposition(change, obligations, coverages, change_set, policy, client)
+        ) or _judge_disposition(change, obligations, coverages, change_set, client)
         risk = _judge_risk(change, obligations, coverages, change_set, policy, client)
         results.append(_dispositioned(change, disposition, risk))
     return results

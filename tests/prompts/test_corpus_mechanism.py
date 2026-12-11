@@ -448,50 +448,43 @@ _APPROVED_TRANSCRIPTS = {
     ),
     # _DispositionJudgment and _RiskJudgment — re-recorded at #485, when risk
     # became its own call beside the disposition (DR-485). Same archetype, same
-    # models, strict and loose; one disposition and one risk call per case.
+    # models, strict and loose. The disposition request no longer carries the
+    # policy, so strict and loose share one disposition recording per model.
     # _DispositionJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
-    "72d496fca1f71d03f9c16d9cb1d06524b4c83be20cda6cc840258f7e31e788b5.json": (
+    "e607eaa2cc3d0178a4ba940855ba5aef860cd16ee2f181b931e5120aa2b35ee4.json": (
         "orders.py",
         "ship_order",
     ),
-    # _DispositionJudgment, anthropic/claude-sonnet-5-5 — 2 recording(s)
-    "1d973752bf77900b5d45b9d26d152526c5ed1c69fd48594aefe2563798aff932.json": (
+    # _DispositionJudgment, anthropic/claude-sonnet-5-5 — 1 recording(s)
+    "aa013ddee7608a7746bbbc2a6b39d4363ab2d3cf5d2d32e74787f4de6259d9e3.json": (
         "orders.py",
         "ship_order",
     ),
-    "732c0515c2563800d43836362116a961e4e5bbbed12a55379ee467563ca8f8be.json": (
-        "orders.py",
-        "ship_order",
-    ),
-    # _DispositionJudgment, openai/gpt-5.4-mini — 2 recording(s)
-    "70cdaafde0d8c10c134a883bc97d2488766aa148c1e10d60e4b9e6fb2bcba246.json": (
-        "orders.py",
-        "ship_order",
-    ),
-    "b96945a9d66c6db94466fbc41b2835ec533a9b8b2afc7c0fd372c021b90970b8.json": (
+    # _DispositionJudgment, openai/gpt-5.4-mini — 1 recording(s)
+    "be46203612fce4a5ffd02fe3e75e16e8a4275d236bb826a1407ecf2fe917d2f8.json": (
         "orders.py",
         "ship_order",
     ),
     # _RiskJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
-    "ee0f2c7436b376288ec8fdb897743a189f285b9a546489cc30563ebcc5876666.json": (
+    "bfdc2a0dcbf3b0fe7992d3d2fe13292b05ba9a57c00571b796ec185d11f8c3dc.json": (
         "orders.py",
         "ship_order",
     ),
     # _RiskJudgment, anthropic/claude-sonnet-5-5 — 2 recording(s)
-    "fee69b9ec538a9673b813e662119a82c2e65ad5d0883afe4d94f377b0d06f130.json": (
+    "168e9d6a1770857ef721cb814df21089d042ec521b320aafb6cb8d9eb5172813.json": (
         "orders.py",
         "ship_order",
     ),
-    "ff6579ffd14a009be770db3f3dcc82d475c00d5938152e420793145644898847.json": (
+    "bbc021ea2deee1425905478b9d03f80ad5b4473785a0ed52deaebec6f5e303da.json": (
         "orders.py",
         "ship_order",
     ),
     # _RiskJudgment, openai/gpt-5.4-mini — 2 recording(s)
-    "777a862ef06d2e4d118b8a9f26a492a9678ce8f36a9d15c9454bbd9e062d1039.json": (
+    "1c4eb5b29bdf3c00642bf3eec4f38e1259909eeaad63bafce3239ea7e1ea5f92.json": (
         "orders.py",
         "ship_order",
     ),
-    "84fddfa38c00961fce1b6eeba075297d66cdca624f05c821657816c7f1db2d2a.json": (
+    "71a124d81551454069595a8dd0d658e99cab5d41941fe12915014636edf0d59b.json": (
         "orders.py",
         "ship_order",
     ),

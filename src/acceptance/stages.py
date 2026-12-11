@@ -379,7 +379,7 @@ QUESTIONS: dict[str, str] = {
     COVERAGE_CALLS: "Does the change address {about}?",
     UNREQUESTED_CALLS: "Which parts of the change did none of {about} ask for?",
     DISPOSITION_CALLS: "What is the unrequested change in {about}, and does it need attention?",
-    RISK_CALLS: "Could the unrequested change in {about} hide a regression?",
+    RISK_CALLS: "Would the unrequested change in {about} surprise the requester?",
     RECOMMENDATION_CALLS: "What test would catch {about}?",
     DECLARATION_CALLS: "Does the builder's declaration match what the review found, for {about}?",
 }

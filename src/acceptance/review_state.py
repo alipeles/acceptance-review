@@ -474,8 +474,8 @@ class UnrequestedChangeDisposition(str, Enum):
     serves the mandate. Set only on unrequested-change findings; `separable` is
     orthogonal to value. The classifier is M3.5.3.
 
-    Risk is NOT a value here (DR-485). Whether a change could hide a regression
-    is a different question from whether it serves the mandate, so it is a
+    Risk is NOT a value here (DR-485). Whether a change would surprise the
+    requester enough that they should know before merging is a different question from whether it serves the mandate, so it is a
     separate yes/no label (`risky`, with its own rationale) carried beside the
     disposition: an in-service change and a separable change can each be risky.
     """

@@ -11,12 +11,16 @@ import json
 import tempfile
 from types import SimpleNamespace
 
+import pytest
+from pydantic import ValidationError
+
 from acceptance.config import ScopeExpansionPolicy
 from acceptance.coverage.classify import CoverageStatus, DiffRef, ImplementationCoverage
 from acceptance.coverage.disposition import DispositionedChange, classify_dispositions
 from acceptance.coverage.unrequested import UnrequestedChange, UnrequestedChangeKind
 from acceptance.llm import Mode, ModelClient, TranscriptStore
 from acceptance.review_state import (
+    LEGACY_RISK_RATIONALE,
     ChangeSet,
     DiffHunk,
     FileChange,
@@ -916,7 +920,8 @@ def test_disposition_and_risk_are_two_separate_requests():
 def test_a_stored_risky_disposition_reads_as_separable_and_risky():
     """Run records written before DR-485 stored `risky` as a disposition. The old
     prompt defined it as removable, which is `separable`, so that is how it is
-    read, with the stored rationale as the risk rationale."""
+    read. The stored rationale explained that disposition and stays there; the
+    risk label gets the fixed legacy text, never a copy of it."""
     stored = {
         "change": _change("cart.py").to_dict(),
         "disposition": "risky",
@@ -929,4 +934,79 @@ def test_a_stored_risky_disposition_reads_as_separable_and_risky():
 
     assert result.disposition is UnrequestedChangeDisposition.SEPARABLE
     assert result.risky is True
+    assert result.rationale == "edits existing public signature"
+    assert result.risk_rationale == LEGACY_RISK_RATIONALE
+    assert result.risk_rationale != result.rationale
+
+
+def test_a_stored_risky_disposition_keeps_a_risk_rationale_it_already_has():
+    stored = {
+        "change": _change("cart.py").to_dict(),
+        "disposition": "risky",
+        "rationale": "removable",
+        "risk_rationale": "edits existing public signature",
+        "decided_by": "model",
+    }
+
+    result = DispositionedChange.from_dict(stored)
+
+    assert result.disposition is UnrequestedChangeDisposition.SEPARABLE
+    assert result.risky is True
     assert result.risk_rationale == "edits existing public signature"
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_a_risky_dispositioned_change_with_a_blank_risk_rationale_is_rejected(blank):
+    with pytest.raises(ValidationError):
+        DispositionedChange(
+            change=_change("cart.py"),
+            disposition=UnrequestedChangeDisposition.SEPARABLE,
+            rationale="removable",
+            risky=True,
+            risk_rationale=blank,
+        )
+
+
+def test_the_disposition_request_does_not_carry_the_policy():
+    """The policy tunes only the risk judgment (DR-485); the disposition prompt
+    never uses it, so it is not sent there."""
+    change_set = ChangeSet(
+        base_revision="a",
+        head_revision="b",
+        files=[
+            FileChange(path="mod.py", status="modified", category="source", hunks=[_hunk()]),
+        ],
+    )
+    seen = {}
+
+    def capture(**kwargs):
+        schema = kwargs["response_format"]["json_schema"]["name"]
+        seen[schema] = "\n".join(message["content"] for message in kwargs["messages"])
+        if schema == "_RiskJudgment":
+            content = json.dumps({"risky": False, "risk_rationale": "additive"})
+        else:
+            content = json.dumps({"disposition": "separable", "rationale": "removable"})
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+        )
+
+    client = ModelClient(
+        model="x",
+        mode=Mode.RECORD,
+        store=TranscriptStore(tempfile.mkdtemp()),
+        completion_fn=capture,
+    )
+
+    classify_dispositions(
+        [_change("mod.py")],
+        [_obligation("ob-1")],
+        [],
+        change_set,
+        ScopeExpansionPolicy.STRICT,
+        client,
+    )
+
+    assert "_DispositionJudgment" in seen
+    assert "Scope-expansion policy" not in seen["_DispositionJudgment"]
+    assert "Scope-expansion policy: strict" in seen["_RiskJudgment"]

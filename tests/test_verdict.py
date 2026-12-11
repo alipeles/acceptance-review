@@ -9,6 +9,8 @@ model call is involved in the headline result at all."""
 
 import inspect
 
+import pytest
+
 from acceptance.evidence_tier import Component, EvidenceTier
 from acceptance.review_state import (
     CompletionVerdict,
@@ -318,7 +320,7 @@ def test_a_tests_only_obligation_is_still_judged_on_its_test_evidence():
     assert result.verdict is CompletionVerdict.INCOMPLETE
 
 
-# --- DR-485: a risky unrequested change blocks a positive verdict --------------
+# --- DR-485: the risky label is advisory, like the disposition ----------------
 
 
 def _unrequested(disposition: str, risky: bool | None, ref: str = "tax.py#@@ -1 +1 @@") -> Finding:
@@ -335,44 +337,50 @@ def _unrequested(disposition: str, risky: bool | None, ref: str = "tax.py#@@ -1 
     )
 
 
-def test_a_risky_unrequested_change_turns_a_positive_verdict_into_needs_non_code_review():
-    obligations = [_obligation("a", "strongly_supported")]
-
-    for disposition in ("in_service", "separable"):
-        result = derive_verdict(obligations, [_unrequested(disposition, True)], [])
-
-        assert result.verdict is CompletionVerdict.NEEDS_NON_CODE_REVIEW, disposition
-        assert "tax.py#@@ -1 +1 @@" in result.rationale
-        assert "risky" in result.rationale
-        # Not positive, so the §3.7 positive caveat must not be rendered.
-        assert not any("not proof of correctness" in lim for lim in result.limitations)
-
-
-def test_an_unrequested_change_not_labelled_risky_leaves_the_verdict_unchanged():
+def test_a_risky_unrequested_change_leaves_a_positive_verdict_unchanged():
+    """DR-485: risky is advisory for now. It blocks again only once risk
+    judgements are measured as discerning."""
     obligations = [_obligation("a", "strongly_supported")]
     without = derive_verdict(obligations, [], [])
+    assert without.verdict is CompletionVerdict.NO_MATERIAL_GAPS
 
-    for risky in (False, None):
+    for risky in (True, False, None):
         for disposition in ("in_service", "separable"):
             result = derive_verdict(obligations, [_unrequested(disposition, risky)], [])
             assert result == without, (disposition, risky)
 
 
-def test_a_risky_change_does_not_soften_a_verdict_that_is_already_negative():
-    """A risky change only blocks the positive verdict; it never replaces a
-    worse one, so a known gap stays `incomplete`."""
-    findings = [_coverage_gap("a behavior"), _unrequested("separable", True)]
+def test_a_risky_unrequested_change_leaves_a_negative_verdict_unchanged():
+    for obligation_status, findings in (
+        ("strongly_supported", [_coverage_gap("a behavior")]),
+        ("requires_other_evidence", []),
+    ):
+        obligations = [_obligation("a", obligation_status)]
+        without = derive_verdict(obligations, findings, [])
 
-    result = derive_verdict([_obligation("a", "strongly_supported")], findings, [])
+        result = derive_verdict(obligations, [*findings, _unrequested("separable", True)], [])
 
-    assert result.verdict is CompletionVerdict.INCOMPLETE
+        assert result == without, obligation_status
 
 
-def test_a_risky_change_is_named_beside_obligations_that_need_non_code_review():
-    result = derive_verdict(
-        [_obligation("a", "requires_other_evidence")], [_unrequested("separable", True)], []
+def test_an_unrequested_change_with_no_diff_location_fails_loudly_rather_than_vanishing():
+    """Detection drops every unrequested change with no resolvable hunk. If one
+    reaches the findings anyway, it must not be silently skipped: a skipped
+    risky change would never reach the review or its report."""
+    from acceptance.coverage.disposition import DispositionedChange
+    from acceptance.coverage.unrequested import UnrequestedChange, UnrequestedChangeKind
+    from acceptance.pipeline import unrequested_finding
+    from acceptance.review_state import UnrequestedChangeDisposition
+
+    dispositioned = DispositionedChange(
+        change=UnrequestedChange(
+            kind=next(iter(UnrequestedChangeKind)), rationale="edits a rate", diff_refs=[]
+        ),
+        disposition=UnrequestedChangeDisposition.SEPARABLE,
+        rationale="removable",
+        risky=True,
+        risk_rationale="changes an existing rate",
     )
 
-    assert result.verdict is CompletionVerdict.NEEDS_NON_CODE_REVIEW
-    assert "1 obligation(s) require evidence" in result.rationale
-    assert "1 unrequested change(s) labelled risky" in result.rationale
+    with pytest.raises(ValueError, match="no diff location"):
+        unrequested_finding(dispositioned)
