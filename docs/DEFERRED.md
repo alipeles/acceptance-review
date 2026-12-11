@@ -8360,7 +8360,7 @@ the record.
 - **Why I didn't act:** owner asked for it to be queued, not changed in #485.
 - **Recommendation:** measure first. Label risk by hand on the sample-invoice branches and on the unrequested changes from recent Gate 2 logs, then compare. Tighten the risk prompt only if it over-flags against those labels. Rejected: tightening the prompt now, without labels to measure against.
 - **Owner's decision, 2026-12-11:** risky is non-blocking in #485 until judgements are more discerning. Risky means "a level of risk that would surprise the user and that they should know about", not "has any risk at all"; #485 rewrites the risk prompt around that. This entry is now the follow-up: measure the risk judgement against hand labels, and make risky block the verdict again once it is discerning. The owner overrode the four risky labels on #485's own changes (Gate 2 run e0c5efba0a60ae93).
-- **Further evidence, 2026-12-11:** #485 Gate 2 run 2 (run d33703b5b1277841) rated obligation `risk-threshold-surprise` weakly supported (3 of 5): the only recorded evidence for the new meaning of risky is one archetype. Its recommendation, recorded replays over small hand-labelled diffs (the tax change with its test edit, a test-helper tweak, a legacy read, an extra display place, a breaking signature change), is this measurement. The owner ruled it follow-up work, so that finding is recorded against this entry. Also: under the strict policy the risk prompt's "any adjacent edit is risky" clause overrode the new meaning; the owner ruled that strict only lowers the bar, fixed in #485.
+- **Further evidence, 2026-12-11:** #485 Gate 2 run 2 (run d33703b5b1277841) rated obligation `risk-threshold-surprise` weakly supported (3 of 5): the only recorded evidence for the new meaning of risky is one archetype. Its recommendation, recorded replays over small hand-labelled diffs (the tax change with its test edit, a test-helper tweak, a legacy read, an extra display place, a breaking signature change), is this measurement. The owner ruled it follow-up work, so that finding is recorded against this entry. Also: under the strict policy the risk prompt's "any adjacent edit is risky" clause overrode the new meaning; the owner ruled that strict only lowers the bar, fixed in #485. Gate 2 run 3 (run 345972f62789aea1) suggests cases for the labelled set: an optional parameter with a default, a new name in `__all__`, a dependency bump the task needs, a docstring edit, a reworded error message (the case that separates strict from loose on Claude Sonnet 5.5), plus real breaking changes as controls. Also: archetype `08-unrequested-change-risky-adjacent` is labelled `"risky": true`, and the new prompt rules that change (a new key, existing values unchanged) not risky. The label needs the owner's call as part of this work.
 - **Status:** open — the follow-up to #485
 
 ### [2026-12-11] Two `tests/test_runs.py` tests compare floating-point spend totals exactly
@@ -8398,4 +8398,41 @@ the record.
 - **Severity:** nice-to-have
 - **What's wrong:** rewriting `finding.risky` as `finding.risky is True`, on a field that can only be True, False or None, was counted as a defect the tests failed to catch. The two behave identically, so no test can ever catch it, and the obligation is marked weakly supported.
 - **Drafted fix:** filing, sub-issue of #183. Recognise rewrites that do not change behaviour and set them aside. Acceptance: that rewrite is not counted against the obligation.
+- **Status:** open
+
+### [2026-12-11] Set-aside tests are still judged, and their catches count in the rating
+- **Kind:** filing
+- **Found during:** #486, phase 1 (checking test groups against real runs)
+- **Where:** src/acceptance/pipeline.py, the `judge_pairs(remaining, discovered.tests, …)` call
+- **Severity:** should-fix
+- **What's wrong:** tests the execution tier set aside (failed or could not run against the delivered code) are still sent to the static pair judgement, and their catches reach support derivation. That contradicts `SetAsideTest`'s docstring, "takes no part in any later conclusion". In run d33703b5b1277841 (#485's branch), two set-aside tests are credited in `test_links`, e.g. `tests/test_viewer_report_tab.py::test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_marked`, set aside for reaching the network. 11 set-aside tests per run were judged in both runs checked.
+- **Why I didn't act:** out of scope for #486; it can change ratings, so it needs the owner's call.
+- **Drafted fix:** filing, sub-issue of #183 (evidence judgement). Either drop set-aside test ids before `judge_pairs`, or decide deliberately that a static read of a test that cannot run still counts, and correct the docstring. #486's graph shows a set-aside test credited with a catch as joined, carrying its set-aside reason (owner's ruling), so the graph matches whichever is chosen.
+- **Status:** open
+
+### [2026-12-11] The execution sandbox blocks loopback, so tests that start a local server are set aside
+- **Kind:** filing
+- **Found during:** #485, Gate 2 runs 1 to 3
+- **Where:** the execution tier's sandbox
+- **Severity:** should-fix
+- **What's wrong:** ten `tests/test_viewer_report_tab.py` tests fail with `ACCEPTANCE_NETWORK_BLOCKED: connecting to ('127.0.0.1', …)` in all three runs, because they start the viewer on 127.0.0.1. Loopback is not the network the sandbox exists to block.
+- **Drafted fix:** filing, sub-issue of #183. Allow loopback connections inside the execution sandbox while still blocking every other host. Check the backlog for an existing issue first. Acceptance: those tests run, not set aside.
+- **Status:** open
+
+### [2026-12-11] A continued check run drops test mappings that the run before it had
+- **Kind:** filing
+- **Found during:** #485, Gate 2 run 3 (run 345972f62789aea1, continuing d33703b5b1277841)
+- **Where:** evidence/mapping.py and the continuation path
+- **Severity:** should-fix
+- **What's wrong:** obligations `disposition-two-values` and `risk-label-either-disposition` had mapped tests in run 2 (partially and strongly supported) and show "no plausible defect; no mapped test" in run 3, though the tests did not change (e.g. `tests/test_review_state.py::test_the_disposition_no_longer_offers_risky`).
+- **Drafted fix:** filing, sub-issue of #182 (test discovery and mapping). Reproduce from the two saved runs; find whether the continued run maps against a stale obligation set or drops carried-over mappings. Acceptance: an unchanged test mapped in a run is still mapped in its continuation.
+- **Status:** open
+
+### [2026-12-11] Tests may be writing runs into a real `.acceptance/runs/`
+- **Kind:** defect
+- **Found during:** #486, phase 1
+- **Where:** probably tests/test_cli.py (not found)
+- **Severity:** nice-to-have
+- **What's wrong:** the #485 worktree's real `.acceptance/runs/` holds four decompose runs over `tests/fixtures/tasks/minimal_task.md` with synthesis output "test double: supports no obligation" (e.g. `42e84d37ef0e879a`). I believe a test calls `decompose` without moving the runs root away from the real one; not proven.
+- **Drafted fix:** find the test; point the runs root at `tmp_path`; add a suite-wide guard that fails if a test writes under the real runs root.
 - **Status:** open
