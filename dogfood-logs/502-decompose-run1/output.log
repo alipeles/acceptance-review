@@ -1,0 +1,63 @@
+run 4d4200ec7c92c227
+  obligations: 4 synthesized, 4 after linking
+  continue this run with: --continue 4d4200ec7c92c227
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,117     329    0.0%   $0.0055   $0.0055           6.6s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,468     748    0.0%   $0.0136   $0.0136           6.7s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     171       0       —   $0.0000   $0.0000           1.3s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     539      22    0.0%   $0.0001   $0.0001           1.4s
+  this run spent $0.0191 on 4 live call(s); the evidence cost $0.0191 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0191 this run, $0.0191 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 4 from 4 claim(s); 2 unit(s) set aside as background
+
+  task-filter-matches-label  [requested_behavior/explicit, code_and_tests]
+     `acceptance runs --task <text>` returns runs whose label matches the text, in
+     addition to runs matched by other means.
+     look for: Running `acceptance runs --task coupon` lists runs whose label mentions
+     coupon codes.
+     < claim-01 (line 3): `acceptance runs --task <text>` also finds runs by their
+       label.
+     < claim-03 (line 5): For example, `acceptance runs --task coupon` finds the runs
+       whose label mentions coupon codes.
+
+  label-match-case-insensitive-substring  [requested_behavior/explicit, code_and_tests]
+     The `--task` text matches a run's label when it appears anywhere in the label,
+     regardless of letter case.
+     look for: A run labelled with 'Coupon codes' is returned for `--task coupon` and
+     `--task COUPON`, and for a mid-label substring.
+     < claim-02 (line 3): The text matches the label as a case-insensitive substring, as
+       well as the task file's path or digest as it does today.
+     < claim-03 (line 5): For example, `acceptance runs --task coupon` finds the runs
+       whose label mentions coupon codes.
+
+  task-path-digest-matching-preserved  [requested_behavior/explicit, code_and_tests]
+     The existing matching of `--task` text against the task file's path or digest is
+     preserved unchanged alongside label matching.
+     look for: Runs that matched `--task <text>` by task file path or digest before the
+     change are still returned.
+     < claim-01 (line 3): `acceptance runs --task <text>` also finds runs by their
+       label.
+     < claim-02 (line 3): The text matches the label as a case-insensitive substring, as
+       well as the task file's path or digest as it does today.
+
+  no-change-to-label-writing  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how run labels are written.
+     look for: Changes to label-writing code or to the stored label format appearing in
+     the diff.
+     < claim-06 (line 16): No change to how labels are written.
+
+Units set aside as background (no claim was built from these):
+  - unit-04 (line 10): Each run now carries a short label saying what its task is.
+    reason: It describes the current state that runs carry labels, with no requirement
+    on the change.
+  - unit-05 (line 10): `acceptance runs --task` matches only the task file's path or its
+    digest, so the labels cannot be searched.
+    reason: It describes current behavior of the --task option and the motivating
+    problem, not something the change must satisfy.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+

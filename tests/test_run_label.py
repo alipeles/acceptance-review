@@ -256,7 +256,9 @@ def test_an_overlong_answer_is_shortened():
 # --- the read layer's fallback for old runs ----------------------------------
 
 
-def _old_run(root: pathlib.Path, run_id: str, task_text: str | None, task_path="task.md"):
+def _old_run(
+    root: pathlib.Path, run_id: str, task_text: str | None, task_path="task.md", label=None
+):
     directory = root / run_id
     (directory / "outputs").mkdir(parents=True)
     (directory / RUN_FILE).write_text(
@@ -268,6 +270,7 @@ def _old_run(root: pathlib.Path, run_id: str, task_text: str | None, task_path="
                 "status": "completed",
                 "task_path": task_path,
                 "started_at": "2026-12-01T10:00:00+00:00",
+                "label": label,
             }
         )
     )
@@ -345,3 +348,36 @@ def test_acceptance_runs_shows_the_label_as_text_and_json(
 
     assert cli.main(["run", "labelled"]) == 0
     assert f"task:        {LABEL}  ({fixture_task_path})" in capsys.readouterr().out
+
+
+# --- searching by label (#502) -------------------------------------------------
+
+
+def _labelled_runs(root: pathlib.Path) -> None:
+    # A stored label, an old run whose label is its first task sentence, and a
+    # run about something else. All three share one task file name, so the path
+    # cannot tell them apart.
+    _old_run(root, "stored", None, task_path="current-task.md", label="Coupon codes with a cap")
+    _old_run(root, "fallback", "# Task\nAccept COUPON codes at checkout.\n", "current-task.md")
+    _old_run(root, "other", None, task_path="current-task.md", label="Late fee on overdue invoices")
+
+
+def test_the_task_filter_matches_the_label_as_listed_case_ignored(tmp_path):
+    _labelled_runs(tmp_path)
+    runs = Runs(tmp_path)
+    found = {e.run.run_id for e in runs.list_runs(task="coupon").runs}
+    assert found == {"stored", "fallback"}
+    assert {e.run.run_id for e in runs.list_runs(task="LATE FEE").runs} == {"other"}
+    assert runs.list_runs(task="refund").runs == []
+    # The path still matches as before.
+    assert len(runs.list_runs(task="current-task").runs) == 3
+
+
+def test_acceptance_runs_task_finds_runs_by_label(tmp_path, monkeypatch, capsys):
+    # `acceptance runs` reads `.acceptance/runs/` under the current directory.
+    _labelled_runs(tmp_path / DEFAULT_RUNS_ROOT)
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.main(["runs", "--task", "coupon", "--json"]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert {entry["run"]["run_id"] for entry in listing["runs"]} == {"stored", "fallback"}

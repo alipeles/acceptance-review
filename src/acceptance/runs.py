@@ -1038,6 +1038,7 @@ def _matches(
     outcome: str | None,
     task: str | None,
     status: str | None = None,
+    label: RunLabel | None = None,
 ) -> bool:
     if command is not None and record.command != command:
         return False
@@ -1047,9 +1048,10 @@ def _matches(
         str((record.outcome or {}).get("verdict")),
     }:
         return False
-    return not (
-        task is not None and task != record.task_digest and task not in (record.task_path or "")
-    )
+    if task is None or task == record.task_digest or task in (record.task_path or ""):
+        return True
+    # The label as listed, stored or fallback (#502), case ignored.
+    return label is not None and task.casefold() in label.text.casefold()
 
 
 def _call_record(index: int, raw: dict[str, Any]) -> CallRecord:
@@ -1144,8 +1146,9 @@ class Runs:
 
         `command` matches `check` or `decompose`. `outcome` matches a run's
         status (`completed`, `failed`, `interrupted`, `running`), its verdict,
-        or its result as listed. `task` matches the task file's digest, or any
-        part of its path.
+        or its result as listed. `task` matches the task file's digest, any
+        part of its path, or any part of the run's label as listed, case
+        ignored.
         """
         listing = RunList()
         if not self.root.is_dir():
@@ -1164,7 +1167,8 @@ class Runs:
                 )
                 continue
             status, alive = run_status(record)
-            if not _matches(record, command, outcome, task, status):
+            label = run_label(record, child)
+            if not _matches(record, command, outcome, task, status, label):
                 continue
             listing.runs.append(
                 RunListEntry(
@@ -1180,7 +1184,7 @@ class Runs:
                     totals_so_far=summarize_usage(read_calls(child)).totals()
                     if record.status == "running"
                     else None,
-                    label=run_label(record, child),
+                    label=label,
                 )
             )
         listing.runs.sort(key=lambda entry: (entry.run.started_at, entry.run.run_id), reverse=True)
