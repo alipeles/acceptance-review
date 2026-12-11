@@ -25,10 +25,12 @@ import { stagePath } from './stage-format.js';
 
 // `open`: the keys of the gaps whose steps are unhidden (#488), kept in the URL
 // beside the pin so an opened view can be linked and reloaded.
-export function graphPath(runId, pin = null, open = []) {
+// `unfold`: the obligations whose defects are unfolded, also in the URL.
+export function graphPath(runId, pin = null, open = [], unfold = []) {
   const base = `/runs/${encodeURIComponent(runId)}/graph`;
   const query = [];
   if (open.length) query.push(`open=${open.map(encodeURIComponent).join(',')}`);
+  if (unfold.length) query.push(`unfold=${unfold.map(encodeURIComponent).join(',')}`);
   if (pin) query.push(`pin=${encodeURIComponent(pin)}`);
   return query.length ? `${base}?${query.join('&')}` : base;
 }
@@ -215,7 +217,7 @@ export function nodeTone(node) {
   // marked in a stronger tint of the same colour.
   if (node.kind === 'step') return node.merged ? 'merge' : 'step';
   if (node.kind === 'obligation' && node.status) return OBLIGATION_TONES[node.status] || 'plain';
-  if (node.kind === 'defect' && node.status) return DEFECT_TONES[node.status] || 'plain';
+  if ((node.kind === 'defect' || node.kind === 'fold') && node.status) return DEFECT_TONES[node.status] || 'plain';
   return 'plain';
 }
 
@@ -247,7 +249,7 @@ export function edgeTones(graph) {
   for (const e of graph.edges) {
     const source = byId[e.source];
     const target = byId[e.target];
-    if (source && target && source.kind === 'obligation' && target.kind === 'defect'
+    if (source && target && source.kind === 'obligation' && (target.kind === 'defect' || target.kind === 'fold')
       && target.status === 'survives') raise(e, 'weak');
   }
   for (const e of graph.edges) if (!tones[edgeId(e)]) tones[edgeId(e)] = 'plain';
@@ -279,7 +281,8 @@ function nodeText(node, graph) {
         mono: true,
       };
     case 'step':
-      return { sub: node.sub, mono: node.mono };
+    case 'fold':
+      return { sub: node.sub, mono: !!node.mono };
     default:
       return { sub: '', mono: false };
   }
@@ -293,6 +296,7 @@ const KIND_WORDS = {
   test: 'test',
   group: 'tests, grouped',
   step: 'step output',
+  fold: 'defects, folded',
 };
 
 // --- unhiding the steps (#488) -------------------------------------------------
@@ -425,8 +429,11 @@ function pairStep(graph, nodes, stage) {
   const has = new Set(nodes.map((n) => n.id));
   const added = [];
   const lines = [];
+  // A folded defect's catches start from its obligation's box.
+  // `foldedInto` is set by `fold`, never sent by the API.
+  const into = 'foldedInto' in graph ? graph.foldedInto : {};
   for (const c of step.catches) {
-    const defect = `defect:${c.defect_id}`;
+    const defect = into[`defect:${c.defect_id}`] || `defect:${c.defect_id}`;
     const test = `test:${c.test_id}`;
     if (!has.has(defect) || !has.has(test)) continue;
     const observed = c.tier === 'defect-killed';
@@ -449,7 +456,7 @@ function pairStep(graph, nodes, stage) {
   // Every line from a defect to a test is a catch, now drawn through its node.
   return {
     nodes: added,
-    drop: (e) => e.source.startsWith('defect:') && e.target.startsWith('test:'),
+    drop: (e) => (e.source.startsWith('defect:') || e.source.startsWith('fold:')) && e.target.startsWith('test:'),
     edges: lines,
   };
 }
@@ -485,6 +492,142 @@ export function expand(graph, open = []) {
     for (const s of gap.steps) columns.push({ key: stepColumn(s.key), base: false, gap: gap.key, step: s });
   }
   return { ...graph, nodes, edges, columns, added };
+}
+
+// --- folding the defects -------------------------------------------------------
+//
+// Defect enumeration can list many defects per obligation (one real run went
+// from 1 to 25), so each obligation's defects start folded into one box that
+// reads "[n] defects". The box carries the worst status of its defects, so a
+// surviving defect still shows amber, and its lines to tests are its defects'
+// lines, one per test. Clicking the box unfolds that obligation's defects in
+// place, and the box stays above them as their heading; clicking it again
+// folds them. The unfolded obligations are kept in the URL (`?unfold=`).
+//
+// Default: everything is folded, except that an obligation with a single
+// defect shows it directly. A box reading "1 defect" would take the same room
+// as the defect, hide its text and status, and cost a click to read it.
+//
+// Every defect names one obligation (`Defect.obligation_id`, one field), and in
+// the 36 real sample-invoice check runs every defect is drawn under exactly one
+// obligation. Defects whose obligation is not drawn fold under one extra box,
+// "[n] defects, obligation not saved". Only the fixture run a41c09e77d2b5f10
+// (`CHECK_RUN` in tests/viewer_runs.py), which saved defect enumeration but no
+// obligations, hits this; no real run does.
+
+// The key of the box for defects whose obligation is not drawn. An obligation
+// id is a slug, so it never starts with "~".
+export const UNSAVED = '~unsaved';
+
+const DEFECT_RANK = { caught: 0, not_judged: 1, survives: 2 };
+
+export function foldId(key) {
+  return `fold:${key}`;
+}
+
+// Each obligation's defects, in the graph's order, keyed by obligation id, or
+// by UNSAVED for defects no drawn obligation has.
+function defectGroups(graph) {
+  const byId = Object.fromEntries(graph.nodes.map((n) => [n.id, n]));
+  const owner = {};
+  for (const e of graph.edges) {
+    const s = byId[e.source];
+    const t = byId[e.target];
+    if (s && t && s.kind === 'obligation' && t.kind === 'defect' && !(t.id in owner)) owner[t.id] = s.ref;
+  }
+  const groups = new Map();
+  for (const n of graph.nodes) {
+    if (n.kind !== 'defect') continue;
+    const key = owner[n.id] === undefined ? UNSAVED : owner[n.id];
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(n);
+  }
+  return groups;
+}
+
+// The keys of the boxes this run draws: every group of two or more defects.
+export function foldKeys(graph) {
+  return [...defectGroups(graph)].filter(([, list]) => list.length > 1).map(([key]) => key);
+}
+
+// The unfolded obligations named in an `?unfold=` value that this run has, in
+// the graph's order.
+export function unfoldKeys(graph, value) {
+  const named = new Set(String(value || '').split(',').map((s) => s.trim()).filter(Boolean));
+  return foldKeys(graph).filter((key) => named.has(key));
+}
+
+// The box keys a pin must unfold so the pinned node is drawn: a defect's own
+// obligation, or every obligation of the defects a test catches.
+function unfoldFor(graph, pin) {
+  if (!pin) return [];
+  const multi = new Set(foldKeys(graph));
+  const groups = defectGroups(graph);
+  const keyOf = {};
+  for (const [key, list] of groups) for (const n of list) keyOf[n.id] = key;
+  let defects = [];
+  if (pin.startsWith('defect:')) defects = [pin];
+  else if (pin.startsWith('test:')) defects = graph.edges.filter((e) => e.target === pin && e.source in keyOf).map((e) => e.source);
+  return [...new Set(defects.map((d) => keyOf[d]).filter((k) => multi.has(k)))];
+}
+
+function defectCounts(list) {
+  const n = { survives: 0, caught: 0, not_judged: 0 };
+  for (const d of list) if (d.status in n) n[d.status] += 1;
+  return [
+    n.survives ? `${n.survives} survive${n.survives === 1 ? 's' : ''}` : '',
+    n.caught ? `${n.caught} caught` : '',
+    n.not_judged ? `${n.not_judged} not judged` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+// The graph with the folded obligations' defects replaced by their box. A
+// box's lines are its defects' lines: one from the obligation, and one to each
+// test any of its defects is caught by. An unfolded obligation keeps its
+// defects and their lines, and its box stands above them with no line.
+export function fold(graph, unfold = []) {
+  const folded = new Set();
+  const boxOf = {};
+  const boxes = {};
+  for (const [key, list] of defectGroups(graph)) {
+    if (list.length < 2) continue;
+    const worst = list.reduce((w, d) => (DEFECT_RANK[d.status] > DEFECT_RANK[w] ? d.status : w), list[0].status);
+    const open = unfold.includes(key);
+    const counted = plural(list.length, 'defect', 'defects');
+    boxes[list[0].id] = {
+      id: foldId(key),
+      kind: 'fold',
+      ref: key,
+      obligation: key === UNSAVED ? null : key,
+      label: key === UNSAVED ? `${counted}, obligation not saved` : counted,
+      text: key === UNSAVED
+        ? 'Defect enumeration listed these defects under obligations this run did not save, so no obligation is drawn for them.'
+        : `The defects a test ought to catch for ${key}.`,
+      sub: open ? `${defectCounts(list)} · click to fold` : defectCounts(list),
+      stage: 'defect enumeration',
+      status: worst,
+      open,
+      defects: list,
+    };
+    if (open) continue;
+    for (const d of list) { folded.add(d.id); boxOf[d.id] = foldId(key); }
+  }
+  const nodes = [];
+  for (const n of graph.nodes) {
+    if (boxes[n.id]) nodes.push(boxes[n.id]);
+    if (!folded.has(n.id)) nodes.push(n);
+  }
+  const edges = [];
+  const seen = new Set();
+  for (const e of graph.edges) {
+    const source = boxOf[e.source] || e.source;
+    const target = boxOf[e.target] || e.target;
+    const id = `${source}>${target}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    edges.push(source === e.source && target === e.target ? e : { ...e, source, target });
+  }
+  return { ...graph, nodes, edges, foldedInto: boxOf };
 }
 
 // --- the layout --------------------------------------------------------------
@@ -599,30 +742,47 @@ function ordered(nodes, key) {
     .map((x) => x.n);
 }
 
-export function layout(source, open = []) {
-  const graph = expand(source, open);
+function columnOf(node) {
+  if (node.kind === 'step') return node.column;
+  if (node.kind === 'fold') return 'defect';
+  return node.kind;
+}
+
+// `open`: the gaps whose steps are unhidden. `unfold`: the obligations whose
+// defects are unfolded (box keys, see `fold`).
+export function layout(source, open = [], unfold = []) {
+  const folded = fold(source, unfold);
+  const graph = expand(folded, open);
   const perColumn = Object.fromEntries(graph.columns.map((c) => [c.key, []]));
   for (const node of graph.nodes) {
-    const key = node.kind === 'step' ? node.column : node.kind;
+    const key = columnOf(node);
     if (perColumn[key]) perColumn[key].push(node);
   }
 
-  // Ordered by the graph as returned, so unhiding a step reorders nothing.
+  // Ordered by the graph before any step is unhidden, so unhiding a step
+  // reorders nothing. A box sits just above its obligation's defects.
   const place = {};
   perColumn.obligation.forEach((n, i) => { place[n.id] = i; });
   const parent = (n) => {
-    const from = source.edges.filter((e) => e.target === n.id).map((e) => place[e.source])
+    const from = folded.edges.filter((e) => e.target === n.id).map((e) => place[e.source])
       .filter((v) => v !== undefined);
-    return from.length ? Math.min(...from) : Number.MAX_SAFE_INTEGER;
+    return from.length ? Math.min(...from) : 1e6;
   };
-  perColumn.defect = ordered(perColumn.defect, (n) => parent(n));
+  const owner = (n) => {
+    if (n.kind !== 'fold') return parent(n) * 2 + 1;
+    const at = n.obligation === null ? undefined : place[`obligation:${n.obligation}`];
+    return (at === undefined ? 1e6 : at) * 2;
+  };
+  perColumn.defect = ordered(perColumn.defect, owner);
   perColumn.defect.forEach((n, i) => { place[n.id] = i; });
   perColumn.test = ordered(perColumn.test, (n) => parent(n));
   perColumn.test.forEach((n, i) => { place[n.id] = i; });
   if (perColumn[stepColumn('catch')]) {
     const at = (id) => (place[id] === undefined ? 99999 : place[id]);
+    const into = folded.foldedInto;
+    const from = (id) => into[id] || id;
     perColumn[stepColumn('catch')] = ordered(perColumn[stepColumn('catch')],
-      (n) => at(`defect:${n.verdict.defect_id}`) * 100000 + at(`test:${n.verdict.test_id}`));
+      (n) => at(from(`defect:${n.verdict.defect_id}`)) * 100000 + at(`test:${n.verdict.test_id}`));
   }
 
   const groups = graph.tests
@@ -637,11 +797,13 @@ export function layout(source, open = []) {
     : [];
   perColumn.test = [...perColumn.test, ...groups];
 
-  // The five columns are centred on the tallest of them, whatever is open, so
-  // unhiding a step never moves them up or down. A step column is centred on
-  // the same line, or starts at the top when it is taller than all five.
+  // The five columns are centred on the tallest of them as drawn with every
+  // obligation folded, whatever is open or unfolded, so neither unhiding a step
+  // nor unfolding an obligation moves the others up or down. A column taller
+  // than that line (a step, or the Defects column unfolded) starts at the top.
   const spanOf = (n) => n * SIZE.height + Math.max(0, n - 1) * SIZE.rowGap;
-  const tallest = Math.max(1, ...COLUMNS.map((c) => perColumn[c.key].length));
+  const allFolded = fold(source, []).nodes.filter((n) => n.kind === 'defect' || n.kind === 'fold').length;
+  const tallest = Math.max(1, ...COLUMNS.map((c) => (c.key === 'defect' ? allFolded : perColumn[c.key].length)));
   const baseHeight = spanOf(tallest);
   const height = Math.max(baseHeight, ...graph.columns.map((c) => spanOf(perColumn[c.key].length)));
   const heads = Object.fromEntries(columnHeads(source, perColumn).map((h) => [h.key, h]));
@@ -681,9 +843,12 @@ export function layout(source, open = []) {
         sub = `added by open questions · ${sub}`;
         Object.assign(node, { sub, added: true });
       }
-      const kind = n.kind === 'step' ? `step output, ${col.title.toLowerCase()}` : KIND_WORDS[n.kind];
+      let kind = KIND_WORDS[n.kind];
+      if (n.kind === 'step') kind = `step output, ${col.title.toLowerCase()}`;
+      if (n.kind === 'fold' && n.open) kind = 'defects, unfolded';
       node.aria = `${kind}: ${n.label}, ${sub}`;
       if (n.kind === 'step') node.step = n.step;
+      if (n.kind === 'fold') Object.assign(node, { fold: n.ref, open: n.open });
       nodes.push(node);
     });
   });
@@ -715,7 +880,8 @@ export function layout(source, open = []) {
 
   const width = columns[columns.length - 1].x + SIZE.width;
   const opened = [...new Set(graph.columns.filter((c) => !c.base).map((c) => c.gap))];
-  return { width, height, columns, gaps, nodes, edges, open: opened };
+  const unfolded = foldKeys(source).filter((key) => unfold.includes(key));
+  return { width, height, columns, gaps, nodes, edges, open: opened, unfold: unfolded };
 }
 
 // --- pinning ---------------------------------------------------------------
@@ -858,6 +1024,29 @@ function stepDetail(graph, node) {
   };
 }
 
+const DEFECT_WORDS = { caught: 'caught', survives: 'survives', not_judged: 'not judged' };
+
+// What the bottom panel says about an obligation's box of defects.
+function foldDetail(graph, box) {
+  const link = box.obligation === null
+    ? { href: stagePath(graph.run_id, box.stage), text: `Open the ${box.stage} step, which listed them` }
+    : { href: obligationPath(graph.run_id, box.obligation), text: 'Open the Obligation screen' };
+  return {
+    id: box.id,
+    kind: box.open ? 'Defects, unfolded' : 'Defects, folded',
+    title: box.label,
+    mono: false,
+    body: `${box.text} ${box.open ? 'Click the box to fold them.' : 'Click the box to show them here.'}`,
+    meta: [
+      { k: 'Obligation', v: box.obligation === null ? 'not saved by this run' : box.obligation },
+      { k: 'Worst', v: DEFECT_WORDS[box.status] || box.status || 'none' },
+      { k: 'Defects', v: defectCounts(box.defects) || String(box.defects.length) },
+    ],
+    tests: box.defects.map((d) => ({ name: d.label, id: d.ref, reason: DEFECT_WORDS[d.status] || d.status || '' })),
+    link,
+  };
+}
+
 function gapDetail(graph, key) {
   const gap = GAPS.find((g) => g.key === key);
   if (!gap || gapOffer(graph, key) !== 'about') return null;
@@ -875,11 +1064,15 @@ function gapDetail(graph, key) {
 
 // What the bottom panel says about one node, or null for an id not drawn.
 // `open`: the gaps whose steps are unhidden, which a step node needs.
-export function detail(graph, id, open = []) {
+export function detail(graph, id, open = [], unfold = []) {
   const runId = graph.run_id;
   if (id && id.startsWith('gap:')) return gapDetail(graph, id.slice('gap:'.length));
+  if (id && id.startsWith('fold:')) {
+    const box = fold(graph, unfold).nodes.find((n) => n.id === id);
+    return box ? foldDetail(graph, box) : null;
+  }
   if (id && id.startsWith('step:')) {
-    const expanded = expand(graph, open);
+    const expanded = expand(fold(graph, unfold), open);
     const node = expanded.nodes.find((n) => n.id === id);
     return node ? stepDetail(expanded, node) : null;
   }
@@ -976,14 +1169,21 @@ export function detail(graph, id, open = []) {
 // `open`: the gaps whose steps are unhidden (#488); a gap this run cannot open
 // is left out. A pin on a gap's own button (the one with nothing to unhide)
 // shows it in the panel and dims nothing.
-export function screen(graph, pin = null, open = []) {
+//
+// `unfold`: the obligations whose defects are unfolded. Pinning a defect, or a
+// test, whose defects are folded unfolds their obligation, and the returned
+// `unfold` says so, for the URL.
+export function screen(graph, pin = null, open = [], unfold = []) {
   const opened = GAPS.filter((g) => open.includes(g.key) && gapOffer(graph, g.key) === 'toggle')
     .map((g) => g.key);
-  const drawn = layout(graph, opened);
+  const keys = foldKeys(graph);
+  const wanted = new Set([...unfold, ...unfoldFor(graph, pin)]);
+  const unfolded = keys.filter((key) => wanted.has(key));
+  const drawn = layout(graph, opened, unfolded);
   const kind = graph.nodes.length ? graph.command : 'empty';
   const onGap = !!pin && drawn.gaps.some((g) => g.id === pin && g.offer === 'about');
   const pinned = pin && (onGap || drawn.nodes.some((n) => n.id === pin)) ? pin : null;
-  const near = pinned && !onGap ? related(expand(graph, opened), pinned) : null;
+  const near = pinned && !onGap ? related(expand(fold(graph, unfolded), opened), pinned) : null;
   const nodeSet = near ? new Set(near.nodes) : null;
   const edgeSet = near ? new Set(near.edges) : null;
   return {
@@ -993,6 +1193,6 @@ export function screen(graph, pin = null, open = []) {
     nodes: drawn.nodes.map((n) => ({ ...n, dim: !!nodeSet && !nodeSet.has(n.id), pinned: n.id === pinned })),
     edges: drawn.edges.map((e) => ({ ...e, dim: !!edgeSet && !edgeSet.has(e.id) })),
     pin: pinned,
-    detail: pinned ? detail(graph, pinned, opened) : null,
+    detail: pinned ? detail(graph, pinned, opened, unfolded) : null,
   };
 }

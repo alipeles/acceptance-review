@@ -21,7 +21,7 @@ import { clear, h } from '../dom.js';
 import { tabBar } from '../tabs.js';
 import { screen as formatRun } from './run-format.js';
 import { head } from './run.js';
-import { detail, graphPath, openGaps, screen as format, SIZE } from './graph-format.js';
+import { detail, graphPath, openGaps, screen as format, SIZE, unfoldKeys } from './graph-format.js';
 
 const LEGEND = [
   ['plain', 'supported'],
@@ -119,9 +119,12 @@ export async function renderGraph(screen, params) {
   let pin = query.get('pin');
   // The gaps whose steps are unhidden (#488), kept in the URL beside the pin.
   let open = openGaps(graph, query.get('open'));
+  // The obligations whose defects are unfolded, kept in the URL too.
+  let unfold = unfoldKeys(graph, query.get('unfold'));
   let hover = null;
-  let view = format(graph, pin, open);
+  let view = format(graph, pin, open, unfold);
   pin = view.pin;
+  unfold = view.unfold;
 
   const body = h('div', { class: 'graph-screen', 'data-graph': view.kind });
   screen.append(body);
@@ -138,13 +141,13 @@ export async function renderGraph(screen, params) {
 
   const showPanel = () => {
     clear(panel);
-    const d = pin ? view.detail : hover ? detail(graph, hover, open) : null;
+    const d = pin ? view.detail : hover ? detail(graph, hover, open, unfold) : null;
     panel.append(panelBody(d));
     if (pin) panel.append(h('div', { class: 'graph-panel-state muted' }, 'Pinned. Click it again, or press Escape, to let go.'));
   };
 
   const redraw = () => {
-    view = format(graph, pin, open);
+    view = format(graph, pin, open, unfold);
     svg.innerHTML = paths(view.edges);
     for (const n of view.nodes) {
       const b = buttons[n.id];
@@ -162,12 +165,33 @@ export async function renderGraph(screen, params) {
     showPanel();
   };
 
-  const remember = () => history.replaceState(null, '', graphPath(graph.run_id, pin, open));
+  const remember = () => history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold));
 
+  // Pinning a defect, or a test, whose defects are folded unfolds their
+  // obligation, which moves nodes, so the graph is drawn afresh.
   const setPin = (next) => {
     pin = next;
+    const wanted = format(graph, pin, open, unfold).unfold;
+    if (wanted.join(',') !== unfold.join(',')) {
+      unfold = wanted;
+      build();
+    } else {
+      redraw();
+    }
     remember();
-    redraw();
+  };
+
+  // Clicking an obligation's box of defects unfolds them, or folds them again.
+  const toggleFold = (n) => {
+    unfold = n.open ? unfold.filter((k) => k !== n.fold) : unfoldKeys(graph, [...unfold, n.fold].join(','));
+    // Folding hides a pinned defect, or a pinned test's defect, and the pin
+    // would unfold it again, so folding lets go of that pin.
+    if (n.open && pin && format(graph, pin, open, unfold).unfold.includes(n.fold)) pin = null;
+    hover = null;
+    build();
+    remember();
+    const again = box.querySelector(`[data-node="${CSS.escape(n.id)}"]`);
+    if (again) again.focus();
   };
 
   const box = h('div', {
@@ -177,9 +201,9 @@ export async function renderGraph(screen, params) {
   });
 
   // Draws the headings, the gap buttons and every node for the open gaps.
-  // Positions change when a gap opens, so the nodes are drawn afresh.
+  // Positions change when a gap opens or a box unfolds, so the nodes are drawn afresh.
   const build = () => {
-    view = format(graph, pin, open);
+    view = format(graph, pin, open, unfold);
     pin = view.pin;
     const fresh = legend(view.kind === 'check', open.length > 0);
     key.replaceWith(fresh);
@@ -195,13 +219,14 @@ export async function renderGraph(screen, params) {
     for (const n of view.nodes) {
       const b = h('button', {
         type: 'button',
-        class: `graph-node tone-${n.tone} kind-${n.kind}${n.added ? ' is-added' : ''}`,
+        class: `graph-node tone-${n.tone} kind-${n.kind}${n.added ? ' is-added' : ''}${n.open ? ' is-open' : ''}`,
         'data-node': n.id,
         'data-tone': n.tone,
         'aria-label': n.aria,
         'aria-pressed': 'false',
+        ...(n.kind === 'fold' ? { 'aria-expanded': String(n.open), 'data-fold': n.fold } : {}),
         style: { left: `${n.x}px`, top: `${n.y}px`, width: `${SIZE.width}px`, height: `${SIZE.height}px` },
-        onclick: () => setPin(pin === n.id ? null : n.id),
+        onclick: () => (n.kind === 'fold' ? toggleFold(n) : setPin(pin === n.id ? null : n.id)),
         onmouseenter: () => { hover = n.id; showPanel(); },
         onmouseleave: () => { hover = null; showPanel(); },
         onfocus: () => { hover = n.id; showPanel(); },

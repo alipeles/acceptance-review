@@ -108,11 +108,12 @@ def opened(graphs) -> dict[str, dict]:
     return {run_id: _open(graph, *TOGGLED) for run_id, graph in graphs.items()}
 
 
-def _open(graph: dict, *gaps: str, pin: str | None = None) -> dict:
-    """The Graph tab's formatting for `graph` with `gaps` open, run under Node."""
+def _open(graph: dict, *gaps: str, pin: str | None = None, unfold: list[str] | str = "all") -> dict:
+    """The Graph tab's formatting for `graph` with `gaps` open, run under Node.
+    Every obligation's defects are unfolded unless `unfold` says otherwise."""
     result = subprocess.run(
         [_node(), str(HARNESS), str(FORMAT_JS)],
-        input=json.dumps({"graph": graph, "pin": pin, "open": list(gaps)}),
+        input=json.dumps({"graph": graph, "pin": pin, "open": list(gaps), "unfold": unfold}),
         capture_output=True,
         text=True,
         check=True,
@@ -273,21 +274,27 @@ def test_every_line_on_the_opened_screen_joins_two_drawn_nodes(opened, run_id):
 
 def test_the_open_gaps_and_the_pin_are_in_the_url_and_a_reload_reads_them_back(graphs):
     pin = "step:linked:equal-payments"
-    out = _open(graphs[GRAPH_RUN], "claims-obligations", "text-claims", pin=pin)
+    out = _open(graphs[GRAPH_RUN], "claims-obligations", "text-claims", pin=pin, unfold=[])
     assert out["url"] == (
         f"/runs/{GRAPH_RUN}/graph?open=text-claims,claims-obligations&pin={quote(pin, safe='')}"
     )
-    assert out["reloaded"] == {"open": ["text-claims", "claims-obligations"], "pin": pin}
-    reloaded = _open(graphs[GRAPH_RUN], *out["reloaded"]["open"], pin=out["reloaded"]["pin"])
+    assert out["reloaded"] == {
+        "open": ["text-claims", "claims-obligations"],
+        "pin": pin,
+        "unfold": [],
+    }
+    reloaded = _open(
+        graphs[GRAPH_RUN], *out["reloaded"]["open"], pin=out["reloaded"]["pin"], unfold=[]
+    )
     assert reloaded["screen"]["nodes"] == out["screen"]["nodes"]
-    closed = _open(graphs[GRAPH_RUN])
+    closed = _open(graphs[GRAPH_RUN], unfold=[])
     assert closed["url"] == f"/runs/{GRAPH_RUN}/graph"
 
 
 def test_the_screen_writes_the_open_gaps_to_the_url_and_reads_them_on_load():
     source = GRAPH_JS.read_text()
     assert "openGaps(graph, query.get('open'))" in source
-    assert "history.replaceState(null, '', graphPath(graph.run_id, pin, open))" in source
+    assert "history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold))" in source
 
 
 # --- what each run offers -------------------------------------------------------------
@@ -479,5 +486,8 @@ def test_an_opened_view_reloads_from_its_url_in_a_browser(server, graphs, tmp_pa
     dom = page.stdout
     assert "Uncaught" not in page.stderr
     assert dom.count("data-node=") == len(out["screen"]["nodes"])
-    assert dom.count('aria-expanded="true"') == len(out["screen"]["open"])
+    # Open gaps and unfolded boxes of defects are both disclosures.
+    assert dom.count('aria-expanded="true"') == len(out["screen"]["open"]) + len(
+        out["screen"]["unfold"]
+    )
     assert dom.count("data-step-link=") == sum(1 for c in out["screen"]["columns"] if c.get("step"))

@@ -84,6 +84,11 @@
 /* An obligation open-question judgment added, while its gap is open. */
 .graph-node.is-added { box-shadow: inset 5px 0 0 #2F5BD0; padding-left: 12px; }
 
+/* An obligation's defects, folded into one box: two offset shadows read as a
+ * stack of cards. Unfolded, the box loses the stack and heads its defects. */
+.graph-node.kind-fold { box-shadow: 3px 3px 0 -1px var(--paper), 3px 3px 0 0 #8A919E, 6px 6px 0 -1px var(--paper), 6px 6px 0 0 #8A919E; }
+.graph-node.kind-fold.is-open { box-shadow: inset 0 -3px 0 #545B69; }
+
 .graph-head.is-step .graph-head-title { color: #1F3F99; }
 .graph-head-link { font-size: 11px; }
 .graph-gap {
