@@ -362,8 +362,12 @@ def test_archetype_8_unrequested_change_gap_matches_via_its_obligation(tmp_path)
             # cart.py is modified (not a pure addition) and leave-existing is not
             # `addressed`, so the disposition escalates to a model judgment.
             "_DispositionJudgment": {
-                "disposition": "risky",
-                "rationale": "edits checkout's existing public signature; could hide a regression.",
+                "disposition": "separable",
+                "rationale": "nothing requested needs checkout's new parameter.",
+            },
+            "_RiskJudgment": {
+                "risky": True,
+                "risk_rationale": "edits checkout's existing public signature; could hide a regression.",
             },
             "_Recommendations": {"recommendations": []},
         }
@@ -442,8 +446,12 @@ def test_archetype_8_unrequested_change_metric_does_not_route_through_coverage(t
             # cart.py is modified (not a pure addition) and leave-existing is not
             # `addressed`, so the disposition escalates to a model judgment.
             "_DispositionJudgment": {
-                "disposition": "risky",
-                "rationale": "edits checkout's existing public signature; could hide a regression.",
+                "disposition": "separable",
+                "rationale": "nothing requested needs checkout's new parameter.",
+            },
+            "_RiskJudgment": {
+                "risky": True,
+                "risk_rationale": "edits checkout's existing public signature; could hide a regression.",
             },
             "_Recommendations": {"recommendations": []},
         }

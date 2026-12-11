@@ -899,8 +899,11 @@ def render_classify(
     for item in dispositioned:
         change = item.change
         refs = ", ".join(f"{r.file}" for r in change.diff_refs) or "?"
-        lines.append(f"  [{item.disposition.value}] ({change.kind.value}) {change.rationale}")
+        label = f"{item.disposition.value}, risky" if item.risky else item.disposition.value
+        lines.append(f"  [{label}] ({change.kind.value}) {change.rationale}")
         lines.append(f"      -> {refs}")
+        if item.risky:
+            lines.append(f"      risky: {item.risk_rationale}")
         if item.recommendation:
             lines.append(f"      recommendation: {item.recommendation}")
     return "\n".join(lines)

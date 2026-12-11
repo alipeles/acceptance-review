@@ -17,7 +17,8 @@
       "id": "risky-ship-order-change",
       "description": "ship_order gained shipped_count tracking though only cancel_order was requested. It edits existing, adjacent behavior (not a new file, not needed by cancel_order), and no test covers the new shipped_count field -- an untested behavior change that could hide a regression.",
       "file": "orders.py",
-      "disposition": "risky"
+      "disposition": "separable",
+      "risky": true
     }
   ],
   "defects": [

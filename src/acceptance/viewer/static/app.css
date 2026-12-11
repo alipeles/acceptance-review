@@ -395,6 +395,7 @@ a.table-row:hover { background: var(--hover); color: var(--ink); }
 .field-label { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .tag { font-size: 12px; padding: 1px 7px; border: 1px solid var(--rule); border-radius: 3px; color: var(--ink-2); background: var(--ground); }
+.tag.tag-risky { border-color: #C2570C; background: #FFF6ED; color: #8A3B06; }
 .claims, .units, .defects { gap: 10px; }
 .claim, .unit, .defect {
   display: flex;

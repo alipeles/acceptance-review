@@ -349,7 +349,7 @@ def test_the_schema_sent_to_the_provider_has_no_ref_indirection(store):
     """`$defs`/`$ref` is not a cosmetic difference. Anthropic returns the reply
     nested under `parameters`, and both providers judge worse — the enum's
     allowed values have to be visible at the field (#158)."""
-    completion_fn = _recorder('{"disposition": "risky", "rationale": "ok"}')
+    completion_fn = _recorder('{"disposition": "separable", "rationale": "ok"}')
     client = ModelClient(
         model="anthropic/claude-sonnet-5",
         mode=Mode.RECORD,
@@ -368,7 +368,6 @@ def test_the_schema_sent_to_the_provider_has_no_ref_indirection(store):
     assert sent["schema"]["properties"]["disposition"]["enum"] == [
         "in_service",
         "separable",
-        "risky",
     ]
 
 
@@ -397,7 +396,6 @@ def test_inlining_preserves_nested_and_listed_refs():
     assert inlined["properties"]["items"]["items"]["properties"]["kind"]["enum"] == [
         "in_service",
         "separable",
-        "risky",
     ]
 
 

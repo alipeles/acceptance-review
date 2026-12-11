@@ -140,9 +140,11 @@ function findingItem(f) {
       h('span', { class: 'tag' }, f.severity),
       h('span', { class: `tier tier-${f.tier}`, 'data-tier': f.tier }, f.tier),
       f.disposition ? h('span', { class: 'tag' }, f.disposition) : null,
+      f.risky ? h('span', { class: 'tag tag-risky', 'data-risky': 'true' }, 'risky') : null,
       h('span', { class: f.printed ? 'cell-sub' : 'cell-sub unprinted-mark', 'data-printed': String(f.printed) }, f.printedNote)),
     h('span', {}, rich(f.description)),
     f.refs.length ? h('span', { class: 'mono cell-sub' }, f.refs.join(' · ')) : null,
+    f.risky ? h('span', { class: 'muted', 'data-risk-rationale': true }, `risky: ${f.riskRationale}`) : null,
     f.action ? h('span', { class: 'muted' }, f.action) : null,
     f.uncertainty ? h('span', { class: 'muted' }, `uncertainty: ${f.uncertainty}`) : null,
     f.drill ? h('span', { class: 'step-sub' }, link(f.drill.href, f.drill.text, { 'data-drill': f.drill.kind })) : null);

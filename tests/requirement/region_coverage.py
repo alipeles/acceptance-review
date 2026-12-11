@@ -90,6 +90,9 @@ def _accounted_positions(parsed: ParsedTaskFile) -> set[int]:
         parsed.constraints,
         parsed.scope_exclusions,
         parsed.completion_expectations,
+        # Background under `## Context` is accounted for too: parsed into its
+        # own field, deliberately yielding no obligation (#212).
+        parsed.context,
         parsed.unclaimed,
     ):
         for span in spans:

@@ -206,6 +206,8 @@ function finding(f, runId) {
     severity: stored.severity,
     tier,
     disposition: stored.disposition,
+    risky: stored.risky === true,
+    riskRationale: stored.risk_rationale,
     description: stored.description,
     refs: stored.links.map((l) => l.ref),
     action: stored.recommended_action,

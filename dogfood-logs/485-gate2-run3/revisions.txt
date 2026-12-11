@@ -1,0 +1,5 @@
+base: 16a2d66faf441eb0693f98350acf3cd8bd711c63
+head: 27b740fa95384e1b5eec850765eeea7c3a8d4779
+run: 345972f62789aea1 (continues check run d33703b5b1277841)
+command: acceptance check --task current-task.md --base 16a2d66 --head 27b740f --continue d33703b5b1277841 --mode record
+spend: $1.4202

@@ -25,6 +25,10 @@ scored on its own axis) and a `declaration_mismatch` (a bogus claim about
 undone work) are flagged but do not block acceptance of the delivered change
 (DR-081, issue #31) — so a change whose obligations are all strongly supported
 is `no_material_gaps` even alongside an advisory declaration overclaim.
+
+The same holds for an unrequested change labelled **risky** (DR-485): the
+label is advisory for now and leaves the verdict as it is. It is meant to block
+once risk judgements are measured as discerning.
 """
 
 from __future__ import annotations

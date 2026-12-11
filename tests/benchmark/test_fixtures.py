@@ -6,7 +6,8 @@ embodies a plausible mistake a capable coding agent could actually make,
 hidden behind a green test suite — which is exactly what the checker must
 learn to catch. M3.5.4 adds three **sibling** archetypes to #8 (DR-081): they
 share its scenario number (8) but a distinct `name`, one per unrequested-change
-disposition (in_service / separable / risky) that #8 alone doesn't cover.
+disposition (in_service / separable, and separable + risky since DR-485)
+that #8 alone doesn't cover.
 """
 
 import json
