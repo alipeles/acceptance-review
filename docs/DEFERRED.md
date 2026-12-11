@@ -8436,3 +8436,57 @@ the record.
 - **What's wrong:** the #485 worktree's real `.acceptance/runs/` holds four decompose runs over `tests/fixtures/tasks/minimal_task.md` with synthesis output "test double: supports no obligation" (e.g. `42e84d37ef0e879a`). I believe a test calls `decompose` without moving the runs root away from the real one; not proven.
 - **Drafted fix:** find the test; point the runs root at `tmp_path`; add a suite-wide guard that fails if a test writes under the real runs root.
 - **Status:** open
+
+### [2026-12-11] Pair judgement credits a test that cannot catch the defect, with an empty reason
+- **Kind:** filing
+- **Found during:** #493, sample-invoice due-date run `6b4b79de58c49b89`
+- **Where:** src/acceptance/defects/pair_mapping.py and the pair-judging call
+- **Severity:** should-fix
+- **What's wrong:** defect `due-date-uses-payment-terms/zero-terms-treated-as-unset` is counted as caught by `test_payment_terms_set_the_due_date`, which uses 14 days and would pass under `days or 30`. The judgement came from `jev` with an empty reason. In the same run, the near-identical defect under `due-date-default-30-days` is uncaught.
+- **Drafted fix:** filing, sub-issue of #183 (evidence judgement). Require a non-empty reason for any catch, and check the claimed catch against the test's actual inputs. Acceptance: on that run, the 14-day test does not catch the zero-days defect.
+- **Status:** open
+
+### [2026-12-11] Pair verdicts never store a reason
+- **Kind:** filing
+- **Found during:** #488, while drawing pair-judgement nodes
+- **Where:** unknown — somewhere between the pair-judging response and the saved output
+- **Severity:** should-fix
+- **What's wrong:** none of the 821 stored pair verdicts in the real sample-invoice runs has a reason, including all 256 that catch. DR-312 (the defect-first design) decision 3 says the pair judgement returns a short reason. The Graph tab labels these nodes with the test name for now.
+- **Drafted fix:** filing, sub-issue of #183. Find where the reason is dropped and keep it in the stored verdict. Acceptance: a new check run's stored catching verdicts each carry a non-empty reason.
+- **Status:** open
+
+### [2026-12-11] Defect enumeration still lists defects for requirements the criterion never states
+- **Kind:** filing
+- **Found during:** #493, sample-invoice coupon-codes run `68fbda205cb35b46`
+- **Where:** src/acceptance/defects/enumeration.py, src/acceptance/defects/taxonomy.py
+- **Severity:** should-fix
+- **What's wrong:** for criteria about `apply_coupon`'s own return value, the stage lists `apply-coupon-not-wired` (recommends checking an invoice total) and defects about `None`, integer or `4.999` inputs. The criterion asks for none of these. A sentence added in #493's second round did not stop it.
+- **Drafted fix:** filing, sub-issue of #183 (the stage measures tests; its prompt work sits with evidence judgement). Option: drop the `not_wired` checklist entry when the criterion is about a named function's own return value; tighten "realistic" to the criterion's stated inputs. Acceptance: on coupon-codes, no defect or recommendation asks for an invoice total or a non-Decimal subtotal.
+- **Status:** open
+
+### [2026-12-11] Sonnet 5.5 cache-read price looks wrong in providers.py
+- **Kind:** filing
+- **Found during:** #492
+- **Where:** src/acceptance/providers.py
+- **Severity:** should-fix
+- **What's wrong:** Sonnet 5.5 cache reads are priced at $0.20 per million tokens. The current Claude API price list says $0.10, so run costs for Sonnet stages are overstated. Haiku 5.5 cache prices ($0.01 read, $0.125 write) were worked out from the usual multipliers, not read from the price page.
+- **Drafted fix:** filing, sub-issue of #184 (determinism and reproducibility, which owns cost accounting in llm.py). Check both against the live price page and correct them. Acceptance: the table matches the price page, with its date in a comment.
+- **Status:** open
+
+### [2026-12-11] A missing recording's error names the wrong model and gives misleading advice
+- **Kind:** filing
+- **Found during:** #492
+- **Where:** src/acceptance/llm.py, `ModelClient.complete`
+- **Severity:** nice-to-have
+- **What's wrong:** for the Haiku label call, the "no recording" error named the client's default model (Sonnet) rather than the stage's model. Its advice about prompt tests is long and points the CLI user at the wrong fix.
+- **Drafted fix:** filing, sub-issue of #184. Name the stage's model in the error; give the CLI a short message saying to run with `--mode record`. Acceptance: a test triggers the error for a stage with its own model and checks the message.
+- **Status:** open
+
+### [2026-12-11] `acceptance runs --task` cannot search by label
+- **Kind:** filing
+- **Found during:** #492
+- **Where:** src/acceptance/runs.py, cli.py
+- **Severity:** nice-to-have
+- **What's wrong:** `--task` matches only the task path or digest, so the new labels cannot be searched.
+- **Drafted fix:** filing, sub-issue of #451 (run record and run viewer). Match `--task` against the label too, case-insensitive substring. Acceptance: `acceptance runs --task coupon` finds the coupon-codes runs.
+- **Status:** open
