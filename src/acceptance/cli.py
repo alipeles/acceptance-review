@@ -83,6 +83,7 @@ from acceptance.run_record import (
 from acceptance.runs import RunFormatError, RunNotFound, Runs, render_footer
 from acceptance.runs_text import (
     render_call,
+    render_graph,
     render_obligation,
     render_obligations,
     render_run,
@@ -1175,6 +1176,13 @@ def build_parser() -> argparse.ArgumentParser:
         "obligations and ratings changed, and each step's time, calls and spend. With no "
         "OTHER_ID, list the runs offered, natural pairs first.",
     )
+    focus.add_argument(
+        "--graph",
+        action="store_true",
+        help="Show the whole run as a graph: task text, claims, obligations, defects and "
+        "tests, the links between them, and every test found, including those that catch "
+        "no defect.",
+    )
     shown.add_argument("--json", action="store_true", help="Emit the structure as JSON.")
 
     setter = subparsers.add_parser(
@@ -1301,6 +1309,8 @@ def run_runs_command(args: argparse.Namespace, runs: Runs | None = None) -> int:
             model, text = runs.obligations(args.run_id), render_obligations
         elif args.obligation is not None:
             model, text = runs.obligation(args.run_id, args.obligation), render_obligation
+        elif getattr(args, "graph", False):
+            model, text = runs.graph(args.run_id), render_graph
         elif getattr(args, "compare", None) == "":
             model, text = runs.compare_choices(args.run_id), compare_text.render_choices
         elif getattr(args, "compare", None) is not None:

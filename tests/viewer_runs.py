@@ -33,10 +33,14 @@ from acceptance.coverage.classify import CoverageStatus, ImplementationCoverage
 from acceptance.coverage.prompt import DiffRef
 from acceptance.defects.pair_mapping import PairMappingResult
 from acceptance.defects.support import DerivedSupport
+from acceptance.evidence.discovery import DiscoveredTest, DiscoveryReason
 from acceptance.evidence_tier import EvidenceTier
+from acceptance.execution.outcome import TestOutcomeKind
 from acceptance.llm import SERVED_FROM_PROVIDER, SERVED_FROM_RECORDING
 from acceptance.mutation.attempt import MutationAttempt, MutationOutcomeKind
+from acceptance.mutation.baseline import SetAsideTest
 from acceptance.requirement.declaration import declaration_absent_finding
+from acceptance.requirement.ledger import MergeDecision
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import (
     Claim,
@@ -2183,6 +2187,224 @@ def write_compare_states(root: Path) -> Path:
         scale=1.0,
         live=lambda c: c["served_from"] == SERVED_FROM_PROVIDER,
     )
+    return root
+
+
+# --- runs for the Graph tab's read layer (#486) ---------------------------------
+#
+# No saved run, committed or real, has linking merging two drafts, and none of
+# the committed ones has a set-aside test. `GRAPH_RUN` is the Obligation
+# screen's run (`OBLIGATION_RUN`) with these added, step output by step output:
+#
+# - synthesis wrote `equal-payments` citing claim-02 and `same-amount-each-month`
+#   citing claim-01; linking merged the second into the first, which now cites
+#   both, and recorded the decision;
+# - `schedule-reads-clearly` requires evidence that is neither code nor tests;
+# - the open question is about claim-03's text, so `one-per-month` is the
+#   obligation with an open question and `final-payment-clears-balance` is
+#   only indeterminate;
+# - four more tests: one judged but catching nothing, one set aside whose
+#   verdict catches nothing, one set aside that a verdict credits with a catch,
+#   and one whose only pair was prefiltered.
+#
+# `GRAPH_NO_DEFECT_RUN` is the fixture check with no defect enumerated, the
+# shape of five real sample-invoice check runs. `GRAPH_NO_PAIRS_RUN` is the
+# fixture check with no execution tier or pair judgement output saved.
+
+GRAPH_RUN = "486a9a9b1e0c0001"
+GRAPH_NO_DEFECT_RUN = "486a9a9b1e0c0002"
+GRAPH_NO_PAIRS_RUN = "486a9a9b1e0c0003"
+ABSORBED = "same-amount-each-month"
+NEITHER = "schedule-reads-clearly"
+JUDGED_TEST = "test_loan.py::test_csv_export_has_a_header"
+ASIDE_TEST = "test_loan.py::test_rates_are_fetched"
+ASIDE_CATCHING_TEST = "test_loan.py::test_counts_months_against_the_server"
+PREFILTERED_TEST = "test_loan.py::test_formats_currency"
+ASIDE_REASON = "the test attempted to reach the network"
+
+
+def _copy_fixture(root: Path, source: Path, run_id: str) -> Path:
+    directory = root / run_id
+    shutil.copytree(source, directory)
+    record = RunRecord.model_validate_json((directory / "run.json").read_text())
+    record = record.model_copy(update={"run_id": run_id, "continues": None})
+    (directory / "run.json").write_text(record.model_dump_json(indent=2) + "\n")
+    return directory
+
+
+def _review_of(directory: Path) -> Review:
+    return Review.from_dict(json.loads((directory / "review.json").read_text()))
+
+
+def _write_review(directory: Path, review: Review) -> None:
+    (directory / "review.json").write_text(json.dumps(review.to_dict()) + "\n")
+
+
+def _graph_run(root: Path) -> None:
+    directory = _copy_fixture(root, root / OBLIGATION_RUN, GRAPH_RUN)
+    units = _load(directory, "unit classification")
+    claim = {c.id: c for c in units.claims}
+
+    def cite(*ids: str) -> dict[str, Any]:
+        return {
+            "claims": [Reference(kind="claim", id=i) for i in ids],
+            "source_spans": [claim[i].span for i in ids],
+        }
+
+    neither = Obligation(
+        id=NEITHER,
+        description="A person finds the schedule easy to read",
+        type=ObligationType.REQUESTED_BEHAVIOR,
+        importance="normal",
+        explicit=False,
+        observable_behavior="A reader can follow the schedule without help",
+        required_evidence=RequiredEvidence.NEITHER,
+        required_evidence_reason="Whether a schedule reads clearly is a judgement only a "
+        "person can make.",
+        **cite("claim-01"),
+    )
+    synthesis = _load(directory, "synthesis")
+    drafts = []
+    for o in synthesis.obligations:
+        if o.id == "equal-payments":
+            survivor = o.model_copy(update=cite("claim-02"))
+            absorbed = o.model_copy(
+                update={
+                    "id": ABSORBED,
+                    "description": "Each month's payment is the same amount",
+                    **cite("claim-01"),
+                }
+            )
+            drafts += [survivor, absorbed]
+        else:
+            drafts.append(o)
+    drafts.append(neither)
+    _write_output(directory, "synthesis", synthesis.model_copy(update={"obligations": drafts}))
+
+    linking = _load(directory, "obligation linking")
+    linked = [*linking.obligations, neither]
+    decisions = [*linking.merge_decisions, MergeDecision.between(survivor, absorbed, True)]
+    _write_output(
+        directory,
+        "obligation linking",
+        linking.model_copy(update={"obligations": linked, "merge_decisions": decisions}),
+    )
+
+    question = OpenQuestion(
+        id="oq-month-boundaries",
+        question="Does a payment on the first of the month count for that month or the last?",
+        source_spans=[claim["claim-03"].span],
+    )
+    questions = _load(directory, "open-question judgment")
+    _write_output(
+        directory,
+        "open-question judgment",
+        questions.model_copy(update={"open_questions": [question]}),
+    )
+
+    discovery = _load(directory, "test discovery")
+    discovery.tests += [
+        DiscoveredTest(test_id=t, file="test_loan.py", reasons=[DiscoveryReason.ADDED_OR_MODIFIED])
+        for t in (JUDGED_TEST, ASIDE_TEST, ASIDE_CATCHING_TEST, PREFILTERED_TEST)
+    ]
+    _write_output(directory, "test discovery", discovery)
+
+    executed = _load(directory, "execution tier")
+    executed.set_aside += [
+        SetAsideTest(
+            test_id=t,
+            kind=TestOutcomeKind.NETWORK_BLOCKED,
+            reason=ASIDE_REASON,
+            error_type="SocketBlockedError",
+        )
+        for t in (ASIDE_TEST, ASIDE_CATCHING_TEST)
+    ]
+    _write_output(directory, "execution tier", executed)
+
+    pairs = _load(directory, "defect-to-test pair mapping")
+    pairs.verdicts += [
+        PairVerdict(defect_id="equal-payments/wrong-count", test_id=JUDGED_TEST, kills=False),
+        PairVerdict(defect_id="equal-payments/wrong-amount", test_id=ASIDE_TEST, kills=False),
+        PairVerdict(defect_id="one-per-month/wrong-count", test_id=ASIDE_CATCHING_TEST, kills=True),
+    ]
+    pairs.unjudged.append(
+        UnjudgedPair(
+            defect_id="equal-payments/wrong-amount",
+            test_id=PREFILTERED_TEST,
+            cause=UnjudgedCause.PREFILTERED,
+            reason="no path from the test to the changed region",
+        )
+    )
+    _write_output(directory, "defect-to-test pair mapping", pairs)
+
+    review = _review_of(directory)
+    final_neither = neither.model_copy(update={"coverage_status": "requires_non_code_evidence"})
+    _write_review(
+        directory,
+        review.model_copy(
+            update={
+                "obligation_map": [*review.obligation_map, final_neither],
+                "open_questions": [question],
+            }
+        ),
+    )
+
+
+def _graph_no_defect_run(root: Path) -> None:
+    directory = _copy_fixture(root, FIXTURE_RUNS / FIXTURE_CHECK, GRAPH_NO_DEFECT_RUN)
+    enumeration = _load(directory, "defect enumeration")
+    sets = [
+        DefectSet(
+            obligation_id=s.obligation_id,
+            reason="The criterion holds by construction in the delivered code.",
+        )
+        for s in enumeration.defect_sets
+    ]
+    _write_output(
+        directory, "defect enumeration", enumeration.model_copy(update={"defect_sets": sets})
+    )
+    executed = _load(directory, "execution tier")
+    decision = executed.decision.model_copy(
+        update={
+            "run": False,
+            "reason": "the project's tests were not run: no enumerated defect names a changed "
+            "region that could be edited, so there was nothing to observe a test against",
+        }
+    )
+    _write_output(
+        directory,
+        "execution tier",
+        executed.model_copy(update={"decision": decision, "attempts": [], "verdicts": []}),
+    )
+    _write_output(directory, "defect-to-test pair mapping", PairMappingResult())
+    review = _review_of(directory)
+    rated = [
+        o.model_copy(
+            update={
+                "evidence_class": "no_plausible_defect",
+                "enumerated_defects": 0,
+                "covered_defects": 0,
+                "test_evidence": [],
+            }
+        )
+        for o in review.obligation_map
+    ]
+    _write_review(directory, review.model_copy(update={"obligation_map": rated}))
+
+
+def _graph_no_pairs_run(root: Path) -> None:
+    directory = _copy_fixture(root, FIXTURE_RUNS / FIXTURE_CHECK, GRAPH_NO_PAIRS_RUN)
+    for stage in ("execution tier", "defect-to-test pair mapping"):
+        (directory / output_file(stage)).unlink()
+
+
+def write_graph_states(root: Path) -> Path:
+    """The Obligation screen's runs and the Graph tab's three runs under
+    `root`. Returns `root`."""
+    write_obligation_states(root)
+    _graph_run(root)
+    _graph_no_defect_run(root)
+    _graph_no_pairs_run(root)
     return root
 
 
