@@ -8360,6 +8360,7 @@ the record.
 - **Why I didn't act:** owner asked for it to be queued, not changed in #485.
 - **Recommendation:** measure first. Label risk by hand on the sample-invoice branches and on the unrequested changes from recent Gate 2 logs, then compare. Tighten the risk prompt only if it over-flags against those labels. Rejected: tightening the prompt now, without labels to measure against.
 - **Owner's decision, 2026-12-11:** risky is non-blocking in #485 until judgements are more discerning. Risky means "a level of risk that would surprise the user and that they should know about", not "has any risk at all"; #485 rewrites the risk prompt around that. This entry is now the follow-up: measure the risk judgement against hand labels, and make risky block the verdict again once it is discerning. The owner overrode the four risky labels on #485's own changes (Gate 2 run e0c5efba0a60ae93).
+- **Further evidence, 2026-12-11:** #485 Gate 2 run 2 (run d33703b5b1277841) rated obligation `risk-threshold-surprise` weakly supported (3 of 5): the only recorded evidence for the new meaning of risky is one archetype. Its recommendation, recorded replays over small hand-labelled diffs (the tax change with its test edit, a test-helper tweak, a legacy read, an extra display place, a breaking signature change), is this measurement. The owner ruled it follow-up work, so that finding is recorded against this entry. Also: under the strict policy the risk prompt's "any adjacent edit is risky" clause overrode the new meaning; the owner ruled that strict only lowers the bar, fixed in #485.
 - **Status:** open — the follow-up to #485
 
 ### [2026-12-11] Two `tests/test_runs.py` tests compare floating-point spend totals exactly
@@ -8387,6 +8388,7 @@ the record.
 - **Severity:** should-fix
 - **What's wrong:** it claimed "the viewer ignores old risky records" after seeing only `report-format.js`. The viewer reads stored reviews through `Review.from_dict` (src/acceptance/runs.py line 236), which upgrades old records first. The claim was false and was marked as needing human review.
 - **Drafted fix:** filing, sub-issue of #183 (evidence judgement). Give that check the code that feeds data to the code it judges. Acceptance: on #485's branch it no longer makes that claim.
+- **Further evidence:** #485 Gate 2 run 2 (run d33703b5b1277841) repeated it twice: "the viewer ignores old risky records" (false, runs.py line 236) and "the run comparison ignores old records" (false: it reads findings through `VerdictOutput.findings: list[Finding]`, src/acceptance/stage_outputs.py line 160). The second cost obligation `risk-label-shown-in-surfaces` a weak rating.
 - **Status:** open
 
 ### [2026-12-11] Defect injection reports an equivalent rewrite as a defect the tests missed
