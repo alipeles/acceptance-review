@@ -1,0 +1,142 @@
+run 7f4cb0e90a95db8f
+  obligations: 16 synthesized, 16 after linking
+  continue this run with: --continue 7f4cb0e90a95db8f
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,561     661    0.0%   $0.0097   $0.0097           8.7s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,184   2,667    0.0%   $0.0343   $0.0343          16.8s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     660       0       —   $0.0000   $0.0000           0.6s
+  this run spent $0.0440 on 3 live call(s); the evidence cost $0.0440 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0440 this run, $0.0440 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 16 from 13 claim(s); 0 unit(s) set aside as background
+
+  runs-graph-function  [requested_behavior/explicit, code_and_tests]
+     `Runs.graph(run_id)` returns one run's whole graph as a typed model with task text,
+     claims, obligations, defects and tests as nodes and the links between them as
+     edges.
+     look for: Calling Runs.graph with a run id returns a typed model containing nodes
+     of kinds task text, claim, obligation, defect and test, plus edges between them.
+     < claim-01 (line 3): Add one read-layer function, `Runs.graph(run_id)`, that
+       returns one run's whole graph as a typed model: task text, claims, obligations,
+       defects and tests as nodes, and the links between them as edges.
+
+  graph-in-read-layer  [constraint/explicit, code_only]
+     The graph function is implemented in the read layer as a single function
+     `Runs.graph`.
+     look for: Runs.graph defined in the read layer, with one function added rather than
+     multiple entry points.
+     < claim-01 (line 3): Add one read-layer function, `Runs.graph(run_id)`, that
+       returns one run's whole graph as a typed model: task text, claims, obligations,
+       defects and tests as nodes, and the links between them as edges.
+
+  node-fields  [requested_behavior/explicit, code_and_tests]
+     Each node carries an id, a kind, a short content-based label, the full text, and a
+     status where one applies.
+     look for: Nodes in the returned model expose id, kind, label derived from content,
+     full text, and status for kinds that have one.
+     < claim-02 (line 5): Each node has an id, a kind, a short content-based label, the
+       full text, and where it applies a status.
+
+  obligation-status-values  [requested_behavior/explicit, code_and_tests]
+     An obligation node's status is one of supported, weak evidence, not addressed, or
+     needs a person or undecided.
+     look for: Obligation nodes show only one of those four statuses.
+     < claim-03 (line 5): An obligation's status is one of supported, weak evidence, not
+       addressed, or needs a person or undecided, read from its stored coverage status,
+       evidence class and required evidence and never recomputed.
+
+  obligation-status-from-stored  [requested_behavior/explicit, code_and_tests]
+     The obligation status is derived by reading the stored coverage status, evidence
+     class and required evidence, without recomputing coverage.
+     look for: Status mapping uses stored fields only; no coverage computation or re-
+     evaluation invoked in graph code.
+     < claim-03 (line 5): An obligation's status is one of supported, weak evidence, not
+       addressed, or needs a person or undecided, read from its stored coverage status,
+       evidence class and required evidence and never recomputed.
+
+  defect-status-values  [requested_behavior/explicit, code_and_tests]
+     A defect node's status is one of caught, survives or not judged.
+     look for: Defect nodes show only caught, survives, or not judged statuses.
+     < claim-04 (line 5): A defect's status is caught, survives or not judged.
+
+  task-text-to-claims-edges  [requested_behavior/explicit, code_and_tests]
+     Between task text and claims, the result carries each piece of task text's decision
+     and its reason.
+     look for: Each task text node (or its links to claims) exposes a decision and
+     reason in the graph output.
+     < claim-05 (line 7): Between task text and claims, the result carries each piece of
+       task text's decision and reason.
+
+  claims-to-obligations-links  [requested_behavior/explicit, code_and_tests]
+     Between claims and obligations, the result carries the draft obligations synthesis
+     wrote, the obligations after linking, and which drafts were merged into which.
+     look for: Graph output includes draft obligation nodes, final obligation nodes, and
+     merge relations from drafts to the obligations they were merged into.
+     < claim-06 (line 7): Between claims and obligations, it carries the draft
+       obligations synthesis wrote, the obligations after linking, and which drafts were
+       merged into which.
+
+  all-discovered-tests-accounted  [requested_behavior/explicit, code_and_tests]
+     The result accounts for every test that test discovery found, so none is missing
+     from the graph.
+     look for: The count of test nodes or placements in the graph equals the number of
+     tests discovery found for the run.
+     < claim-07 (line 9): The result accounts for every test that test discovery found.
+
+  non-catching-test-grouping  [requested_behavior/explicit, code_and_tests]
+     A test that catches no defect is placed in exactly one of three groups: found and
+     judged but catching no defect; set aside, with its stored reason; or never judged
+     against any defect, with its cause.
+     look for: Each non-catching test appears in exactly one group; set-aside tests show
+     their stored reason; never-judged tests show a cause.
+     < claim-08 (line 9): A test that catches no defect is placed in exactly one of
+       three groups: found and judged but catching no defect; set aside, with its stored
+       reason; or never judged against any defect, with its cause.
+
+  decompose-run-graph  [requested_behavior/explicit, code_and_tests]
+     For a `decompose` run, the graph returns task text, claims and obligations only,
+     with no statuses.
+     look for: Graph of a decompose run has no defect or test nodes and no status values
+     on nodes.
+     < claim-09 (line 11): A `decompose` run returns task text, claims and obligations
+       only, with no statuses.
+
+  cli-graph-json  [requested_behavior/explicit, code_and_tests]
+     `acceptance run <id> --graph --json` outputs the same graph model as JSON.
+     look for: Running the CLI command prints JSON equal to the model from Runs.graph.
+     < claim-10 (line 13): The same model is available as `acceptance run <id> --graph
+       --json` and as `GET /api/runs/<id>/graph`.
+
+  http-graph-endpoint  [requested_behavior/explicit, code_and_tests]
+     `GET /api/runs/<id>/graph` returns the same graph model.
+     look for: The GET request returns the graph model for the run matching Runs.graph
+     output.
+     < claim-10 (line 13): The same model is available as `acceptance run <id> --graph
+       --json` and as `GET /api/runs/<id>/graph`.
+
+  graph-read-only  [requested_behavior/explicit, code_and_tests]
+     Reading a graph writes nothing: the run record, the stored review and the rendered
+     report are unchanged.
+     look for: After calling graph via function, CLI or API, the run record, stored
+     review and rendered report are byte-identical to before.
+     < claim-11 (line 17): Reading a graph writes nothing: the run record, the stored
+       review and the rendered report are unchanged.
+
+  no-unrequested-changes  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not include unrequested changes beyond the graph.
+     look for: Unrelated modifications appearing in the diff.
+     < claim-12 (line 21): Unrequested changes are not part of the graph.
+
+  no-graph-drawing  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not draw or render the graph visually.
+     look for: Graph rendering or visualisation code appearing in the diff.
+     < claim-13 (line 22): No drawing of the graph.
+
+Units set aside as background (no claim was built from these):
+  (none)
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+
