@@ -8359,7 +8359,8 @@ the record.
 - **What's wrong:** every one of the branch's four unrequested changes was labelled risky, including a test helper that now counts the `## Context` section, and the read of old stored reviews that the owner approved in the Gate 1 plan. On the sample `due-date` branch, the in-service test edit was also labelled risky. Since #485 makes any risky change block a positive verdict, a risk judge that over-flags blocks ordinary work.
 - **Why I didn't act:** owner asked for it to be queued, not changed in #485.
 - **Recommendation:** measure first. Label risk by hand on the sample-invoice branches and on the unrequested changes from recent Gate 2 logs, then compare. Tighten the risk prompt only if it over-flags against those labels. Rejected: tightening the prompt now, without labels to measure against.
-- **Status:** open
+- **Owner's decision, 2026-12-11:** risky is non-blocking in #485 until judgements are more discerning. Risky means "a level of risk that would surprise the user and that they should know about", not "has any risk at all"; #485 rewrites the risk prompt around that. This entry is now the follow-up: measure the risk judgement against hand labels, and make risky block the verdict again once it is discerning. The owner overrode the four risky labels on #485's own changes (Gate 2 run e0c5efba0a60ae93).
+- **Status:** open — the follow-up to #485
 
 ### [2026-12-11] Two `tests/test_runs.py` tests compare floating-point spend totals exactly
 - **Kind:** filing
