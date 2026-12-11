@@ -8350,3 +8350,49 @@ the record.
 - **Why I didn't act:** decomposition is M11's area (umbrella #435, the decomposition redesign) and out of scope for #485.
 - **Drafted fix:** filing, sub-issue of #181 (decomposition defects). Title: "A decision-record deliverable is given an obligation that requires test evidence". Body: the quotation above, the run id, and why it blocks a clean Gate 2. Acceptance: a requirement whose deliverable is a document gets an evidence requirement that does not demand tests, with a stated reason. Check first whether M11's new decomposition already handles it.
 - **Status:** open
+
+### [2026-12-11] Decision: the risk judgement may be too eager, and under the blocking rule that blocks real work
+- **Kind:** decision
+- **Found during:** #485, Gate 2 run 1 (run e0c5efba0a60ae93, `dogfood-logs/485-gate2-run1/` on branch `485-risky-label`)
+- **Where:** src/acceptance/coverage/disposition.py (risk prompt)
+- **Severity:** should-fix
+- **What's wrong:** every one of the branch's four unrequested changes was labelled risky, including a test helper that now counts the `## Context` section, and the read of old stored reviews that the owner approved in the Gate 1 plan. On the sample `due-date` branch, the in-service test edit was also labelled risky. Since #485 makes any risky change block a positive verdict, a risk judge that over-flags blocks ordinary work.
+- **Why I didn't act:** owner asked for it to be queued, not changed in #485.
+- **Recommendation:** measure first. Label risk by hand on the sample-invoice branches and on the unrequested changes from recent Gate 2 logs, then compare. Tighten the risk prompt only if it over-flags against those labels. Rejected: tightening the prompt now, without labels to measure against.
+- **Status:** open
+
+### [2026-12-11] Two `tests/test_runs.py` tests compare floating-point spend totals exactly
+- **Kind:** filing
+- **Found during:** #485, Gate 2 (the agent reports they fail the same way on main at 16a2d66; I have not reproduced it)
+- **Where:** tests/test_runs.py
+- **Severity:** should-fix
+- **What's wrong:** a total comes out as 0.12649999999999997 instead of 0.1265, and the test compares exactly.
+- **Drafted fix:** filing, sub-issue of #184 (determinism and reproducibility). Round the totals, or compare with a tolerance. Acceptance: the two tests pass on main.
+- **Status:** open
+
+### [2026-12-11] Recording Claude prompt responses inside pytest is blocked by the guard against live calls
+- **Kind:** filing
+- **Found during:** #485, re-recording the disposition prompt responses
+- **Where:** tests/conftest.py (the live-SDK guard from #432, which stops tests making live model calls)
+- **Severity:** should-fix
+- **What's wrong:** `ACCEPTANCE_RECORD=1 pytest tests/prompts` cannot record Claude responses, because the guard blocks the Anthropic SDK. The documented way to re-record does not work for Claude models; the #485 agent had to use a standalone script.
+- **Drafted fix:** filing, sub-issue of #184. Let the guard step aside when recording is explicitly asked for. Acceptance: the documented command records a Claude prompt response.
+- **Status:** open
+
+### [2026-12-11] The check that looks for existing defects in delivered code sees only the edited file
+- **Kind:** filing
+- **Found during:** #485, Gate 2 run 1
+- **Where:** evidence judgement (umbrella #183)
+- **Severity:** should-fix
+- **What's wrong:** it claimed "the viewer ignores old risky records" after seeing only `report-format.js`. The viewer reads stored reviews through `Review.from_dict` (src/acceptance/runs.py line 236), which upgrades old records first. The claim was false and was marked as needing human review.
+- **Drafted fix:** filing, sub-issue of #183 (evidence judgement). Give that check the code that feeds data to the code it judges. Acceptance: on #485's branch it no longer makes that claim.
+- **Status:** open
+
+### [2026-12-11] Defect injection reports an equivalent rewrite as a defect the tests missed
+- **Kind:** filing
+- **Found during:** #485, Gate 2 run 1
+- **Where:** evidence judgement (umbrella #183), defect injection
+- **Severity:** nice-to-have
+- **What's wrong:** rewriting `finding.risky` as `finding.risky is True`, on a field that can only be True, False or None, was counted as a defect the tests failed to catch. The two behave identically, so no test can ever catch it, and the obligation is marked weakly supported.
+- **Drafted fix:** filing, sub-issue of #183. Recognise rewrites that do not change behaviour and set them aside. Acceptance: that rewrite is not counted against the obligation.
+- **Status:** open
