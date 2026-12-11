@@ -1,0 +1,184 @@
+Obligations: 21 from 21 claim(s); 0 unit(s) set aside as background
+
+  graph-tab-own-url  [requested_behavior/explicit, code_and_tests]
+     The Run screen has a Graph tab beside the timeline, reachable at its own URL.
+     look for: A Graph tab next to the timeline on the Run screen; navigating to its URL
+     directly shows the graph view.
+     < claim-01 (line 3): Add a Graph tab to the run viewer's Run screen, beside the
+       timeline, at its own URL.
+
+  graph-five-columns-from-api  [requested_behavior/explicit, code_and_tests]
+     The graph draws one run from GET /api/runs/<id>/graph in five fixed columns left to
+     right (task text, claims, obligations, defects, tests), with nodes joined to the
+     next by curved lines.
+     look for: A request to /api/runs/<id>/graph and a rendering with five columns in
+     that order and curved connecting lines.
+     < claim-02 (line 3): It draws one run from `GET /api/runs/<id>/graph` in five fixed
+       columns, left to right: task text, claims, obligations, defects and tests, with
+       each node joined to the next by a curved line.
+
+  graph-deterministic-layout  [requested_behavior/explicit, code_and_tests]
+     Rendering the same run always produces the same layout, as the screen computes
+     positions only.
+     look for: Rendering the same run data twice gives identical node positions and
+     picture.
+     < claim-03 (line 3): The screen computes positions and nothing else, so the same
+       run always draws the same picture.
+
+  obligation-status-styling  [requested_behavior/explicit, code_and_tests]
+     Each obligation node shows its status by colour, a greyscale-surviving second cue
+     and words: supported plain white, weak evidence amber and hatched, not addressed
+     solid red, needs a person or undecided dashed outline and never amber, red or
+     supported styling.
+     look for: Obligation nodes of each status render with the specified fill/outline,
+     hatch or dash, and a status label.
+     < claim-04 (line 5): Each obligation status has a colour, a second cue that
+       survives greyscale, and words on the node: supported is plain white, weak
+       evidence is amber and hatched, not addressed is solid red, and needs a person or
+       undecided has a dashed outline and is never drawn amber, red or supported.
+
+  defect-caught-surviving-styling  [requested_behavior/explicit, code_and_tests]
+     Defect nodes are drawn plain when caught and amber when surviving.
+     look for: Caught defect nodes are plain; surviving defect nodes are amber.
+     < claim-05 (line 5): A defect is drawn caught (plain) or surviving (amber).
+
+  line-colouring  [requested_behavior/explicit, code_and_tests]
+     Lines from a shortfall back through its claims to the task text take the
+     shortfall's colour (red over amber over dashed), and the line from an obligation to
+     a surviving defect is amber.
+     look for: Link colours on the traced paths follow the precedence red, amber,
+     dashed; obligation-to-surviving-defect lines are amber.
+     < claim-06 (line 5): The lines from a shortfall back through its claims to the task
+       text take the shortfall's colour, with red winning over amber and amber over
+       dashed, and the line from an obligation to a surviving defect is amber.
+
+  node-two-line-content  [requested_behavior/explicit, code_and_tests]
+     Each node shows one line of content and one line of status or location, truncated
+     with an ellipsis, with obligation ids and test names in the mono face.
+     look for: Nodes show two truncated lines; obligation ids and test names appear in a
+     monospace font.
+     < claim-07 (line 7): Each node shows one line of content and one line of status or
+       location, cut with an ellipsis; obligation ids and test names are in the mono
+       face.
+
+  detail-panel-fixed-bottom  [requested_behavior/explicit, code_and_tests]
+     A detail panel is fixed to the bottom of the window.
+     look for: A panel stays at the bottom of the viewport on the Graph tab.
+     < claim-08 (line 9): A detail panel is fixed to the bottom of the window.
+
+  hover-focus-shows-details  [requested_behavior/explicit, code_and_tests]
+     Hovering or focusing a node shows its kind, full text and a few facts in the panel.
+     look for: Hover or keyboard focus on a node populates the panel with kind, full
+     text and facts.
+     < claim-09 (line 9): Hovering or focusing a node shows its kind, its full text and
+       a few facts.
+
+  click-pin-dim  [requested_behavior/explicit, code_and_tests]
+     Clicking a node pins it so the panel keeps it and everything not upstream or
+     downstream of it is dimmed; clicking again releases it.
+     look for: After a click the panel stays on that node and unrelated nodes are
+     dimmed; a second click restores normal state.
+     < claim-10 (line 9): Clicking pins the node: the panel keeps it and everything not
+       upstream or downstream of it is dimmed; clicking again lets go.
+
+  panel-link-to-full-story  [requested_behavior/explicit, code_and_tests]
+     The panel carries one link to the full-story screen: obligation to its Obligation
+     screen, claim or task text to the Stage screen of the producing step, defect or
+     test to the call that judged the pair.
+     look for: The panel link for each node kind points to the specified screen.
+     < claim-11 (line 9): The panel carries one link to the screen with the full story:
+       an obligation to its Obligation screen, a claim or piece of task text to the
+       Stage screen of the step that produced it, and a defect or test to the call that
+       judged the pair.
+
+  uncaught-tests-grouped-nodes  [requested_behavior/explicit, code_and_tests]
+     Tests catching no defect appear as up to three grouped nodes at the foot of the
+     Tests column with no lines: judged but catching nothing (plain), set aside
+     (dashed), never judged against any defect (dashed).
+     look for: Up to three grouped nodes at the bottom of the Tests column, without
+     connecting lines, styled plain/dashed/dashed.
+     < claim-12 (line 11): Tests that catch no defect are drawn as up to three grouped
+       nodes at the foot of the Tests column, with no lines: tests judged but catching
+       nothing (plain), tests set aside (dashed), and tests never judged against any
+       defect (dashed).
+
+  group-node-labels-and-panel  [requested_behavior/explicit, code_and_tests]
+     Each grouped node is labelled with its count; hovering or pinning lists its tests
+     in the panel with each set-aside test's reason, and its link goes to the Stage
+     screen of the step that produced the list.
+     look for: Count labels on group nodes; panel lists tests and set-aside reasons;
+     panel link targets the producing Stage screen.
+     < claim-13 (line 11): Each is labelled with its count; hovering or pinning it lists
+       its tests in the panel, with each set-aside test's reason, and its link goes to
+       the Stage screen of the step that produced the list.
+
+  tests-heading-counts  [requested_behavior/explicit, code_and_tests]
+     The Tests column heading states how many tests were found and how many catch a
+     defect.
+     look for: Heading text with both counts.
+     < claim-14 (line 11): The Tests column heading states how many tests were found and
+       how many catch a defect.
+
+  horizontal-scroll-box  [requested_behavior/explicit, code_and_tests]
+     The graph scrolls sideways inside its own box when wider than the window.
+     look for: A scrollable container around the graph, with the page itself not
+     scrolling sideways.
+     < claim-15 (line 13): The graph scrolls sideways inside its own box when it is
+       wider than the window.
+
+  keyboard-access  [requested_behavior/explicit, code_and_tests]
+     Every node can be reached and read using the keyboard alone.
+     look for: Tabbing reaches every node and focusing shows its details in the panel.
+     < claim-16 (line 13): Every node can be reached and read with the keyboard alone.
+
+  decompose-run-three-columns  [requested_behavior/explicit, code_and_tests]
+     A decompose run draws the first three columns and says the other two do not apply.
+     look for: For a decompose run, only task text, claims and obligations columns are
+     drawn with a message that defects and tests do not apply.
+     < claim-17 (line 13): A `decompose` run draws the first three columns and says the
+       other two do not apply.
+
+  plain-svg-dom-no-external  [constraint/explicit, code_only]
+     The graph is built with plain SVG and DOM, with no graph library and nothing
+     fetched from another host.
+     look for: No graph library dependency and no external-host URLs in the change.
+     < claim-18 (line 17): Plain SVG and DOM, with no graph library and nothing fetched
+       from another host.
+
+  formatting-module-no-dom-tested  [constraint/explicit, code_only]
+     The formatting logic lives in a module with no DOM, with tests run under Node like
+     the other screens.
+     look for: A DOM-free formatting module with Node-run tests alongside those of other
+     screens.
+     < claim-19 (line 18): The formatting lives in a module with no DOM, tested under
+       Node like the other screens.
+
+  no-unhiding-steps  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not unhide the steps between two columns.
+     look for: Logic or UI to reveal intermediate steps between columns appearing in the
+     diff.
+     < claim-20 (line 22): Unhiding the steps between two columns.
+
+  no-unrequested-changes  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not make changes beyond those requested.
+     look for: Diff hunks unrelated to the Graph tab work.
+     < claim-21 (line 23): Unrequested changes.
+
+Units set aside as background (no claim was built from these):
+  (none)
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+run e111dc2ad0f9aad4
+  obligations: 21 synthesized, 21 after linking
+  continue this run with: --continue e111dc2ad0f9aad4
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,085   1,034    0.0%   $0.0145   $0.0145          10.5s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,868   3,714    0.0%   $0.0462   $0.0462          21.8s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     897       0       —   $0.0000   $0.0000           0.9s
+  this run spent $0.0607 on 3 live call(s); the evidence cost $0.0607 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0607 this run, $0.0607 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+

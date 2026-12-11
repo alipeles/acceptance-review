@@ -1,5 +1,5 @@
-// The tabs under a run's header, Pipeline and Report, and the tab a run opens
-// on (#462).
+// The tabs under a run's header, Pipeline, Graph (#487) and Report, and the
+// tab a run opens on (#462).
 //
 // The tab a person last chose is kept in this browser only, once for `check`
 // runs and once for `decompose` runs. Which tab a run opens on is decided by
@@ -50,5 +50,5 @@ export function tabBar(run, active) {
     label,
   );
   return h('nav', { class: 'run-tabs', 'aria-label': 'Run views' },
-    tab('pipeline', 'Pipeline'), tab('report', 'Report'));
+    tab('pipeline', 'Pipeline'), tab('graph', 'Graph'), tab('report', 'Report'));
 }

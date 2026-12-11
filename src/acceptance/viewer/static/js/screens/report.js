@@ -10,6 +10,7 @@ import { getJSON } from '../api.js';
 import { h } from '../dom.js';
 import { tabBar, tabFor } from '../tabs.js';
 import { screen as formatRun } from './run-format.js';
+import { renderGraph } from './graph.js';
 import { head, renderRun } from './run.js';
 import { TIER_ORDER, screen as format } from './report-format.js';
 import { rawToggle, rich } from './stage.js';
@@ -295,6 +296,8 @@ export async function renderReport(screen, params) {
 // unless Pipeline was last chosen for check runs; see tabs.js.
 export async function renderRunHome(screen, params) {
   const run = await getJSON(`/api/runs/${encodeURIComponent(params.id)}`);
-  if (tabFor(run.summary.run) === 'report') return renderReport(screen, params);
+  const tab = tabFor(run.summary.run);
+  if (tab === 'report') return renderReport(screen, params);
+  if (tab === 'graph') return renderGraph(screen, params);
   return renderRun(screen, params);
 }

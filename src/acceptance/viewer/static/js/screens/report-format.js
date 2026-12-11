@@ -18,7 +18,7 @@ import { stagePath } from './stage-format.js';
 
 // --- the tab a run opens on ---------------------------------------------------
 
-export const TABS = Object.freeze(['pipeline', 'report']);
+export const TABS = Object.freeze(['pipeline', 'graph', 'report']);
 
 // `{run, stored}`: the run's record and the tab last chosen for runs of its
 // command in this browser (or null). A run that did not complete opens on
