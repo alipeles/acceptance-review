@@ -1,0 +1,114 @@
+/* The Graph tab (#487). Plain CSS, no build step.
+ *
+ * Every tone has a colour AND a second cue that survives greyscale, and every
+ * node also says its status in words (graph-format.js):
+ *   supported   white, 1px solid border
+ *   weak        amber, hatched fill, 2px solid border
+ *   missing     red, flat fill, 3px solid border
+ *   undecided   white, 2px dashed border; never amber or red
+ * Lines follow the same code: plain thin grey, weak solid amber, missing thick
+ * red, undecided dashed. */
+
+.graph-screen { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-bottom: 196px; }
+
+.graph-legend { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--ink-2); }
+.graph-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.graph-swatch { width: 18px; height: 13px; border-radius: 3px; display: inline-block; }
+
+.graph-box {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 18px 20px 22px;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+/* Tall enough for #488's buttons between the column headings. */
+.graph-heads { position: relative; height: 62px; }
+.graph-head { position: absolute; top: 0; }
+.graph-head-title { font-size: 13px; font-weight: 600; }
+.graph-head-sub { font-size: 11px; color: var(--ink-3); }
+.graph-head.is-na .graph-head-title { color: var(--ink-3); }
+
+.graph-canvas { position: relative; }
+.graph-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+
+.graph-edge { fill: none; stroke: #9AA1AE; stroke-width: 1.25; }
+.graph-edge.tone-weak { stroke: #B7791F; stroke-width: 2.25; }
+.graph-edge.tone-missing { stroke: #C0392B; stroke-width: 3; }
+.graph-edge.tone-undecided { stroke: #545B69; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.graph-edge.is-dim { opacity: 0.15; }
+
+.graph-node {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 4px 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.graph-node-label, .graph-node-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.graph-node-label { font-size: 12px; font-weight: 500; line-height: 16px; }
+.graph-node-sub { font-size: 11px; line-height: 14px; color: var(--ink-3); }
+
+.graph-node.tone-plain, .graph-swatch.tone-plain { background: var(--paper); border: 1px solid var(--line); }
+.graph-node.tone-weak, .graph-swatch.tone-weak {
+  background: repeating-linear-gradient(135deg, #FFF4DC 0 6px, #F3CF7E 6px 8px);
+  border: 2px solid #B7791F;
+  color: #4A2E00;
+}
+.graph-node.tone-weak .graph-node-sub { color: #5E3B00; }
+.graph-node.tone-missing, .graph-swatch.tone-missing { background: #FDE8E6; border: 3px solid #C0392B; color: #6E1810; }
+.graph-node.tone-missing .graph-node-sub { color: #7A1C12; }
+.graph-node.tone-undecided, .graph-swatch.tone-undecided { background: var(--paper); border: 2px dashed #545B69; }
+.graph-node.tone-undecided .graph-node-sub { color: var(--ink-2); }
+
+.graph-node:hover { box-shadow: 0 0 0 2px var(--accent); }
+.graph-node.is-pinned { box-shadow: 0 0 0 3px var(--accent); }
+.graph-node.is-dim { opacity: 0.3; }
+
+/* Fixed to the bottom of the window, so a tall graph never pushes it off
+ * screen. `.graph-screen` keeps room for it at the foot of the page. */
+.graph-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  height: 180px;
+  overflow-y: auto;
+  background: var(--paper);
+  border-top: 2px solid var(--ink);
+  box-shadow: 0 -4px 12px rgba(21, 24, 30, 0.08);
+  padding: 12px 28px;
+  font-size: 13px;
+}
+.graph-panel-grid { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+.graph-panel-main { flex: 2 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.graph-panel-side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.graph-panel-kind { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
+.graph-panel-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.graph-panel-body { color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-line; }
+.graph-panel-tests { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.graph-panel-meta { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 3px 10px; margin: 0; font-size: 12px; }
+.graph-panel-meta dt { color: var(--ink-3); }
+.graph-panel-meta dd { margin: 0; overflow-wrap: anywhere; }
+.graph-panel-link { font-weight: 500; }
+.graph-panel-state { font-size: 12px; margin-top: 6px; }
+
+@media (max-width: 720px) {
+  .graph-panel { padding: 10px 14px; }
+}

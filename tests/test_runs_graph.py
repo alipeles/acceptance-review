@@ -30,8 +30,10 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.call_subjects import SubjectKind, subjects_of
+from acceptance.defects.pair_mapping import JEV_STAGE
 from acceptance.report import render_report
-from acceptance.runs import Runs, read_review
+from acceptance.runs import Runs, read_calls, read_review
 from acceptance.runs_graph import (
     DefectStatus,
     GraphNodeKind,
@@ -52,6 +54,7 @@ from tests.viewer_runs import (
     FIXTURE_CHECK,
     GRAPH_NO_DEFECT_RUN,
     GRAPH_NO_PAIRS_RUN,
+    GRAPH_ONE_SURVIVOR_RUN,
     GRAPH_RUN,
     JUDGED_TEST,
     NEITHER,
@@ -61,7 +64,14 @@ from tests.viewer_runs import (
     write_stage_states,
 )
 
-CHECKS = [FIXTURE_CHECK, OBLIGATION_RUN, GRAPH_RUN, GRAPH_NO_DEFECT_RUN, GRAPH_NO_PAIRS_RUN]
+CHECKS = [
+    FIXTURE_CHECK,
+    OBLIGATION_RUN,
+    GRAPH_RUN,
+    GRAPH_NO_DEFECT_RUN,
+    GRAPH_NO_PAIRS_RUN,
+    GRAPH_ONE_SURVIVOR_RUN,
+]
 DECOMPOSES = [D466_RUN]
 
 
@@ -264,6 +274,44 @@ def test_a_set_aside_test_that_catches_a_defect_is_joined_and_keeps_its_reason(r
     test = _nodes(graph, GraphNodeKind.TEST)[ASIDE_CATCHING_TEST]
     assert test.set_aside_reason == ASIDE_REASON
     assert all(ASIDE_CATCHING_TEST not in _group(graph, kind) for kind in TestGroupKind)
+
+
+@pytest.mark.parametrize("run_id", [FIXTURE_CHECK, GRAPH_RUN])
+def test_defects_and_tests_carry_the_calls_that_judged_their_pairs(repo, runs, run_id):
+    """`GraphNode.calls` (#487, for the Graph tab's click-through): each number
+    is a pair-judging call naming the node and the other side of a pair it is
+    in; the pair-ranking embedding, which names everything, is never one."""
+    calls = read_calls(_root(repo) / run_id)
+    graph = runs.graph(run_id)
+    nodes = {n.id: n for n in graph.nodes}
+    catches: dict[str, set[str]] = {}
+    for e in graph.edges:
+        if e.field == "PairVerdict.kills":
+            catches.setdefault(e.target, set()).add(nodes[e.source].ref)
+            catches.setdefault(e.source, set()).add(nodes[e.target].ref)
+    found = 0
+    for node in graph.nodes:
+        if node.kind not in (GraphNodeKind.DEFECT, GraphNodeKind.TEST):
+            assert node.calls == []
+            continue
+        mine, other = (
+            (SubjectKind.DEFECT, SubjectKind.TEST)
+            if node.kind is GraphNodeKind.DEFECT
+            else (SubjectKind.TEST, SubjectKind.DEFECT)
+        )
+        for number in node.calls:
+            call = calls[number - 1]
+            assert call["stage"] == JEV_STAGE or (
+                call["stage"] == "defect-to-test pair mapping" and "controls" in call
+            )
+            subjects = subjects_of(call)
+            assert node.ref in subjects.ids(mine)
+            if node.id in catches:
+                assert catches[node.id] & set(subjects.ids(other))
+            found += 1
+    assert found
+    test = _nodes(runs.graph(FIXTURE_CHECK), GraphNodeKind.TEST)
+    assert test["test_loan.py::test_returns_a_payment_for_each_month"].calls
 
 
 def test_the_other_two_groups_hold_judged_and_never_judged_tests(runs):

@@ -2398,13 +2398,44 @@ def _graph_no_pairs_run(root: Path) -> None:
         (directory / output_file(stage)).unlink()
 
 
+# `GRAPH_ONE_SURVIVOR_RUN` (#487) is the fixture check with exactly one
+# obligation short: the pair judgement credits the one test with catching
+# `one-per-month/wrong-amount`, and the review rates `one-per-month` strongly
+# supported, so `equal-payments` is the only obligation with weak evidence and
+# `equal-payments/wrong-amount` the only defect that survives.
+
+GRAPH_ONE_SURVIVOR_RUN = "487a9a9b1e0c0004"
+SURVIVOR = "equal-payments/wrong-amount"
+
+
+def _graph_one_survivor_run(root: Path) -> None:
+    directory = _copy_fixture(root, FIXTURE_RUNS / FIXTURE_CHECK, GRAPH_ONE_SURVIVOR_RUN)
+    pairs = _load(directory, "defect-to-test pair mapping")
+    verdicts = [
+        v.model_copy(update={"kills": True}) if v.defect_id == "one-per-month/wrong-amount" else v
+        for v in pairs.verdicts
+    ]
+    _write_output(
+        directory, "defect-to-test pair mapping", pairs.model_copy(update={"verdicts": verdicts})
+    )
+    review = _review_of(directory)
+    rated = [
+        o.model_copy(update={"evidence_class": "strongly_supported", "covered_defects": 2})
+        if o.id == "one-per-month"
+        else o
+        for o in review.obligation_map
+    ]
+    _write_review(directory, review.model_copy(update={"obligation_map": rated}))
+
+
 def write_graph_states(root: Path) -> Path:
-    """The Obligation screen's runs and the Graph tab's three runs under
+    """The Obligation screen's runs and the Graph tab's four runs under
     `root`. Returns `root`."""
     write_obligation_states(root)
     _graph_run(root)
     _graph_no_defect_run(root)
     _graph_no_pairs_run(root)
+    _graph_one_survivor_run(root)
     return root
 
 

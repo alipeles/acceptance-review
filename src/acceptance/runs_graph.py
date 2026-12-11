@@ -24,10 +24,12 @@ from __future__ import annotations
 
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from acceptance.call_subjects import SubjectKind, subjects_of
+from acceptance.defects.pair_mapping import JEV_STAGE as JEV_CALLS
 from acceptance.evidence.discovery import TestDiscoveryResult
 from acceptance.requirement.ledger import obligation_fingerprint
 from acceptance.review_state import (
@@ -47,6 +49,7 @@ from acceptance.runs import (
     _all_obligations,
     _questions_about,
     defect_state,
+    read_calls,
     read_stage_output,
     run_status,
 )
@@ -120,6 +123,13 @@ class GraphNode(BaseModel):
     open_questions: list[str] = Field(default_factory=list)
     # A test joined to a defect it catches that the execution tier also set aside.
     set_aside_reason: str | None = None
+    # A defect or test: the model calls that judged a pair it is in, by their
+    # number in `calls.jsonl` (from 1, as the Call screen numbers them), fewest
+    # pairs per call first. A test's are the pairs with a defect it catches; a
+    # caught defect's the pairs with a test that catches it; any other defect's
+    # every pair it was judged in. Empty when no judging call names the pair,
+    # as for a catch the sandboxed test runs made, which is no model call.
+    calls: list[int] = Field(default_factory=list)
 
 
 class GraphEdge(BaseModel):
@@ -566,6 +576,61 @@ def _claim_node(claim: Claim) -> GraphNode:
     )
 
 
+def _judging_calls(calls: list[dict[str, Any]]) -> list[tuple[int, set[str], set[str], int]]:
+    """Each call that judged defect-test pairs: its number, the defects and
+    tests it names, and how many items it names.
+
+    The pair-mapping label also covers the embedding call that ranks pairs and
+    names every defect and test, so only a completion under it (a call with
+    `controls`) counts, beside every Jev pair judgement.
+    """
+    found = []
+    for index, call in enumerate(calls):
+        stage = call.get("stage")
+        if not (stage == JEV_CALLS or (stage == PAIR_STAGE and "controls" in call)):
+            continue
+        subjects = subjects_of(call)
+        if subjects is None:
+            continue
+        defects = set(subjects.ids(SubjectKind.DEFECT))
+        tests = set(subjects.ids(SubjectKind.TEST))
+        if defects and tests:
+            found.append((index + 1, defects, tests, len(subjects.items)))
+    return found
+
+
+def _attach_judging_calls(
+    nodes: dict[str, GraphNode],
+    edges: dict[tuple[str, str], GraphEdge],
+    calls: list[dict[str, Any]],
+) -> None:
+    """Set `GraphNode.calls` on every defect and test node."""
+    judging = _judging_calls(calls)
+    catches: dict[str, set[str]] = {}
+    caught_by: dict[str, set[str]] = {}
+    for edge in edges.values():
+        if edge.field != "PairVerdict.kills":
+            continue
+        defect, test = nodes[edge.source].ref, nodes[edge.target].ref
+        catches.setdefault(test, set()).add(defect)
+        caught_by.setdefault(defect, set()).add(test)
+
+    def numbers(match: Any) -> list[int]:
+        chosen = [(size, number) for number, ds, ts, size in judging if match(ds, ts)]
+        return [number for _size, number in sorted(chosen)]
+
+    for node in nodes.values():
+        if node.kind is GraphNodeKind.TEST:
+            mine = catches.get(node.ref, set())
+            node.calls = numbers(lambda ds, ts, n=node, m=mine: n.ref in ts and bool(ds & m))
+        elif node.kind is GraphNodeKind.DEFECT:
+            killers = caught_by.get(node.ref)
+            if killers:
+                node.calls = numbers(lambda ds, ts, n=node, k=killers: n.ref in ds and bool(ts & k))
+            else:
+                node.calls = numbers(lambda ds, ts, n=node: n.ref in ds)
+
+
 def build(directory: Path, record: RunRecord) -> RunGraph:
     """The graph of the run in `directory`, read from its saved outputs alone."""
     check = record.command == "check"
@@ -723,6 +788,8 @@ def build(directory: Path, record: RunRecord) -> RunGraph:
                 set_aside_reason=aside.reason if aside is not None else None,
             )
         add_edge(node_id(GraphNodeKind.DEFECT, verdict.defect_id), test, "PairVerdict.kills", stage)
+
+    _attach_judging_calls(nodes, edges, read_calls(directory))
 
     # Every test discovery found.
     discovery = read_stage_output(directory, DISCOVERY_STAGE)
