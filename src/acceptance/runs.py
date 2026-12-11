@@ -75,6 +75,7 @@ from acceptance.review_state import (
     Review,
     TestRecommendation,
     UnjudgedCause,
+    UnjudgedPair,
     UnobtainedRecommendation,
 )
 from acceptance.run_record import (
@@ -1631,6 +1632,16 @@ class Runs:
             )
         return prior
 
+    def graph(self, run_id: str) -> Any:
+        """One run's whole graph (#486): task text, claims, obligations,
+        defects and tests, the links between them, each step's own output
+        between task text and obligations, and every test discovery found.
+        Returns `runs_graph.RunGraph`."""
+        from acceptance import runs_graph
+
+        directory, record = self._open(run_id)
+        return runs_graph.build(directory, record)
+
     def report(self, run_id: str) -> ReportView:
         """The Report tab (#462): the run's stored review, read as
         `report.render_report` reads it; or, for a run that saved no review,
@@ -2258,20 +2269,33 @@ def _all_obligations(directory: Path) -> tuple[list[Obligation], str | None]:
     return [], None
 
 
+def _unanswered(trace: DefectTrace) -> list[UnjudgedPair]:
+    """The defect's unjudged pairs the rating counts as unknown."""
+    return [
+        u
+        for u in trace.unjudged
+        if u.cause not in (UnjudgedCause.PREFILTERED, UnjudgedCause.DEFECT_ALREADY_COVERED)
+    ]
+
+
+def defect_state(trace: DefectTrace) -> DefectState:
+    """What the run concluded about one defect, from its stored verdicts and
+    unjudged pairs, in `defects/support.py`'s terms (`DefectState`)."""
+    if any(v.kills for v in trace.verdicts):
+        return DefectState.KILLED
+    return DefectState.UNKNOWN if _unanswered(trace) else DefectState.SURVIVED
+
+
 def _conclusion(
     trace: DefectTrace, calls: list[CallRecord], positions: dict[str, int]
 ) -> DefectConclusion:
     """What the run concluded about one defect, from its stored verdicts."""
     kills = [v for v in trace.verdicts if v.kills]
-    unanswered = [
-        u
-        for u in trace.unjudged
-        if u.cause not in (UnjudgedCause.PREFILTERED, UnjudgedCause.DEFECT_ALREADY_COVERED)
-    ]
+    unanswered = _unanswered(trace)
+    state = defect_state(trace)
     if kills:
-        state, tier = DefectState.KILLED, max(v.tier for v in kills)
+        tier = max(v.tier for v in kills)
     else:
-        state = DefectState.UNKNOWN if unanswered else DefectState.SURVIVED
         tier = min((v.tier for v in trace.verdicts), default=None)
     by_stage = []
     for stage in ("execution tier", "defect-to-test pair mapping", "test recommendation"):
@@ -2387,6 +2411,7 @@ __all__ = [
     "UnreadableRun",
     "UsedBy",
     "calls_about",
+    "defect_state",
     "message_texts",
     "obligation_trace",
     "process_alive",

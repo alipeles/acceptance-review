@@ -6,6 +6,8 @@ itself: what the text shows is what `--json` would dump.
 
 from __future__ import annotations
 
+from typing import Any
+
 from acceptance import call_text, obligation_text, stage_text
 from acceptance.runs import (
     CallDetail,
@@ -192,3 +194,63 @@ def render_obligation(view: ObligationView) -> str:
 def render_obligations(listing: ObligationList) -> str:
     """The run's obligations, as the viewer's obligation list shows them."""
     return obligation_text.render_list(listing)
+
+
+_GROUP_TITLES = {
+    "judged_catches_none": "found and judged, but catch no defect",
+    "set_aside": "set aside",
+    "never_judged": "never judged against any defect",
+}
+
+
+def render_graph(graph: Any) -> str:
+    """One run's graph (`runs_graph.RunGraph`), column by column: each node's
+    label and status, what it links to, and the tests that catch no defect."""
+    columns = [
+        ("task_text", "Task text"),
+        ("claim", "Claims"),
+        ("obligation", "Obligations"),
+        ("defect", "Defects"),
+        ("test", "Tests"),
+    ]
+    targets: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        targets.setdefault(edge.source, []).append(edge.target.split(":", 1)[1])
+    lines = [
+        (
+            f"run {graph.run_id} ({graph.command}, {graph.status}): "
+            f"{len(graph.nodes)} nodes, {len(graph.edges)} links"
+        )
+    ]
+    for kind, title in columns:
+        nodes = [n for n in graph.nodes if n.kind.value == kind]
+        if graph.command != "check" and kind in ("defect", "test"):
+            lines += ["", f"{title}: does not apply to a {graph.command} run"]
+            continue
+        lines += ["", f"{title} ({len(nodes)})"]
+        if kind == "test" and graph.tests is not None:
+            lines[-1] = f"{title} ({graph.tests.found} found, {graph.tests.joined} catch a defect)"
+        for node in nodes:
+            status = f" [{node.status.value}]" if node.status is not None else ""
+            links = targets.get(node.id)
+            to = f" -> {', '.join(links)}" if links else ""
+            lines.append(f"  {node.label}{status}{to}")
+            if node.set_aside_reason:
+                lines.append(f"    also set aside: {node.set_aside_reason}")
+    if graph.tests is not None:
+        for group in graph.tests.groups:
+            if not group.tests:
+                continue
+            lines += ["", f"Tests {_GROUP_TITLES[group.kind.value]} ({len(group.tests)})"]
+            for test in group.tests:
+                why = test.reason or "; ".join(test.reasons)
+                lines.append(f"  {test.name}" + (f": {why}" if why else ""))
+    merges = graph.steps.claims_to_obligations
+    if merges is not None:
+        for linked in merges.linked:
+            if linked.merged:
+                lines += [
+                    "",
+                    f"Merged by linking into {linked.id}: {', '.join(linked.from_drafts)}",
+                ]
+    return "\n".join(lines)
