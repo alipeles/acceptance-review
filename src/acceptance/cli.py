@@ -1169,7 +1169,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="A status (completed, failed, interrupted, running) or a verdict.",
     )
     listing.add_argument(
-        "--task", default=None, help="Part of the task file's path, or its digest."
+        "--task",
+        default=None,
+        help="Part of the task file's path, its digest, or part of the run's label (any case).",
     )
     listing.add_argument("--json", action="store_true", help="Emit the run list as JSON.")
 
