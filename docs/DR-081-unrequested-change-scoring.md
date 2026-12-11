@@ -2,6 +2,8 @@
 
 *Resolves issue #81 ("Unrequested-change findings have no scoring metric (§11.1)"). Status: accepted. Track: benchmark + checker. Stage: 1, with two items explicitly deferred to Stage 2.*
 
+> **Partly superseded by [DR-485](DR-485-risky-is-a-label.md) (2026-12-10).** `risky` is no longer a disposition value: it is a separate yes/no label with its own rationale, judged for every unrequested change. And an unrequested change labelled risky blocks a positive verdict (it yields `needs_non_code_review`), so decision 5's "advisory" framing no longer holds for risky changes. The rest of this record stands.
+
 ---
 
 ## Context

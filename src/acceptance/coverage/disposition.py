@@ -1,17 +1,25 @@
-"""Separability classification for unrequested changes (M3.5.3, §9.2, DR-081).
+"""Disposition and risk for unrequested changes (M3.5.3, §9.2, DR-081, DR-485).
 
 Every unrequested change (detected by unrequested.py) gets a **disposition** —
-how a reviewer should treat it:
+whether it serves the mandate:
 
 - `in_service`  — needed to deliver an obligation (a refactor/helper the
   requested work depends on), even though nothing asked for it directly.
   Removing it would leave an obligation incomplete.
 - `separable`   — coherent, self-contained work, valuable but distinct; belongs
   in its own PR / backlog item. Removing it leaves every obligation complete.
-- `risky`       — edits existing public interface, dependencies, or adjacent
-  behavior in a way that could hide a regression. Scrutinize.
 
-The classifier is a **hybrid** (chosen deliberately, not for cheapness):
+And, judged SEPARATELY, a **risky** yes/no label with its own rationale: does
+the change edit existing public interface, dependencies, or adjacent behavior
+in a way that could hide a regression? Risk is a different axis from
+disposition (DR-485): an in-service change can be risky, and so can a
+separable one. So the risk question is its own model call, made for EVERY
+unrequested change — including the ones a fast path below settled as
+`in_service` without a model call. A fast path proves a change is needed; it
+proves nothing about whether the change is safe. (A test edited to expect a new
+value is exactly the case: in service of the source change, and risky.)
+
+The disposition classifier is a **hybrid** (chosen deliberately, not for cheapness):
 
 1. Deterministic fast-paths for the unambiguous cases, using judgments already
    produced upstream — no new model call:
@@ -74,7 +82,9 @@ governs how it is *treated*, not whether it was found.
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Literal, NamedTuple
+
+from pydantic import model_validator
 
 from acceptance.call_subjects import CallSubjects, WholeInput
 from acceptance.config import ScopeExpansionPolicy
@@ -84,9 +94,17 @@ from acceptance.coverage.unrequested import UnrequestedChange
 from acceptance.llm import ModelClient, StrictResponseModel
 from acceptance.model_base import PersistableModel
 from acceptance.request_blocks import Block, BlockKind, assemble
-from acceptance.review_state import ChangeSet, Obligation, UnrequestedChangeDisposition
+from acceptance.review_state import (
+    ChangeSet,
+    Obligation,
+    UnrequestedChangeDisposition,
+    upgrade_legacy_risky,
+)
 
 _STAGE = "disposition judgment"
+# The risk question's calls. Same stage, separate question: its own prompt and
+# response schema, so a disposition prompt edit never orphans risk recordings.
+RISK_CALLS = "risk judgment"
 
 _SPLIT_RECOMMENDATION = (
     "Consider splitting this into its own PR / backlog item — it is separable from the mandate."
@@ -95,26 +113,47 @@ _SCRUTINIZE_RECOMMENDATION = (
     "Scrutinize: this edits existing public/adjacent behavior and could hide a regression."
 )
 
-_RECOMMENDATION = {
-    UnrequestedChangeDisposition.SEPARABLE: _SPLIT_RECOMMENDATION,
-    UnrequestedChangeDisposition.RISKY: _SCRUTINIZE_RECOMMENDATION,
-    UnrequestedChangeDisposition.IN_SERVICE: None,
-}
+
+def _recommendation(disposition: UnrequestedChangeDisposition, risky: bool) -> str | None:
+    parts = []
+    if risky:
+        parts.append(_SCRUTINIZE_RECOMMENDATION)
+    if disposition is UnrequestedChangeDisposition.SEPARABLE:
+        parts.append(_SPLIT_RECOMMENDATION)
+    return " ".join(parts) or None
 
 
 class DispositionedChange(PersistableModel):
-    """An unrequested change with its disposition, why, and how it was decided."""
+    """An unrequested change with its disposition and its risk label, each with
+    its own rationale, and how the disposition was decided.
+
+    `risky` is None only on records written before DR-485, which never judged
+    risk apart from disposition (an old `risky` disposition is read as
+    separable + risky)."""
 
     change: UnrequestedChange
     disposition: UnrequestedChangeDisposition
     rationale: str
+    risky: bool | None = None
+    risk_rationale: str | None = None
     recommendation: str | None = None
     decided_by: Literal["structural", "model"] = "structural"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_legacy_risky_disposition(cls, data: object) -> object:
+        if isinstance(data, dict) and "risk_rationale" not in data:
+            data = upgrade_legacy_risky(data)
+            if isinstance(data, dict) and data.get("risky") and data.get("rationale"):
+                data["risk_rationale"] = data["rationale"]
+        return data
 
 
 _SYSTEM_PROMPT = """\
 You classify one UNREQUESTED code change — a change no listed obligation called
-for — into exactly one disposition.
+for — into exactly one disposition: whether it serves the mandate. Whether the
+change is risky is a separate question judged elsewhere; do not let it decide
+the disposition.
 
 Apply the removability litmus. Delete ONLY this change, keep the rest of the
 diff, and ask BOTH questions:
@@ -146,21 +185,50 @@ its own PR — a tiny opportunistic edit is still separable.
   enough to justify its own PR before calling it separable — size governs the
   RECOMMENDATION, not the classification. Supporting scaffolding for THIS diff
   is never separable; it is in_service.
-- risky: removable per (a) and (b), but it edits existing public interface,
-  dependencies, or adjacent behavior in a way that could hide a regression.
-  Scrutinize.
-
-Policy knob: under a STRICT scope-expansion policy, treat an edit to existing
-adjacent behavior as `risky`; under a LOOSE policy, treat it as merely
-`separable`. Load-bearing changes are `in_service` and public-interface or
-dependency edits are `risky` under BOTH policies.
 
 Return the `disposition` and a short `rationale`."""
+
+
+_RISK_PROMPT = """\
+You judge whether one UNREQUESTED code change — a change no listed obligation
+called for — is RISKY. This is a separate question from whether the change
+serves the mandate, which is judged elsewhere: a change some obligation needs
+can be risky, and a change nothing needs can be safe. Judge risk on its own.
+
+A change is risky when it alters something that existed before this diff in a
+way that could hide a regression:
+- it edits an existing public interface — a signature, a return shape, an
+  exported name — in a way existing callers could notice;
+- it changes dependencies — added, removed, or re-versioned;
+- it changes existing behavior adjacent to the requested work — a constant, a
+  rate, a default, a threshold, a branch, an error path — that existing callers
+  rely on;
+- it changes an existing test's expected value or assertion so that the test
+  passes against changed behavior, rather than adding a test for new behavior.
+
+Not risky: purely additive code that no existing caller reaches; comments and
+docstrings; new tests for new behavior; fixtures those tests need; an optional
+parameter whose default keeps every existing caller's behavior.
+
+Policy knob: under a STRICT scope-expansion policy, any edit to existing
+adjacent behavior is risky. Under a LOOSE policy, an edit to existing adjacent
+behavior is NOT risky on that account alone. Public-interface edits,
+dependency edits, and edits to an existing test's expected values are risky
+under BOTH policies.
+
+Return `risky` (true or false) and a short `risk_rationale`: when risky, name
+the concrete existing behavior that could regress; when not, say why nothing
+existing can."""
 
 
 class _DispositionJudgment(StrictResponseModel):
     disposition: UnrequestedChangeDisposition
     rationale: str
+
+
+class _RiskJudgment(StrictResponseModel):
+    risky: bool
+    risk_rationale: str
 
 
 def _region_key(ref: DiffRef) -> tuple[str, str]:
@@ -364,18 +432,23 @@ def _is_pure_addition(change: UnrequestedChange, change_set: ChangeSet) -> bool:
     return all(status_by_path.get(ref.file) == "added" for ref in change.diff_refs)
 
 
+class _Disposition(NamedTuple):
+    disposition: UnrequestedChangeDisposition
+    rationale: str
+    decided_by: Literal["structural", "model"]
+
+
 def _dispositioned(
-    change: UnrequestedChange,
-    disposition: UnrequestedChangeDisposition,
-    rationale: str,
-    decided_by: Literal["structural", "model"],
+    change: UnrequestedChange, disposition: _Disposition, risk: _RiskJudgment
 ) -> DispositionedChange:
     return DispositionedChange(
         change=change,
-        disposition=disposition,
-        rationale=rationale,
-        recommendation=_RECOMMENDATION[disposition],
-        decided_by=decided_by,
+        disposition=disposition.disposition,
+        rationale=disposition.rationale,
+        risky=risk.risky,
+        risk_rationale=risk.risk_rationale,
+        recommendation=_recommendation(disposition.disposition, risk.risky),
+        decided_by=disposition.decided_by,
     )
 
 
@@ -418,6 +491,15 @@ def _subject_block(change: UnrequestedChange, change_set: ChangeSet) -> Block:
     return Block(BlockKind.SUBJECT, "\n".join(lines))
 
 
+def _subjects(change: UnrequestedChange) -> CallSubjects:
+    # An unrequested change has no id; the hunks it covers name it. One with no
+    # hunk (detection drops those) was judged against the change.
+    return CallSubjects.of(
+        whole=None if change.diff_refs else WholeInput.CHANGE,
+        hunks=[f"{ref.file}#{ref.hunk_header}" for ref in change.diff_refs],
+    )
+
+
 def _judge_disposition(
     change: UnrequestedChange,
     obligations: list[Obligation],
@@ -425,7 +507,7 @@ def _judge_disposition(
     change_set: ChangeSet,
     policy: ScopeExpansionPolicy,
     client: ModelClient,
-) -> DispositionedChange:
+) -> _Disposition:
     messages = assemble(
         [
             _obligations_block(obligations, coverages, policy),
@@ -434,17 +516,82 @@ def _judge_disposition(
         ]
     )
     result = client.complete(
-        messages,
-        _DispositionJudgment,
-        stage=_STAGE,
-        # An unrequested change has no id; the hunks it covers name it. One
-        # with no hunk (detection drops those) was judged against the change.
-        subjects=CallSubjects.of(
-            whole=None if change.diff_refs else WholeInput.CHANGE,
-            hunks=[f"{ref.file}#{ref.hunk_header}" for ref in change.diff_refs],
-        ),
+        messages, _DispositionJudgment, stage=_STAGE, subjects=_subjects(change)
     )
-    return _dispositioned(change, result.disposition, result.rationale, decided_by="model")
+    return _Disposition(result.disposition, result.rationale, "model")
+
+
+def _judge_risk(
+    change: UnrequestedChange,
+    obligations: list[Obligation],
+    coverages: list[ImplementationCoverage],
+    change_set: ChangeSet,
+    policy: ScopeExpansionPolicy,
+    client: ModelClient,
+) -> _RiskJudgment:
+    """Whether this change could hide a regression — asked of EVERY unrequested
+    change, however its disposition was settled (DR-485).
+
+    The request carries no disposition: risk is judged on its own, so a change
+    to the disposition prompt or a different disposition never moves this
+    call's request key."""
+    messages = assemble(
+        [
+            _obligations_block(obligations, coverages, policy),
+            Block(BlockKind.INSTRUCTIONS, _RISK_PROMPT),
+            _subject_block(change, change_set),
+        ]
+    )
+    return client.complete(messages, _RiskJudgment, stage=RISK_CALLS, subjects=_subjects(change))
+
+
+def _structural_disposition(
+    change: UnrequestedChange,
+    addressed: set[tuple[str, str]],
+    addressed_files: set[str],
+    change_set: ChangeSet,
+) -> _Disposition | None:
+    """The deterministic fast paths. They settle the disposition only — never
+    the risk (DR-485)."""
+    if _is_load_bearing(change, addressed):
+        return _Disposition(
+            UnrequestedChangeDisposition.IN_SERVICE,
+            "The change's region is where an obligation is addressed; it is "
+            "load-bearing for that obligation.",
+            "structural",
+        )
+    if _is_documentation_of_in_service_change(change, addressed_files, change_set):
+        return _Disposition(
+            UnrequestedChangeDisposition.IN_SERVICE,
+            "A comment/docstring-only change describing an in-service change "
+            "in the same file; documentation of in-service work is itself "
+            "in-service, not distinct work.",
+            "structural",
+        )
+    if _is_load_bearing_via_cross_file_import(change, change_set):
+        return _Disposition(
+            UnrequestedChangeDisposition.IN_SERVICE,
+            "A symbol this change defines or renames is imported by another "
+            "file changed in the same diff; reverting it would break that "
+            "file's changes.",
+            "structural",
+        )
+    if _is_test_support_for_a_source_change(change, change_set):
+        return _Disposition(
+            UnrequestedChangeDisposition.IN_SERVICE,
+            "Test fixtures/helpers the existing tests need to keep passing "
+            "under this diff's source change; removing it would break the "
+            "suite, and it is not a distinct unit of work.",
+            "structural",
+        )
+    if _is_pure_addition(change, change_set):
+        return _Disposition(
+            UnrequestedChangeDisposition.SEPARABLE,
+            "A self-contained addition in newly added file(s) that no "
+            "obligation's coverage claims.",
+            "structural",
+        )
+    return None
 
 
 def classify_dispositions(
@@ -456,66 +603,15 @@ def classify_dispositions(
     client: ModelClient,
 ) -> list[DispositionedChange]:
     """Classify each unrequested change's disposition (hybrid: deterministic
-    fast-paths, model judgment for the ambiguous rest)."""
+    fast-paths, model judgment for the ambiguous rest), and judge its risk
+    separately with a model call for every change."""
     addressed = _addressed_regions(coverages)
     addressed_files = _addressed_files(coverages)
     results: list[DispositionedChange] = []
     for change in changes:
-        if _is_load_bearing(change, addressed):
-            results.append(
-                _dispositioned(
-                    change,
-                    UnrequestedChangeDisposition.IN_SERVICE,
-                    "The change's region is where an obligation is addressed; it is "
-                    "load-bearing for that obligation.",
-                    decided_by="structural",
-                )
-            )
-        elif _is_documentation_of_in_service_change(change, addressed_files, change_set):
-            results.append(
-                _dispositioned(
-                    change,
-                    UnrequestedChangeDisposition.IN_SERVICE,
-                    "A comment/docstring-only change describing an in-service change "
-                    "in the same file; documentation of in-service work is itself "
-                    "in-service, not distinct work.",
-                    decided_by="structural",
-                )
-            )
-        elif _is_load_bearing_via_cross_file_import(change, change_set):
-            results.append(
-                _dispositioned(
-                    change,
-                    UnrequestedChangeDisposition.IN_SERVICE,
-                    "A symbol this change defines or renames is imported by another "
-                    "file changed in the same diff; reverting it would break that "
-                    "file's changes.",
-                    decided_by="structural",
-                )
-            )
-        elif _is_test_support_for_a_source_change(change, change_set):
-            results.append(
-                _dispositioned(
-                    change,
-                    UnrequestedChangeDisposition.IN_SERVICE,
-                    "Test fixtures/helpers the existing tests need to keep passing "
-                    "under this diff's source change; removing it would break the "
-                    "suite, and it is not a distinct unit of work.",
-                    decided_by="structural",
-                )
-            )
-        elif _is_pure_addition(change, change_set):
-            results.append(
-                _dispositioned(
-                    change,
-                    UnrequestedChangeDisposition.SEPARABLE,
-                    "A self-contained addition in newly added file(s) that no "
-                    "obligation's coverage claims.",
-                    decided_by="structural",
-                )
-            )
-        else:
-            results.append(
-                _judge_disposition(change, obligations, coverages, change_set, policy, client)
-            )
+        disposition = _structural_disposition(
+            change, addressed, addressed_files, change_set
+        ) or _judge_disposition(change, obligations, coverages, change_set, policy, client)
+        risk = _judge_risk(change, obligations, coverages, change_set, policy, client)
+        results.append(_dispositioned(change, disposition, risk))
     return results

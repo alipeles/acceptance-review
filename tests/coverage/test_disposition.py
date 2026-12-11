@@ -50,15 +50,31 @@ def _change(file: str, header: str = "@@ -1 +1 @@", kind=UnrequestedChangeKind.A
     )
 
 
-def _exploding_client() -> ModelClient:
-    """A client whose completion_fn must never be called — proves a
-    deterministic fast-path issued no model call."""
+def _exploding_client(risky: bool = False, asked: list | None = None) -> ModelClient:
+    """A client that answers ONLY the risk question and raises on a disposition
+    call — proves a deterministic fast-path issued no disposition call, while
+    the risk call every change gets (DR-485) still goes through. `asked`
+    collects the schema name of every call made."""
 
-    def boom(**kwargs):
-        raise AssertionError("a model call was issued on a deterministic fast-path")
+    def complete(**kwargs):
+        schema = kwargs["response_format"]["json_schema"]["name"]
+        if asked is not None:
+            asked.append(schema)
+        if schema != "_RiskJudgment":
+            raise AssertionError("a disposition call was issued on a deterministic fast-path")
+        content = json.dumps(
+            {"risky": risky, "risk_rationale": "risky" if risky else "nothing existing changes"}
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+        )
 
     return ModelClient(
-        model="x", mode=Mode.RECORD, store=TranscriptStore(tempfile.mkdtemp()), completion_fn=boom
+        model="x",
+        mode=Mode.RECORD,
+        store=TranscriptStore(tempfile.mkdtemp()),
+        completion_fn=complete,
     )
 
 
@@ -391,9 +407,10 @@ def test_partially_addressed_overlap_does_not_shortcut_to_in_service():
     client = client_dispatching(
         {
             "_DispositionJudgment": {
-                "disposition": "risky",
-                "rationale": "edits existing public signature",
-            }
+                "disposition": "separable",
+                "rationale": "removable; nothing requested needs it",
+            },
+            "_RiskJudgment": {"risky": True, "risk_rationale": "edits existing public signature"},
         }
     )
 
@@ -406,7 +423,8 @@ def test_partially_addressed_overlap_does_not_shortcut_to_in_service():
         client,
     )
 
-    assert result[0].disposition is UnrequestedChangeDisposition.RISKY
+    assert result[0].disposition is UnrequestedChangeDisposition.SEPARABLE
+    assert result[0].risky is True
     assert result[0].decided_by == "model"
     assert "Scrutinize" in result[0].recommendation
 
@@ -460,8 +478,12 @@ def test_policy_is_surfaced_to_the_model_judgment():
         # a run, so it now sits in the request's shared opening rather than in
         # the message carrying the one change being judged (#265). What this test
         # asserts is that the model is TOLD the policy, not where it is told.
-        seen["prompt"] = "\n".join(message["content"] for message in kwargs["messages"])
-        content = json.dumps({"disposition": "risky", "rationale": "adjacent edit"})
+        schema = kwargs["response_format"]["json_schema"]["name"]
+        seen[schema] = "\n".join(message["content"] for message in kwargs["messages"])
+        if schema == "_RiskJudgment":
+            content = json.dumps({"risky": True, "risk_rationale": "adjacent edit"})
+        else:
+            content = json.dumps({"disposition": "separable", "rationale": "adjacent edit"})
         return SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
             usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
@@ -478,7 +500,9 @@ def test_policy_is_surfaced_to_the_model_judgment():
         changes, [_obligation("ob-1")], [], change_set, ScopeExpansionPolicy.LOOSE, client
     )
 
-    assert "loose" in seen["prompt"]
+    # The policy now tunes the RISK judgment (DR-485): that is the call whose
+    # answer it changes, so that is the call that must be told it.
+    assert "loose" in seen["_RiskJudgment"]
 
 
 def test_dispositioned_change_round_trips():
@@ -744,8 +768,11 @@ def test_the_escalation_prompt_asks_both_limbs_of_the_litmus():
         # user message, so that every request of a run can open with the same
         # bytes (see `request_blocks`). What this test is about is that the
         # escalation prompt asks both limbs, not which message carries them.
-        seen["request"] = "\n".join(message["content"] for message in kwargs["messages"])
-        content = json.dumps({"disposition": "separable", "rationale": "."})
+        if kwargs["response_format"]["json_schema"]["name"] == "_RiskJudgment":
+            content = json.dumps({"risky": False, "risk_rationale": "."})
+        else:
+            seen["request"] = "\n".join(message["content"] for message in kwargs["messages"])
+            content = json.dumps({"disposition": "separable", "rationale": "."})
         return SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
             usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
@@ -764,3 +791,142 @@ def test_the_escalation_prompt_asks_both_limbs_of_the_litmus():
 
     assert "Would every obligation still be satisfied" in seen["request"]  # limb (a)
     assert "Would the rest of the diff still WORK" in seen["request"]  # limb (b)
+
+
+# --- DR-485: risk is a separate label, judged for every change -----------------
+
+
+def _load_bearing_case():
+    change_set = ChangeSet(
+        base_revision="a",
+        head_revision="b",
+        files=[FileChange(path="pkg.py", status="modified", category="source", hunks=[_hunk()])],
+    )
+    coverages = [
+        ImplementationCoverage(
+            obligation_id="ob-1",
+            status=CoverageStatus.ADDRESSED,
+            rationale="here",
+            diff_refs=[DiffRef(file="pkg.py", hunk_header="@@ -1 +1 @@")],
+        )
+    ]
+    return [_change("pkg.py")], coverages, change_set
+
+
+def test_an_in_service_change_settled_without_a_model_call_can_still_be_risky():
+    """The fast path settles the disposition only. A change some obligation
+    needs can still edit existing behaviour in a way that hides a regression,
+    so its risk is asked of the model anyway."""
+    changes, coverages, change_set = _load_bearing_case()
+    asked: list = []
+
+    result = classify_dispositions(
+        changes,
+        [_obligation("ob-1")],
+        coverages,
+        change_set,
+        ScopeExpansionPolicy.STRICT,
+        _exploding_client(risky=True, asked=asked),
+    )[0]
+
+    assert result.disposition is UnrequestedChangeDisposition.IN_SERVICE
+    assert result.decided_by == "structural"
+    assert asked == ["_RiskJudgment"]  # no disposition call, one risk call
+    assert result.risky is True
+    assert result.risk_rationale == "risky"
+    assert "Scrutinize" in result.recommendation
+
+
+def test_a_separable_change_can_be_risky_and_carries_both_recommendations():
+    change_set = ChangeSet(
+        base_revision="a",
+        head_revision="b",
+        files=[FileChange(path="extra.py", status="added", category="source", hunks=[_hunk()])],
+    )
+
+    result = classify_dispositions(
+        [_change("extra.py")],
+        [_obligation("ob-1")],
+        [],
+        change_set,
+        ScopeExpansionPolicy.STRICT,
+        _exploding_client(risky=True),
+    )[0]
+
+    assert result.disposition is UnrequestedChangeDisposition.SEPARABLE
+    assert result.risky is True
+    assert "Scrutinize" in result.recommendation
+    assert "splitting" in result.recommendation
+
+
+def test_a_change_judged_not_risky_is_labelled_so_with_its_own_rationale():
+    changes, coverages, change_set = _load_bearing_case()
+
+    result = classify_dispositions(
+        changes,
+        [_obligation("ob-1")],
+        coverages,
+        change_set,
+        ScopeExpansionPolicy.STRICT,
+        _exploding_client(risky=False),
+    )[0]
+
+    assert result.risky is False
+    assert result.risk_rationale == "nothing existing changes"
+    assert result.rationale != result.risk_rationale
+    assert result.recommendation is None
+
+
+def test_disposition_and_risk_are_two_separate_requests():
+    """The two questions are judged apart: each call carries its own
+    instructions and neither is told the other's answer."""
+    change_set = ChangeSet(
+        base_revision="a",
+        head_revision="b",
+        files=[FileChange(path="mod.py", status="modified", category="source", hunks=[_hunk()])],
+    )
+    capture: list = []
+    client = client_dispatching(
+        {
+            "_DispositionJudgment": {"disposition": "in_service", "rationale": "needed"},
+            "_RiskJudgment": {"risky": True, "risk_rationale": "changes a rate"},
+        },
+        capture=capture,
+    )
+
+    result = classify_dispositions(
+        [_change("mod.py")],
+        [_obligation("ob-1")],
+        [],
+        change_set,
+        ScopeExpansionPolicy.STRICT,
+        client,
+    )[0]
+
+    by_schema = {call["schema"]: call["prompt"] for call in capture}
+    assert set(by_schema) == {"_DispositionJudgment", "_RiskJudgment"}
+    assert "is RISKY" in by_schema["_RiskJudgment"]
+    assert "removability litmus" not in by_schema["_RiskJudgment"]
+    assert "removability litmus" in by_schema["_DispositionJudgment"]
+    assert "in_service" not in by_schema["_RiskJudgment"].split("## Unrequested change")[1]
+    assert (result.disposition, result.risky) == (UnrequestedChangeDisposition.IN_SERVICE, True)
+    assert (result.rationale, result.risk_rationale) == ("needed", "changes a rate")
+
+
+def test_a_stored_risky_disposition_reads_as_separable_and_risky():
+    """Run records written before DR-485 stored `risky` as a disposition. The old
+    prompt defined it as removable, which is `separable`, so that is how it is
+    read, with the stored rationale as the risk rationale."""
+    stored = {
+        "change": _change("cart.py").to_dict(),
+        "disposition": "risky",
+        "rationale": "edits existing public signature",
+        "recommendation": None,
+        "decided_by": "model",
+    }
+
+    result = DispositionedChange.from_dict(stored)
+
+    assert result.disposition is UnrequestedChangeDisposition.SEPARABLE
+    assert result.risky is True
+    assert result.risk_rationale == "edits existing public signature"

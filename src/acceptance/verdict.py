@@ -25,6 +25,14 @@ scored on its own axis) and a `declaration_mismatch` (a bogus claim about
 undone work) are flagged but do not block acceptance of the delivered change
 (DR-081, issue #31) — so a change whose obligations are all strongly supported
 is `no_material_gaps` even alongside an advisory declaration overclaim.
+
+One exception (DR-485): an unrequested change labelled **risky** blocks a
+positive verdict. It turns what would have been `no_material_gaps` into
+`needs_non_code_review`, because whether a risky change was wanted is a
+question of intent that neither the code nor the tests can settle — a test can
+be edited to expect the new behaviour — so a human has to look. A verdict that
+is already negative is left as it is; the risky change is still listed among
+the findings.
 """
 
 from __future__ import annotations
@@ -32,6 +40,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from acceptance.review_state import (
+    UNREQUESTED_CHANGE,
     ClaimSet,
     CompletionResult,
     CompletionVerdict,
@@ -162,10 +171,12 @@ def derive_verdict(
         # strongly_supported -> no gap
 
     unresolved = [q.id for q in open_questions if not q.resolved]
+    risky = _risky_changes(findings)
 
     # Precedence: an unresolved material ambiguity undermines every other
     # judgment, so it comes first; a definite gap (code or evidence) outranks
-    # mere uncertainty (indeterminate); advisory findings never appear here.
+    # mere uncertainty (indeterminate); advisory findings never appear here,
+    # except a risky unrequested change, which only blocks the positive verdict.
     if unresolved:
         return _bounded(
             CompletionResult(
@@ -196,6 +207,7 @@ def derive_verdict(
                 rationale=(
                     f"{len(non_code)} obligation(s) require evidence the code and tests "
                     "cannot provide (docs, runtime, or deploy behavior)."
+                    + (f" {_risky_rationale(risky)}" if risky else "")
                 ),
                 limitations=[_STATIC_CAVEAT],
                 escalation_candidates=indeterminate,
@@ -212,6 +224,17 @@ def derive_verdict(
                 ),
                 limitations=[_STATIC_CAVEAT],
                 escalation_candidates=indeterminate,
+            ),
+            coverage,
+        )
+    if risky:
+        # DR-485: every obligation is met, but a risky unrequested change still
+        # needs a human to decide whether it was wanted.
+        return _bounded(
+            CompletionResult(
+                verdict=CompletionVerdict.NEEDS_NON_CODE_REVIEW,
+                rationale=_risky_rationale(risky),
+                limitations=[_STATIC_CAVEAT],
             ),
             coverage,
         )
@@ -308,3 +331,20 @@ def _incomplete_rationale(material_gaps: list[str], weak_evidence: list[str]) ->
             f"({', '.join(weak_evidence)})"
         )
     return "; ".join(parts) + "."
+
+
+def _risky_changes(findings: list[Finding]) -> list[str]:
+    """The location of each unrequested change labelled risky (DR-485)."""
+    return [
+        ", ".join(link.ref for link in finding.links)
+        for finding in findings
+        if finding.type == UNREQUESTED_CHANGE and finding.risky
+    ]
+
+
+def _risky_rationale(risky: list[str]) -> str:
+    return (
+        f"{len(risky)} unrequested change(s) labelled risky ({'; '.join(risky)}); "
+        "whether they were wanted cannot be settled by the code or the tests, so a "
+        "human must review them."
+    )

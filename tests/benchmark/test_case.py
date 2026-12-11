@@ -195,7 +195,7 @@ def test_duplicate_unrequested_change_ids_fail_validation():
                     id="u1", description="a", file="cart.py", disposition="separable"
                 ),
                 GroundTruthUnrequestedChange(
-                    id="u1", description="b", file="pricing.py", disposition="risky"
+                    id="u1", description="b", file="pricing.py", disposition="separable"
                 ),
             ],
         )
@@ -207,7 +207,7 @@ def test_empty_unrequested_change_file_fails_validation():
             obligations=[_obligation()],
             unrequested_changes=[
                 GroundTruthUnrequestedChange(
-                    id="u1", description="a", file="  ", disposition="risky"
+                    id="u1", description="a", file="  ", disposition="separable"
                 )
             ],
         )

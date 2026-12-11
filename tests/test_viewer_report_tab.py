@@ -352,6 +352,42 @@ def test_every_finding_is_shown_most_important_first_and_unprinted_ones_are_mark
     assert change["printed"] is True and change["description"] in printed
 
 
+def test_the_risky_label_is_shown_next_to_the_disposition(repo):
+    """DR-485: risk is a label beside the disposition, with its own rationale,
+    and the Report tab shows it there. A change not labelled risky shows no
+    label."""
+    review = Review.from_dict(_stored(repo, REPORT_RUN))
+
+    def change(description: str, risky: bool) -> Finding:
+        return Finding(
+            type="unrequested_change",
+            severity="high" if risky else "low",
+            description=description,
+            evidence_tier=EvidenceTier.STATIC,
+            produced_by=Component.STATIC_ANALYZER,
+            links=[Link(kind="code", ref=f"tax.py#{description}")],
+            disposition="in_service",
+            risky=risky,
+            risk_rationale="raises an existing rate" if risky else "nothing existing changes",
+        )
+
+    findings = [change("rate raised", True), change("helper added", False)]
+    report = review_report(review.model_copy(update={"findings": findings}))
+    rows = _harness({"run_id": REPORT_RUN, "review": report.model_dump(mode="json")})
+    by_description = {r["description"]: r for r in rows["screen"]["findings"]["rows"]}
+
+    risky = by_description["rate raised"]
+    assert (risky["disposition"], risky["risky"]) == ("in_service", True)
+    assert risky["riskRationale"] == "raises an existing rate"
+    assert by_description["helper added"]["risky"] is False
+
+    # The DOM half renders that field as a tag beside the disposition tag.
+    source = (FORMAT_JS.parent / "report.js").read_text()
+    disposition_tag = source.index("f.disposition ? h('span', { class: 'tag' }")
+    risky_tag = source.index("f.risky ? h('span', { class: 'tag tag-risky'")
+    assert 0 < risky_tag - disposition_tag < 120
+
+
 # --- a decompose run ---------------------------------------------------------------
 
 

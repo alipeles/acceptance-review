@@ -470,13 +470,45 @@ _OBLIGATION_LESS_TYPES = frozenset(
 
 
 class UnrequestedChangeDisposition(str, Enum):
-    """How to treat a §9.2 unrequested change (DR-081 decision 4). Set only on
-    unrequested-change findings; `separable` and `risky` are not exclusive and
-    `separable` is orthogonal to value. The classifier is M3.5.3."""
+    """How to treat a §9.2 unrequested change (DR-081 decision 4): whether it
+    serves the mandate. Set only on unrequested-change findings; `separable` is
+    orthogonal to value. The classifier is M3.5.3.
+
+    Risk is NOT a value here (DR-485). Whether a change could hide a regression
+    is a different question from whether it serves the mandate, so it is a
+    separate yes/no label (`risky`, with its own rationale) carried beside the
+    disposition: an in-service change and a separable change can each be risky.
+    """
 
     IN_SERVICE = "in_service"  # a refactor/interface edit made to deliver an obligation
     SEPARABLE = "separable"  # coherent but distinct work — recommend its own PR/backlog item
-    RISKY = "risky"  # touches public surface/deps/adjacent behavior; scrutinize
+
+
+# The disposition value stored before DR-485. The old prompt defined it as
+# "removable per (a) and (b), but it edits existing public interface,
+# dependencies, or adjacent behavior" — removable is the definition of
+# `separable` — so stored data carrying it is read as separable AND risky.
+LEGACY_RISKY_DISPOSITION = "risky"
+LEGACY_RISK_RATIONALE = (
+    "Recorded before risk was judged separately from disposition; the change's "
+    "disposition was stored as 'risky'."
+)
+
+
+def upgrade_legacy_risky(data: object, rationale_key: str = "risk_rationale") -> object:
+    """Rewrite a pre-DR-485 `disposition: "risky"` into the two-field form.
+
+    Applied before validation wherever a disposition is persisted, so run
+    records and stored reviews written before DR-485 stay readable."""
+    if isinstance(data, dict) and data.get("disposition") == LEGACY_RISKY_DISPOSITION:
+        data = {
+            **data,
+            "disposition": UnrequestedChangeDisposition.SEPARABLE.value,
+            "risky": True,
+        }
+        if not data.get(rationale_key):
+            data[rationale_key] = LEGACY_RISK_RATIONALE
+    return data
 
 
 class Project(_Model):
@@ -1083,7 +1115,9 @@ class Finding(_Model):
     the only exception is a finding whose type is in `_OBLIGATION_LESS_TYPES`
     (an unrequested change, §9.2, which is obligation-less by construction).
     A `disposition` — how to treat an unrequested change — may be set only on
-    an unrequested-change finding (DR-081)."""
+    an unrequested-change finding (DR-081). So may the `risky` label, which is
+    judged separately from the disposition and always carries its own
+    `risk_rationale` when set (DR-485)."""
 
     type: str
     severity: str
@@ -1093,9 +1127,16 @@ class Finding(_Model):
     links: list[Link]
     related_obligation: str | None = None
     disposition: UnrequestedChangeDisposition | None = None
+    risky: bool | None = None
+    risk_rationale: str | None = None
     supporting_evidence: list[str] = Field(default_factory=list)
     uncertainty: str | None = None
     recommended_action: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_legacy_risky_disposition(cls, data: object) -> object:
+        return upgrade_legacy_risky(data)
 
     @field_validator("links")
     @classmethod
@@ -1130,6 +1171,19 @@ class Finding(_Model):
             raise ValueError(
                 f"disposition is only valid on an {UNREQUESTED_CHANGE!r} finding, not {self.type!r}"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _risk_label_only_for_unrequested_change(self) -> Finding:
+        if self.type != UNREQUESTED_CHANGE and (
+            self.risky is not None or self.risk_rationale is not None
+        ):
+            raise ValueError(
+                f"the risky label is only valid on an {UNREQUESTED_CHANGE!r} finding, "
+                f"not {self.type!r}"
+            )
+        if self.risky and not (self.risk_rationale or "").strip():
+            raise ValueError("a finding labelled risky must carry a risk_rationale")
         return self
 
 

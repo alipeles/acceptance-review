@@ -1,0 +1,132 @@
+run 2e97f05eea1f761e
+  obligations: 12 synthesized, 12 after linking
+  continue this run with: --continue 2e97f05eea1f761e
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,578     742    0.0%   $0.0106   $0.0106           8.6s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,044   2,147    0.0%   $0.0288   $0.0288          13.9s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     471       0       —   $0.0000   $0.0000           0.8s
+  this run spent $0.0394 on 3 live call(s); the evidence cost $0.0394 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0394 this run, $0.0394 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 12 from 12 claim(s); 2 unit(s) set aside as background
+
+  risk-separate-from-disposition  [requested_behavior/explicit, code_and_tests]
+     Each unrequested change carries a disposition limited to `in_service` or
+     `separable` and a separate yes/no risky label, so risk is not a disposition value.
+     look for: Change records show a disposition field with only in_service/separable
+     values and a distinct risky boolean field alongside it.
+     < claim-01 (line 3): Whether an unrequested change is risky becomes its own yes/no
+       judgement, recorded beside the change's disposition rather than as one of its
+       values.
+     < claim-02 (line 4): The disposition says only whether the change serves the
+       mandate: `in_service` or `separable`.
+     < claim-03 (line 6): Either kind of change can also be labelled risky, and a risky
+       label always comes with its own rationale, separate from the rationale for the
+       disposition.
+
+  risky-label-has-own-rationale  [requested_behavior/explicit, code_and_tests]
+     Whenever a change is labelled risky, a risk rationale is recorded that is distinct
+     from the disposition rationale.
+     look for: Every risky-labelled change has a non-empty risk rationale field separate
+     from the disposition rationale field.
+     < claim-03 (line 6): Either kind of change can also be labelled risky, and a risky
+       label always comes with its own rationale, separate from the rationale for the
+       disposition.
+
+  risk-judged-for-both-dispositions  [requested_behavior/explicit, code_and_tests]
+     Risk can be labelled on unrequested changes of either disposition, in_service or
+     separable.
+     look for: Output can show a risky label on an in_service change and on a separable
+     change.
+     < claim-01 (line 3): Whether an unrequested change is risky becomes its own yes/no
+       judgement, recorded beside the change's disposition rather than as one of its
+       values.
+     < claim-03 (line 6): Either kind of change can also be labelled risky, and a risky
+       label always comes with its own rationale, separate from the rationale for the
+       disposition.
+
+  separate-judgement-of-questions  [requested_behavior/explicit, code_and_tests]
+     The disposition step judges disposition and risk as two separate questions rather
+     than as one combined judgement.
+     look for: The disposition step yields independent disposition and risk outputs,
+     with separate judgement of each.
+     < claim-04 (line 10): The disposition step judges the two questions separately.
+
+  risk-judged-without-model-call  [requested_behavior/explicit, code_and_tests]
+     Changes whose disposition is determined without a model call still have a risk
+     judgement made and recorded.
+     look for: A change with a non-model-determined disposition still has a risk label
+     in the output.
+     < claim-05 (line 10): A change whose disposition is settled without a model call
+       still has its risk judged.
+
+  risky-never-no-material-gaps  [requested_behavior/explicit, code_and_tests]
+     A review in which any unrequested change is labelled risky does not report the
+     verdict `no_material_gaps`.
+     look for: Reviews containing a risky unrequested change yield a verdict other than
+     no_material_gaps.
+     < claim-06 (line 13): A review in which any unrequested change is labelled risky
+       never reports `no_material_gaps`.
+
+  no-new-verdict-value  [requested_behavior/explicit, code_and_tests]
+     A review with a risky change reports one of the already-existing verdict values,
+     and the set of verdict values is unchanged.
+     look for: Verdict enumeration is unchanged and risky reviews report a verdict from
+     it.
+     < claim-06 (line 13): A review in which any unrequested change is labelled risky
+       never reports `no_material_gaps`.
+     < claim-07 (line 14): It reports one of the verdicts that already exist; no new
+       verdict value is introduced.
+
+  no-risk-verdict-unchanged  [requested_behavior/explicit, code_and_tests]
+     Reviews with no risky change reach the same verdict they would have reached before
+     this change.
+     look for: Verdicts for reviews without risky changes match pre-change behaviour on
+     the same inputs.
+     < claim-08 (line 15): A review with no risky change reaches the same verdict it
+       would have reached before.
+
+  risky-label-in-reports  [requested_behavior/explicit, code_and_tests]
+     The text report and the run viewer's Report tab show the risky label next to the
+     disposition of each unrequested change.
+     look for: Rendered text report and Report tab list a risky label beside each
+     unrequested change's disposition.
+     < claim-09 (line 18): The text report and the run viewer's Report tab show the
+       risky label next to the disposition of each unrequested change.
+
+  decision-record  [requested_behavior/explicit, code_and_tests]
+     A decision record is added that explains the change and which verdict a risky
+     change produces and why, and replaces the earlier decision's statement that
+     unrequested changes never affect the verdict.
+     look for: A decision record document exists covering the verdict for risky changes
+     with reasoning, and the earlier never-affects-verdict decision is superseded.
+     < claim-10 (line 21): A decision record explains the change and which verdict a
+       risky change produces, and why, replacing the part of the earlier decision that
+       unrequested changes never affect the verdict.
+
+  no-risk-judgement-of-requested-changes  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not judge whether requested changes are risky.
+     look for: Risk-judging logic applied to requested changes appearing in the diff.
+     < claim-13 (line 33): Judging whether requested changes are risky.
+
+  no-dismiss-risky-label  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not add a way for the user to dismiss a risky label.
+     look for: Dismiss or override controls or options for risky labels appearing in the
+     diff.
+     < claim-14 (line 34): A way for the user to dismiss a risky label.
+
+Units set aside as background (no claim was built from these):
+  - unit-11 (line 27): Today each unrequested change gets exactly one disposition,
+    `in_service`, `separable` or `risky`, and unrequested changes are advisory: they
+    never move the verdict.
+    reason: Describes current behavior (three-valued disposition, advisory changes),
+    which is the state being changed rather than a requirement.
+  - unit-12 (line 29): A change that silently raised a tax rate and edited a test to
+    match was flagged risky and the review still came out `no_material_gaps`.
+    reason: Gives an example incident motivating the change, with no requirement itself.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+

@@ -43,6 +43,7 @@ from pydantic import BaseModel
 from acceptance.coverage.classify import _STAGE as COVERAGE_CALLS
 from acceptance.coverage.declaration_comparison import _STAGE as DECLARATION_CALLS
 from acceptance.coverage.disposition import _STAGE as DISPOSITION_CALLS
+from acceptance.coverage.disposition import RISK_CALLS
 from acceptance.coverage.open_questions import _STAGE as OPEN_QUESTION_CALLS
 from acceptance.coverage.recommendations import _STAGE as RECOMMENDATION_CALLS
 from acceptance.coverage.unrequested import _STAGE as UNREQUESTED_CALLS
@@ -261,7 +262,7 @@ STAGES: tuple[Stage, ...] = (
         StageKind.MODEL,
         given="unrequested changes",
         produces="dispositions",
-        calls=(DISPOSITION_CALLS,),
+        calls=(DISPOSITION_CALLS, RISK_CALLS),
         reads=(UNREQUESTED_CALLS, COVERAGE_CALLS, _DIFF),
         phase=COVERAGE_AND_SCOPE,
     ),
@@ -348,8 +349,8 @@ PURPOSES: dict[str, str] = {
     _EXTRACTION: "Reads each mapped test's inputs, assertions and mocks.",
     COVERAGE_CALLS: "Judges whether the change addresses each obligation.",
     UNREQUESTED_CALLS: "Finds parts of the change that no obligation asked for.",
-    DISPOSITION_CALLS: "Judges each unrequested change: what it is, and whether it needs "
-    "attention.",
+    DISPOSITION_CALLS: "Judges each unrequested change: whether the mandate needs it, and "
+    "separately whether it is risky.",
     RECOMMENDATION_CALLS: "Prescribes the test still needed for each defect no test was found "
     "to catch.",
     DECLARATION_CALLS: "Compares the builder's declaration with what the review found.",
@@ -378,6 +379,7 @@ QUESTIONS: dict[str, str] = {
     COVERAGE_CALLS: "Does the change address {about}?",
     UNREQUESTED_CALLS: "Which parts of the change did none of {about} ask for?",
     DISPOSITION_CALLS: "What is the unrequested change in {about}, and does it need attention?",
+    RISK_CALLS: "Could the unrequested change in {about} hide a regression?",
     RECOMMENDATION_CALLS: "What test would catch {about}?",
     DECLARATION_CALLS: "Does the builder's declaration match what the review found, for {about}?",
 }

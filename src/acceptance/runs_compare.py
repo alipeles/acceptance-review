@@ -791,6 +791,7 @@ def _unrequested(run: _Run) -> str | None:
     found = [
         f"{', '.join(link.ref for link in f.links) or f.description}: "
         f"{_value(f.disposition) or 'no disposition'}"
+        f"{', risky' if f.risky else ''}"
         for f in run.verdict.findings
         if _value(f.type) == "unrequested_change"
     ]

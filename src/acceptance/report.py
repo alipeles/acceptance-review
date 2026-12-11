@@ -116,7 +116,10 @@ def render_report(review: Review) -> str:
     if unrequested:
         for index, finding in enumerate(unrequested, start=1):
             disposition = finding.disposition.value if finding.disposition else "unclassified"
-            lines.append(f"  {index}. [{disposition}] {finding.description}")
+            label = f"{disposition}, risky" if finding.risky else disposition
+            lines.append(f"  {index}. [{label}] {finding.description}")
+            if finding.risky:
+                lines.append(f"       risky: {finding.risk_rationale}")
             for link in finding.links:
                 lines.append(f"       {link.ref}")
     else:

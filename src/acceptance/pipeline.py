@@ -127,13 +127,14 @@ _SEVERITY_BY_STATUS = {
     CoverageStatus.REQUIRES_NON_CODE_EVIDENCE: "low",
 }
 
-# An in_service change is accepted; separable should be split; risky demands
-# scrutiny — so severity tracks disposition, not the change's raw kind.
+# An in_service change is accepted; separable should be split; a risky one,
+# whatever its disposition, demands scrutiny (DR-485) — so severity tracks the
+# disposition and the risk label, not the change's raw kind.
 _SEVERITY_BY_DISPOSITION = {
     UnrequestedChangeDisposition.IN_SERVICE: "low",
     UnrequestedChangeDisposition.SEPARABLE: "medium",
-    UnrequestedChangeDisposition.RISKY: "high",
 }
+_RISKY_SEVERITY = "high"
 
 
 def coverage_finding(obligation: Obligation, coverage: ImplementationCoverage) -> Finding:
@@ -235,7 +236,11 @@ def unrequested_finding(dispositioned: DispositionedChange) -> Finding | None:
         return None
     return Finding(
         type=UNREQUESTED_CHANGE,
-        severity=_SEVERITY_BY_DISPOSITION[dispositioned.disposition],
+        severity=(
+            _RISKY_SEVERITY
+            if dispositioned.risky
+            else _SEVERITY_BY_DISPOSITION[dispositioned.disposition]
+        ),
         description=change.rationale,
         evidence_tier=EvidenceTier.STATIC,
         produced_by=Component.STATIC_ANALYZER,
@@ -244,6 +249,8 @@ def unrequested_finding(dispositioned: DispositionedChange) -> Finding | None:
             for ref in change.diff_refs
         ],
         disposition=dispositioned.disposition,
+        risky=dispositioned.risky,
+        risk_rationale=dispositioned.risk_rationale,
         recommended_action=dispositioned.recommendation,
     )
 

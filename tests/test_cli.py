@@ -549,8 +549,10 @@ def test_render_classify_output():
                 rationale="checkout signature changed",
                 diff_refs=[DiffRef(file="cart.py", hunk_header="@@ -1 +1 @@")],
             ),
-            disposition=UnrequestedChangeDisposition.RISKY,
-            rationale="edits an existing public signature",
+            disposition=UnrequestedChangeDisposition.SEPARABLE,
+            rationale="nothing requested needs it",
+            risky=True,
+            risk_rationale="changes checkout's public signature",
             recommendation="Scrutinize: this could hide a regression.",
         )
     ]
@@ -579,7 +581,8 @@ def test_render_classify_output():
     assert "Unrequested changes" in rendered
     # Each unrequested change now leads with its disposition, keeps its kind,
     # and carries any recommendation.
-    assert "[risky] (public_interface) checkout signature changed" in rendered
+    assert "[separable, risky] (public_interface) checkout signature changed" in rendered
+    assert "risky: changes checkout's public signature" in rendered
     assert "cart.py" in rendered
     assert "Scrutinize" in rendered
 

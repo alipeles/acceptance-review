@@ -43,6 +43,7 @@ from acceptance.review_store import ReviewStore
 from acceptance.run_record import RunRecord, RunStore, record_run
 from acceptance.runs import calls_about, read_calls
 from acceptance.stages import call_label_order
+from acceptance.verdict import derive_verdict
 from tests.support import FakeJev, _fake_response, _supplied_enum, client_dispatching
 from tests.test_stage_attribution import _benchmark_imports, _product_modules
 
@@ -492,6 +493,8 @@ def test_each_stage_names_the_items_its_request_covers(two_checks):
 
     # The disposition call names the hunk of the change it judged.
     assert by_stage["disposition judgment"] == [CallSubjects.of(hunks=["notes.py#@@ -1 +1 @@"])]
+    # ...and so does its separate risk call (DR-485).
+    assert by_stage["risk judgment"] == [CallSubjects.of(hunks=["notes.py#@@ -1 +1 @@"])]
 
     # Recommendations: the batch's defects, and nothing else.
     (recommendation,) = by_stage["test recommendation"]
@@ -617,3 +620,53 @@ def test_a_coding_agent_edit_names_its_defect(tmp_path):
     assert call["stage"] == AGENT_STAGE
     assert call["label"] == DEFECT.id
     assert _subjects(call) == CallSubjects.of(defects=[DEFECT.id])
+
+
+def test_a_risky_unrequested_change_reaches_the_review_and_its_verdict(
+    loan_repo, tmp_path, monkeypatch
+):
+    """DR-485 wiring, end to end through `run_check`: the risk call's answer
+    lands on the stored finding beside its disposition, and a risky change
+    keeps the review from `no_material_gaps`. The same run with the change
+    judged not risky is the control: everything else is identical."""
+
+    def judged(risky: bool):
+        client = _client()
+        inner = client._completion_fn
+
+        def completion_fn(**kwargs):
+            if kwargs["response_format"]["json_schema"]["name"] != "_RiskJudgment":
+                return inner(**kwargs)
+            answer = {"risky": risky, "risk_rationale": f"risky={risky}: the banner changed"}
+            return _fake_response(json.dumps(answer))
+
+        client._completion_fn = completion_fn
+        return client
+
+    safe, _, _ = _check(loan_repo, tmp_path, monkeypatch, "safe", client=judged(False))
+    risky, _, _ = _check(loan_repo, tmp_path, monkeypatch, "risky", client=judged(True))
+
+    def change(review):
+        (finding,) = [f for f in review.findings if f.type == "unrequested_change"]
+        return finding
+
+    assert (change(safe).disposition.value, change(safe).risky) == ("separable", False)
+    assert (change(risky).disposition.value, change(risky).risky) == ("separable", True)
+    assert change(risky).risk_rationale == "risky=True: the banner changed"
+    assert change(risky).severity == "high"
+    # This fixture's review is `incomplete` either way, and a risky change never
+    # softens a verdict that is already negative. That it blocks a POSITIVE one
+    # is `test_verdict.py`'s; here, that the finding the verdict reads is the
+    # one the risk call produced.
+    assert safe.completion.verdict.value == risky.completion.verdict.value == "incomplete"
+    assert (
+        derive_verdict(
+            [
+                o.model_copy(update={"evidence_class": "strongly_supported"})
+                for o in risky.obligation_map
+            ],
+            [f for f in risky.findings if f.type != "coverage_gap"],
+            [],
+        ).verdict.value
+        == "needs_non_code_review"
+    )

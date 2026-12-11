@@ -316,3 +316,63 @@ def test_a_tests_only_obligation_is_still_judged_on_its_test_evidence():
     result = derive_verdict([weak], [], [])
 
     assert result.verdict is CompletionVerdict.INCOMPLETE
+
+
+# --- DR-485: a risky unrequested change blocks a positive verdict --------------
+
+
+def _unrequested(disposition: str, risky: bool | None, ref: str = "tax.py#@@ -1 +1 @@") -> Finding:
+    return Finding(
+        type="unrequested_change",
+        severity="high" if risky else "low",
+        description="NY rate raised",
+        evidence_tier=EvidenceTier.STATIC,
+        produced_by=Component.STATIC_ANALYZER,
+        links=[Link(kind="code", ref=ref, text="NY rate raised")],
+        disposition=disposition,
+        risky=risky,
+        risk_rationale="changes an existing rate callers rely on" if risky else None,
+    )
+
+
+def test_a_risky_unrequested_change_turns_a_positive_verdict_into_needs_non_code_review():
+    obligations = [_obligation("a", "strongly_supported")]
+
+    for disposition in ("in_service", "separable"):
+        result = derive_verdict(obligations, [_unrequested(disposition, True)], [])
+
+        assert result.verdict is CompletionVerdict.NEEDS_NON_CODE_REVIEW, disposition
+        assert "tax.py#@@ -1 +1 @@" in result.rationale
+        assert "risky" in result.rationale
+        # Not positive, so the §3.7 positive caveat must not be rendered.
+        assert not any("not proof of correctness" in lim for lim in result.limitations)
+
+
+def test_an_unrequested_change_not_labelled_risky_leaves_the_verdict_unchanged():
+    obligations = [_obligation("a", "strongly_supported")]
+    without = derive_verdict(obligations, [], [])
+
+    for risky in (False, None):
+        for disposition in ("in_service", "separable"):
+            result = derive_verdict(obligations, [_unrequested(disposition, risky)], [])
+            assert result == without, (disposition, risky)
+
+
+def test_a_risky_change_does_not_soften_a_verdict_that_is_already_negative():
+    """A risky change only blocks the positive verdict; it never replaces a
+    worse one, so a known gap stays `incomplete`."""
+    findings = [_coverage_gap("a behavior"), _unrequested("separable", True)]
+
+    result = derive_verdict([_obligation("a", "strongly_supported")], findings, [])
+
+    assert result.verdict is CompletionVerdict.INCOMPLETE
+
+
+def test_a_risky_change_is_named_beside_obligations_that_need_non_code_review():
+    result = derive_verdict(
+        [_obligation("a", "requires_other_evidence")], [_unrequested("separable", True)], []
+    )
+
+    assert result.verdict is CompletionVerdict.NEEDS_NON_CODE_REVIEW
+    assert "1 obligation(s) require evidence" in result.rationale
+    assert "1 unrequested change(s) labelled risky" in result.rationale

@@ -28,7 +28,7 @@ obligation with no matching code; an unrequested change is code with no
 matching obligation) and is therefore obligation-*less* by construction —
 scored as its own precision/recall pair (DR-081), never folded into the gap
 metric (M3.5.1). Each carries a required `disposition` (M3.5.4): in_service /
-separable / risky, human-labeled the same way `evidence_class` is.
+separable, plus a risky yes/no label (DR-485), human-labeled the same way `evidence_class` is.
 
 `reviewer_output` and `score` start empty and are filled in by the runner
 (M-B0.2) and scorer (M-B0.3) — a case is valid the moment it carries real
@@ -175,16 +175,18 @@ class GroundTruthUnrequestedChange(PersistableModel):
     range).
 
     `disposition` is required (M3.5.4): every unrequested change in the
-    ground truth is labeled in_service / separable / risky by a human, the
+    ground truth is labeled in_service / separable by a human, the
     same "no result without a reason" discipline `evidence_rationale`
-    already enforces on obligations. Per-disposition scoring accuracy is
-    deferred to Stage 2 (DR-081); the label exists now for human validation
-    and to seed that future metric."""
+    already enforces on obligations. `risky` is the separate yes/no label
+    beside it (DR-485): a change of either disposition can be risky.
+    Per-disposition scoring accuracy is deferred to Stage 2 (DR-081); the
+    labels exist now for human validation and to seed that future metric."""
 
     id: str
     description: str
     file: str
     disposition: UnrequestedChangeDisposition
+    risky: bool = False
 
 
 class GroundTruthOpenQuestion(PersistableModel):

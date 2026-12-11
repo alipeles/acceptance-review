@@ -70,36 +70,43 @@ CLAUDE_SONNET = "anthropic/claude-sonnet-5"
 
 
 @pytest.mark.parametrize(
-    ("model", "policy", "expected"),
+    ("model", "policy", "expected_risky"),
     [
         # Was xfailed as #152 "the policy knob never reaches the model". It was
         # not a prompt defect and not a model limitation: the harness hid the
-        # enum behind a schema reference, and inlining it flipped this from
-        # `separable` 3/3 to `risky` 3/3 on the same model and prompt (#158).
-        (GPT_MINI, ScopeExpansionPolicy.STRICT, "risky"),
-        (GPT_MINI, ScopeExpansionPolicy.LOOSE, "separable"),
+        # enum behind a schema reference, and inlining it flipped the answer on
+        # the same model and prompt (#158). Since DR-485 the knob tunes the
+        # separate risk question rather than the disposition.
+        (GPT_MINI, ScopeExpansionPolicy.STRICT, True),
+        (GPT_MINI, ScopeExpansionPolicy.LOOSE, False),
         # The provider-agnosticism claim (M0.4), held to the same recorded-
         # evidence standard as every other capability. Asserting it by hand was
         # what let the harness sit OpenAI-only behind a provider-agnostic
         # dependency until #158.
-        (CLAUDE_SONNET, ScopeExpansionPolicy.STRICT, "risky"),
+        (CLAUDE_SONNET, ScopeExpansionPolicy.STRICT, True),
         # The default model since #413, both ways. These are also the recordings
         # `test_corpus_mechanism.py` replays through `replaying_client()`, which
         # always asks the default — before #413 the GPT_MINI pair served that.
-        (DEFAULT_MODEL, ScopeExpansionPolicy.STRICT, "risky"),
-        (DEFAULT_MODEL, ScopeExpansionPolicy.LOOSE, "separable"),
+        (DEFAULT_MODEL, ScopeExpansionPolicy.STRICT, True),
+        (DEFAULT_MODEL, ScopeExpansionPolicy.LOOSE, False),
     ],
 )
-def test_the_policy_knob_actually_changes_the_models_disposition(tmp_path, model, policy, expected):
+def test_the_policy_knob_actually_changes_the_models_risk_judgment(
+    tmp_path, model, policy, expected_risky
+):
     """The prompt says a STRICT policy treats an edit to existing adjacent
-    behaviour as `risky`, and a LOOSE one as merely `separable`.
+    behaviour as risky, and a LOOSE one only when it changes something an
+    existing caller or test already observes. Adding a new counter to
+    `ship_order` changes nothing an existing caller sees.
 
     Asserting the REAL model honours that is the whole point: the same diff and
     the same obligations, differing only in the policy line, must produce
-    different dispositions. An injected-response test cannot check this at all —
+    different risk labels. An injected-response test cannot check this at all —
     it would be asserting the answer the test itself supplied.
 
-    STRICT/risky is archetype #8-risky-adjacent's ground truth.
+    The disposition does not move with the policy: `ship_order` is removable,
+    so it is separable either way. STRICT is archetype #8-risky-adjacent's
+    ground truth: separable and risky (DR-485).
     """
     change, obligations, change_set = _adjacent_edit_case(tmp_path)
 
@@ -108,4 +115,6 @@ def test_the_policy_knob_actually_changes_the_models_disposition(tmp_path, model
     )[0]
 
     assert result.decided_by == "model"  # no fast-path claimed it
-    assert result.disposition.value == expected
+    assert result.disposition.value == "separable"
+    assert result.risky is expected_risky
+    assert result.risk_rationale

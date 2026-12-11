@@ -79,7 +79,11 @@ def test_recording_returns_the_fresh_response_so_assertions_run_on_it(tmp_path):
         model=DEFAULT_MODEL,
         mode=Mode.RECORD,
         store=TranscriptStore(tmp_path / "scratch-corpus"),
-        completion_fn=lambda **kw: _fake_disposition("in_service"),
+        completion_fn=lambda **kw: (
+            _fake_disposition("in_service")
+            if kw["response_format"]["json_schema"]["name"] == "_DispositionJudgment"
+            else _fake_response({"risky": False, "risk_rationale": "recorded for the test"})
+        ),
     )
 
     result = classify_dispositions(
@@ -88,14 +92,19 @@ def test_recording_returns_the_fresh_response_so_assertions_run_on_it(tmp_path):
 
     # The wrong answer surfaced to the caller rather than being swallowed, so an
     # assertion of the CORRECT answer would have failed here.
+    # Ground truth for this archetype under STRICT is separable and risky.
     assert result.disposition.value == "in_service"
-    assert result.disposition.value != "risky"
+    assert result.risky is False
 
 
 def _fake_disposition(value: str):
+    return _fake_response({"disposition": value, "rationale": "recorded for the test"})
+
+
+def _fake_response(answer: dict):
     from types import SimpleNamespace
 
-    content = json.dumps({"disposition": value, "rationale": "recorded for the test"})
+    content = json.dumps(answer)
     return SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
         usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
@@ -226,14 +235,14 @@ def test_every_recording_the_default_replays_is_on_the_default_model():
     """The prompt tests check Claude's answers, not leftovers from OpenAI.
 
     Only `test_disposition_prompt.py` names models of its own, so only
-    disposition recordings may be on another model. A stage that named its own
+    disposition and risk recordings may be on another model. A stage that named its own
     model again, or a prompt test that pinned one, would leave that stage's
     assertions running on another provider's answers while the suite stayed
     green (#413).
     """
     for path in sorted(RECORDED_TRANSCRIPTS.glob("*.json")):
         request = json.loads(path.read_text())["request"]
-        if request["response_schema"]["name"] != "_DispositionJudgment":
+        if request["response_schema"]["name"] not in {"_DispositionJudgment", "_RiskJudgment"}:
             assert request["model"] == DEFAULT_MODEL, path.name
 
     prompt_tests = pathlib.Path(__file__).parent
@@ -437,26 +446,52 @@ _APPROVED_TRANSCRIPTS = {
         "receipt.py",
         "format_line",
     ),
+    # _DispositionJudgment and _RiskJudgment — re-recorded at #485, when risk
+    # became its own call beside the disposition (DR-485). Same archetype, same
+    # models, strict and loose; one disposition and one risk call per case.
     # _DispositionJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
-    "e601a647baf1a5f1e0f06f0123daa9d21befb9cacca0781c80905feeec5087d0.json": (
+    "72d496fca1f71d03f9c16d9cb1d06524b4c83be20cda6cc840258f7e31e788b5.json": (
         "orders.py",
         "ship_order",
     ),
     # _DispositionJudgment, anthropic/claude-sonnet-5-5 — 2 recording(s)
-    "40c881bcfc46fccedd19e8bce940906059b1037382f8e1b645a7bd59664928cb.json": (
+    "1d973752bf77900b5d45b9d26d152526c5ed1c69fd48594aefe2563798aff932.json": (
         "orders.py",
         "ship_order",
     ),
-    "ef40e2ed154c20459393a7365e4133ac818a9e886de25ec1874222b21b9563de.json": (
+    "732c0515c2563800d43836362116a961e4e5bbbed12a55379ee467563ca8f8be.json": (
         "orders.py",
         "ship_order",
     ),
     # _DispositionJudgment, openai/gpt-5.4-mini — 2 recording(s)
-    "d1f41f92c113058057149c4a995e8b7732663d26007399ee86903c038e9dcca2.json": (
+    "70cdaafde0d8c10c134a883bc97d2488766aa148c1e10d60e4b9e6fb2bcba246.json": (
         "orders.py",
         "ship_order",
     ),
-    "f849fc68649871fe2ad953733b0355379f13ab0ae4928e181878d3973363000a.json": (
+    "b96945a9d66c6db94466fbc41b2835ec533a9b8b2afc7c0fd372c021b90970b8.json": (
+        "orders.py",
+        "ship_order",
+    ),
+    # _RiskJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
+    "ee0f2c7436b376288ec8fdb897743a189f285b9a546489cc30563ebcc5876666.json": (
+        "orders.py",
+        "ship_order",
+    ),
+    # _RiskJudgment, anthropic/claude-sonnet-5-5 — 2 recording(s)
+    "fee69b9ec538a9673b813e662119a82c2e65ad5d0883afe4d94f377b0d06f130.json": (
+        "orders.py",
+        "ship_order",
+    ),
+    "ff6579ffd14a009be770db3f3dcc82d475c00d5938152e420793145644898847.json": (
+        "orders.py",
+        "ship_order",
+    ),
+    # _RiskJudgment, openai/gpt-5.4-mini — 2 recording(s)
+    "777a862ef06d2e4d118b8a9f26a492a9678ce8f36a9d15c9454bbd9e062d1039.json": (
+        "orders.py",
+        "ship_order",
+    ),
+    "84fddfa38c00961fce1b6eeba075297d66cdca624f05c821657816c7f1db2d2a.json": (
         "orders.py",
         "ship_order",
     ),

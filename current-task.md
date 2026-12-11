@@ -1,23 +1,34 @@
 # Task
 
-When the benchmark's instability measurement finishes, it prints the per-stage
-usage table that `acceptance check` and `acceptance decompose` already print,
-covering every model call the measurement made, with live and replayed calls
-counted apart.
+Whether an unrequested change is risky becomes its own yes/no judgement,
+recorded beside the change's disposition rather than as one of its values. The
+disposition says only whether the change serves the mandate: `in_service` or
+`separable`. Either kind of change can also be labelled risky, and a risky label
+always comes with its own rationale, separate from the rationale for the
+disposition.
 
-The table shows what the run spent on calls billed to Anthropic's own API
-separately from what it spent on any other provider, so the Anthropic credits a
-run consumed can be read off as a figure of its own. A call sent through the
-Message Batches API counts at the price it was billed at.
+The disposition step judges the two questions separately. A change whose
+disposition is settled without a model call still has its risk judged.
 
-Which provider a call goes to is the one its configured model name states, and
-every part of the client that depends on the provider reads that one decision —
-whether a request carries cache breakpoints, whether it can be batched, and whose
-credits it spent — rather than each guessing from the model name in its own way.
+A review in which any unrequested change is labelled risky never reports
+`no_material_gaps`. It reports one of the verdicts that already exist; no new
+verdict value is introduced. A review with no risky change reaches the same
+verdict it would have reached before.
 
-Spend stays out of the review state and the rendered report, as it is today.
+The text report and the run viewer's Report tab show the risky label next to the
+disposition of each unrequested change.
+
+A decision record explains the change and which verdict a risky change produces,
+and why, replacing the part of the earlier decision that unrequested changes
+never affect the verdict.
+
+## Context
+
+Today each unrequested change gets exactly one disposition, `in_service`,
+`separable` or `risky`, and unrequested changes are advisory: they never move
+the verdict. A change that silently raised a tax rate and edited a test to match
+was flagged risky and the review still came out `no_material_gaps`.
 
 ## Scope exclusions
-- Checking the Console tier's rate limits against run sizes.
-- Changing how any call is priced when it is recorded.
-- Enforcing a spending limit or stopping a run that spends too much.
+- Judging whether requested changes are risky.
+- A way for the user to dismiss a risky label.
