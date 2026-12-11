@@ -124,17 +124,21 @@ ANTHROPIC_CAPABILITIES = Capabilities(
 )
 
 #: What a call costs, in US dollars per million tokens, by the model name with
-#: its `anthropic/` prefix removed. Read from Anthropic's pricing on 2026-11-02.
+#: its `anthropic/` prefix removed. Every figure was read from the model pricing
+#: table at platform.claude.com/docs/en/about-claude/pricing on 2026-12-11; none
+#: is derived from a multiplier (#500). Sonnet 5.5 and Opus 5.5 read cache at
+#: 0.05x input, not the usual 0.1x, which is why Sonnet's read is $0.10.
 #: A cache write is the 5-minute write, which is the only one this client asks
 #: for. A model absent here is not priced: its recording carries token counts
 #: and no `cost_usd`, which is what a provider LiteLLM cannot price gets too,
 #: and "unknown" is a truer figure than a guess.
 ANTHROPIC_PRICES_PER_MTOK: dict[str, dict[str, float]] = {
-    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_write": 2.50},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00},
-    # Input and output read from Anthropic's pricing on 2026-12-11, for prompts up
-    # to 100K tokens; the cache figures are the usual 0.1x read and 1.25x
-    # five-minute write (#492). Only the run label uses it.
+    # Only the run label uses it (#492). The prices for prompts up to 100,000
+    # tokens. A longer Haiku 5.5 prompt pays five times as much ($0.50 / $2.50
+    # / $0.05 / $0.625), which this table does not model: such a call is
+    # under-priced.
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
 }
 

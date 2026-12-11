@@ -122,6 +122,38 @@ def test_replay_without_a_transcript_raises_rather_than_calling_live(store):
         client.complete(MESSAGES, Verdict)
 
 
+def test_a_missing_recording_names_the_stages_own_model(store):
+    """A stage with its own model is reported on that model, not the run's
+    default (#501). The CLI's short form says to re-run with `--mode record`
+    and leaves out the prompt-test advice; the full text keeps it."""
+    from acceptance.config import DEFAULT_STAGE_MODELS
+    from acceptance.run_label import LABEL_STAGE
+
+    stage = LABEL_STAGE
+    assert DEFAULT_STAGE_MODELS[stage] == "anthropic/claude-haiku-5-5"
+    client = ModelClient(
+        model="anthropic/claude-sonnet-5-5",
+        stage_models=DEFAULT_STAGE_MODELS,
+        mode=Mode.REPLAY,
+        store=store,
+        completion_fn=_exploding_completion_fn,
+    )
+
+    with pytest.raises(TranscriptNotFoundError) as caught:
+        client.complete(MESSAGES, Verdict, stage=stage)
+
+    error = caught.value
+    key = request_key(client.build_request(MESSAGES, Verdict, stage=stage))
+    for text in (str(error), error.cli_message):
+        assert "model=anthropic/claude-haiku-5-5" in text
+        assert "claude-sonnet-5-5" not in text
+        assert f"stage={stage!r}" in text
+        assert key in text
+    assert "--mode record" in error.cli_message
+    assert "tests/prompts" not in error.cli_message
+    assert "tests/prompts" in str(error)
+
+
 def test_malformed_json_is_rejected_with_a_typed_error(store):
     """On the default model, Claude since #413 — the same typed error an
     OpenAI reply gets (`test_a_reply_from_any_provider_gets_the_same_typed_error`)."""

@@ -242,7 +242,7 @@ def test_usage_comes_from_anthropics_response_under_the_usual_names(tmp_path, fa
 
 
 def test_the_cost_is_priced_from_anthropics_token_counts(tmp_path, fake):
-    """Sonnet 5.5: $2 input, $10 output, $0.20 cache read, $2.50 cache write,
+    """Sonnet 5.5: $2 input, $10 output, $0.10 cache read, $2.50 cache write,
     per million tokens."""
     fake.usage = {
         "input_tokens": 1_000_000,
@@ -253,7 +253,7 @@ def test_the_cost_is_priced_from_anthropics_token_counts(tmp_path, fake):
     client = _client(tmp_path)
     client.complete(MESSAGES, Verdict)
 
-    expected = 2.00 + 1.00 + 0.40 + 1.00
+    expected = 2.00 + 1.00 + 0.20 + 1.00
     assert _record(client)["usage"]["cost_usd"] == pytest.approx(expected)
     assert summarize(client.observed_calls).anthropic_run_spend_usd == pytest.approx(expected)
 
@@ -264,6 +264,23 @@ def test_a_batched_call_is_priced_at_the_batch_rate_when_it_is_priced(tmp_path, 
     assert providers.anthropic_usage(
         {"input_tokens": 1_000_000, "output_tokens": 0}, DEFAULT_MODEL, batched=True
     )["cost_usd"] == pytest.approx(1.00)
+
+
+def test_haiku_5_5_is_priced_at_its_published_short_prompt_rates():
+    """Haiku 5.5, prompts up to 100K tokens: $0.10 input, $0.50 output, $0.01
+    cache read, $0.125 five-minute cache write, per million tokens (#500)."""
+    usage = providers.anthropic_usage(
+        {
+            "input_tokens": 1_000_000,
+            "output_tokens": 1_000_000,
+            "cache_read_input_tokens": 1_000_000,
+            "cache_creation_input_tokens": 1_000_000,
+        },
+        "anthropic/claude-haiku-5-5",
+        batched=False,
+    )
+
+    assert usage["cost_usd"] == pytest.approx(0.10 + 0.50 + 0.01 + 0.125)
 
 
 def test_a_model_without_a_price_records_tokens_and_no_cost():

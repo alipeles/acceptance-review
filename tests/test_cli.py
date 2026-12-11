@@ -389,6 +389,28 @@ def test_decompose_replay_without_transcript_fails_cleanly(tmp_path, monkeypatch
     assert "model error" in capsys.readouterr().err
 
 
+def test_a_missing_recording_tells_a_cli_user_to_record(tmp_path, monkeypatch, capsys):
+    """From the CLI, a missing recording names the stage's own model and says
+    to re-run with `--mode record`, without the prompt-test advice (#501)."""
+    from acceptance import config as config_module
+    from acceptance.requirement.claims import UNIT_STAGE
+
+    monkeypatch.setitem(
+        config_module.DEFAULT_STAGE_MODELS, UNIT_STAGE, "anthropic/claude-haiku-5-5"
+    )
+    task = tmp_path / "task.md"
+    task.write_text("# Task\nDo the thing.\n\n## Constraints\n- Keep it fast.\n")
+    monkeypatch.chdir(tmp_path)
+
+    exit_code = main(["decompose", "--task", str(task), "--mode", "replay"])
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert "model=anthropic/claude-haiku-5-5" in err
+    assert "Re-run with --mode record" in err
+    assert "tests/prompts" not in err
+
+
 def test_decompose_missing_task_fails_cleanly(capsys, tmp_path, monkeypatch):
     # In an empty directory, because the failed run still writes its record.
     monkeypatch.chdir(tmp_path)

@@ -1,0 +1,105 @@
+run a9b78ae2bc8f4314
+  obligations: 7 synthesized, 7 after linking
+  continue this run with: --continue a9b78ae2bc8f4314
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,452     586    0.0%   $0.0088   $0.0088           7.7s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,942   1,443    0.0%   $0.0215   $0.0215          10.4s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     384       0       —   $0.0000   $0.0000           0.3s
+  this run spent $0.0303 on 3 live call(s); the evidence cost $0.0303 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0303 this run, $0.0303 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 7 from 9 claim(s); 1 unit(s) set aside as background
+
+  price-table-matches-published  [requested_behavior/explicit, code_and_tests]
+     The price table gives Sonnet 5.5 and Haiku 5.5 input, output, cache read and cache
+     write prices that match Anthropic's published prices, with the Sonnet cache read
+     and the Haiku cache prices taken from the price page rather than derived from
+     multipliers.
+     look for: Cost computed for a run using Sonnet 5.5 or Haiku 5.5, including cache
+     read and cache write tokens, equals the published per-million-token prices; table
+     values in src/acceptance/providers.py match the price page.
+     < claim-01 (line 3): Correct the Claude model prices the tool uses to work out what
+       a run cost, and make the error for a missing recording useful to the person who
+       sees it.
+     < claim-02 (line 6): The price table in `src/acceptance/providers.py` must match
+       Anthropic's published prices for Claude Sonnet 5.5 and Claude Haiku 5.5,
+       including their cache read and cache write prices, and say in a comment the date
+       the prices were checked.
+     < claim-06 (line 22): The table prices Sonnet 5.5 cache reads at $0.20 per million
+       tokens.
+     < claim-07 (line 22): The Haiku 5.5 cache prices were worked out from the usual
+       multipliers rather than read from the price page.
+
+  price-check-date-comment  [requested_behavior/explicit, code_and_tests]
+     The price table in src/acceptance/providers.py includes a comment stating the date
+     the prices were checked.
+     look for: A comment next to the price table in src/acceptance/providers.py
+     containing a verification date.
+     < claim-02 (line 6): The price table in `src/acceptance/providers.py` must match
+       Anthropic's published prices for Claude Sonnet 5.5 and Claude Haiku 5.5,
+       including their cache read and cache write prices, and say in a comment the date
+       the prices were checked.
+
+  replay-error-names-stage-model  [requested_behavior/explicit, code_and_tests]
+     When ModelClient.complete in replay mode finds no recording, the raised error names
+     the model used by the calling stage, even if it differs from the run's default
+     model.
+     look for: Triggering a missing recording in replay for a stage with a non-default
+     model yields an error message containing that stage's model name.
+     < claim-01 (line 3): Correct the Claude model prices the tool uses to work out what
+       a run cost, and make the error for a missing recording useful to the person who
+       sees it.
+     < claim-03 (line 11): When `ModelClient.complete` in `src/acceptance/llm.py` finds
+       no recording in replay mode, the error must name the model of the stage that made
+       the call, which may differ from the run's default model.
+
+  cli-error-suggests-record-mode  [requested_behavior/explicit, code_and_tests]
+     When the missing-recording error reaches a command-line user, the message briefly
+     tells them to re-run with `--mode record`.
+     look for: CLI output for a missing recording in replay mode contains a short hint
+     to re-run with `--mode record`.
+     < claim-01 (line 3): Correct the Claude model prices the tool uses to work out what
+       a run cost, and make the error for a missing recording useful to the person who
+       sees it.
+     < claim-04 (line 13): When the error reaches a user of the command line, it must
+       say briefly to re-run with `--mode record`.
+
+  request-key-unchanged  [requested_behavior/explicit, code_and_tests]
+     The request key computed for every model call is unchanged by this change, so
+     existing recordings still match.
+     look for: Request keys for the same calls are identical before and after the
+     change; existing recordings still replay.
+     < claim-05 (line 18): The request key of every model call stays the same.
+
+  no-other-model-prices  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter prices for models other than Sonnet 5.5, Haiku 5.5 and
+     Opus 5.5.
+     look for: Price table entries for other models changed in the diff.
+     < claim-09 (line 29): Prices for models other than Sonnet 5.5, Haiku 5.5 and Opus
+       5.5.
+
+  no-haiku-long-prompt-pricing  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not add higher pricing for Haiku 5.5 prompts over 100,000 tokens.
+     look for: Tiered or long-prompt pricing logic for Haiku 5.5 appearing in the diff.
+     < claim-10 (line 30): Higher prices for Haiku 5.5 prompts over 100,000 tokens.
+
+Units set aside as background (no claim was built from these):
+  - unit-08 (line 24): Today the missing-recording error names the client's default
+    model and gives long advice about re-recording prompt tests.
+    reason: It describes current behavior of the error that the task changes, and states
+    no new requirement.
+
+Units marked unsure (claims were built from these anyway):
+  - unit-06 (line 22): The table prices Sonnet 5.5 cache reads at $0.20 per million
+    tokens.
+    reason: It describes the current table value, but it may imply the Sonnet 5.5 cache
+    read price is wrong and must be corrected, so it could bear on what the change must
+    do.
+  - unit-07 (line 22): The Haiku 5.5 cache prices were worked out from the usual
+    multipliers rather than read from the price page.
+    reason: It says the Haiku cache prices were derived rather than read from the price
+    page, which implies they must be verified against the published prices as the task
+    requires.
+
