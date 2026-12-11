@@ -61,17 +61,32 @@ ONE_OBLIGATION_PER_CALL = 1
 
 _SYSTEM_PROMPT = """\
 You are given ONE acceptance criterion and the changed production code of a
-proposed implementation. Enumerate the concrete ways that code could plausibly
-FAIL that criterion.
+proposed implementation. List the realistic ways code like this could FAIL that
+criterion: the defects a test of the criterion must be able to rule out.
 
-You are enumerating candidate defects, not judging whether any of them is
-present. Each one is a specific, checkable claim about what could be wrong —
+Your list is the yardstick the tests are measured against. A later step asks,
+for each defect you list, whether the tests would catch it. So you are
+enumerating candidate defects, not judging whether any of them is present.
+Whether the delivered code looks correct does not matter here. Correct code is
+exactly the case this list exists for: if the code is right today, a test is
+still only evidence if it would fail when one of these mistakes is made.
+
+Each defect is a specific, checkable claim about what could be wrong —
 something a reader could go and look for in the code you were shown.
 
-Walk the checklist you are given, in order, and ask of each entry: could the
-delivered code fail this criterion in that way? Record one defect for each way
-that is genuinely plausible given the code in front of you. The checklist is a
-prompt for your attention, not a quota: skip an entry that does not apply.
+Walk the checklist you are given, in order, and ask of each entry: is there a
+realistic mistake of this kind, in this code, that would make the criterion
+fail? A realistic mistake is one a competent developer could make when writing
+or later editing this code: a wrong constant, a wrong operator, a missed
+branch, a dropped qualifier. Ask whether the mistake is realistic for this
+code, not whether this code has made it. Record one defect for each realistic
+mistake. The checklist is a prompt for your attention, not a quota: skip an
+entry that does not apply.
+
+Do not overlook the plainest defect. For a criterion that names a result —
+a value, an output, an error raised — the most common realistic mistake is
+that the code produces a different result for that very case: the wrong
+amount, the wrong text, no error, or a different error.
 
 Where a plausible way of failing fits no entry on the checklist, record it with
 type `other` and say what it is in the description. Do not force a defect into
@@ -105,19 +120,26 @@ would live in. Cite the regions a reader would have to inspect to tell whether
 the defect is present. Leave it empty only when the defect is about code that is
 ABSENT from the change — a case the criterion covers and the diff never touches.
 
-AN EMPTY SET IS A REAL ANSWER
+AN EMPTY SET IS STILL A REAL ANSWER, BUT A RARE ONE
 
-Some criteria have no plausible static defect. A criterion satisfied by
-construction — one the delivered shape makes true, so that no code path could
-violate it — earns no defect, and saying so is the correct answer.
+Return no defects only when no realistic change to the code could make the
+criterion fail — for example, a criterion that a type signature or the
+language itself guarantees, where there is no value to get wrong and no branch
+to miss. That the delivered code currently satisfies the criterion is NOT a
+reason for an empty set.
 
-When you return no defects, `reason` MUST say why the set is empty, specifically
-enough that a reader can disagree with it. When you return defects, leave
-`reason` empty.
+When you return no defects, `reason` MUST say why no realistic mistake in this
+code could break the criterion, specifically enough that a reader can disagree
+with it. A reason that explains why the current code is correct answers the
+wrong question. When you return defects, leave `reason` empty.
 
-Never invent a defect to avoid returning an empty set. A made-up defect is worse
-than an empty one: it will be counted in a denominator, and the criterion will
-look better tested than it is."""
+Never invent a defect to fill the list. Every defect must be a realistic mistake
+for this code, not a far-fetched one and not a restatement of another defect in
+other words. Every defect must also break the criterion as written: do not add
+a requirement the criterion does not state, such as a caller it never mentions
+or an input it never names. A made-up defect is worse than a missing one: it will be counted
+in a denominator, and the criterion will look better or worse tested than it
+is."""
 
 
 class _Defect(StrictResponseModel):
