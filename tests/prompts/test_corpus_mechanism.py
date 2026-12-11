@@ -539,6 +539,22 @@ _APPROVED_TRANSCRIPTS = {
         "renderer",
         "ledger",
     ),
+    # _Enumeration, anthropic/claude-sonnet-5-5 — 3 recording(s) (#493), one per
+    # criterion of the in-memory `apply_coupon` case in
+    # `test_enumeration_prompt.py`. The last message is the criterion; the diff
+    # is in an earlier message.
+    "ec22ca4d4481aa912439ae1330e3c55376f126251eab04f2280726dd38bbf706.json": (
+        "save10-percent",
+        "SAVE10",
+    ),
+    "297e5570a1085799079752dfa2c4274f29d3e3f1c5e4ebdf68a4955d2f3684b3.json": (
+        "capped-at-subtotal",
+        "FLAT5",
+    ),
+    "eaccf7493ee407d083fc4a69f3fec65368f1a3a9a9d6c07d801b440aa9985605.json": (
+        "unknown-code-raises",
+        "BOGUS",
+    ),
 }
 
 
@@ -614,6 +630,7 @@ def test_only_the_designated_capability_uses_recorded_responses():
         "prompts/test_corpus_mechanism.py",
         "prompts/test_coverage_prompt.py",
         "prompts/test_disposition_prompt.py",
+        "prompts/test_enumeration_prompt.py",
         "prompts/test_synthesis_prompt.py",
     }, f"recorded responses spread beyond the designated capability: {sorted(users)}"
 
