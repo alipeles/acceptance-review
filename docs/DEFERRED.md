@@ -8490,3 +8490,48 @@ the record.
 - **What's wrong:** `--task` matches only the task path or digest, so the new labels cannot be searched.
 - **Drafted fix:** filing, sub-issue of #451 (run record and run viewer). Match `--task` against the label too, case-insensitive substring. Acceptance: `acceptance runs --task coupon` finds the coupon-codes runs.
 - **Status:** filed as #502
+
+### [2026-12-11] Defect enumeration bundles two mistakes into one defect, so a test that catches either gets credit for both
+- **Kind:** filing
+- **Found during:** #497, sample-invoice due-date run `6acfd75cff391270`
+- **Where:** src/acceptance/defects/enumeration.py
+- **Severity:** should-fix
+- **What's wrong:** defect `zero-terms-treated-as-unset` reads "`if not days` OR `if days is not None`". The 14-day test catches the second mistake and is credited with the defect, though it would pass under the first. This is the real cause of #497's credited catch.
+- **Drafted fix:** filing, sub-issue of #183. Ask for one mistake per defect. Changes the enumeration prompt, so do it together with #499's remaining work and re-measure #497/#498 (branch `497-pair-reasons`) and #499 (branch `499-enumeration-scope`) on top. Acceptance: on due-date, the zero-days defect is a single mistake and the 14-day test does not catch it.
+- **Status:** open
+
+### [2026-12-11] Defect enumeration invents argument-order defects and sub-cent inputs
+- **Kind:** filing
+- **Found during:** #499, json-output run `7483ea1a5621cbb9`, coupon-codes run `9ab60358c1af65a7`
+- **Where:** src/acceptance/defects/enumeration.py
+- **Severity:** should-fix
+- **What's wrong:** #499's round 2 wording (keep edge values inside the criterion's range) let in `json-flag-accepted-only-in-some-positions`, which turned json-output `incomplete`; argparse handles argument order. coupon-codes still asks for `Decimal('4.999')`. Round 1's wording avoided the first but dropped due-date's zero-days edge.
+- **Drafted fix:** filing, sub-issue of #183, or fold into #499. Allow an edge value only where the code branches on it. First re-run json-output twice to see whether the false alarm repeats.
+- **Status:** open
+
+### [2026-12-11] A catch can pass the cited-lines check while its reasoning is false
+- **Kind:** filing
+- **Found during:** #497, json-output run `d2b4a1dc800cc4e5`
+- **Where:** src/acceptance/defects/pair_mapping.py (`_catch_problem`)
+- **Severity:** should-fix
+- **What's wrong:** a new catch claims `main()` has no `return 0`; the baseline file has it at line 44. The cited test lines are real, so the check passes. Possibly the judge was shown only part of `main()` (not verified).
+- **Drafted fix:** filing, sub-issue of #183. First check what code the judge was shown for that pair; if truncated, show the whole function.
+- **Status:** open
+
+### [2026-12-11] Test discovery's test text drops decorators, so other stages lose parametrize inputs
+- **Kind:** filing
+- **Found during:** #497
+- **Where:** src/acceptance/evidence/discovery.py
+- **Severity:** should-fix
+- **What's wrong:** a discovered test's text starts at the `def` line, cutting off `@pytest.mark.parametrize` and its inputs. #497 fixed this for pair judging only (`jev_context.py`); other stages that read a test's text still lose the inputs.
+- **Drafted fix:** filing, sub-issue of #182 (test discovery and mapping). Include decorators in the discovered test's text at the source, and drop #497's local workaround.
+- **Status:** open
+
+### [2026-12-11] Sentences in a task file's Context section still become claims
+- **Kind:** filing
+- **Found during:** #500, decompose run `a9b78ae2bc8f4314`
+- **Where:** requirement/ (decomposition)
+- **Severity:** should-fix
+- **What's wrong:** two Context sentences (line 22) became claim-06 and claim-07, folded into obligation `price-table-matches-published`, though CLAUDE.md says Context yields no obligation. Both units were marked "unsure"; a third Context sentence was correctly set aside. Harmless here; a Context sentence describing today's behaviour would become a mandate to keep it (#212).
+- **Drafted fix:** filing, sub-issue of #181 (decomposition). Evidence: `dogfood-logs/500-decompose-run1/`.
+- **Status:** open
