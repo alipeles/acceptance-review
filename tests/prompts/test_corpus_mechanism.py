@@ -447,46 +447,51 @@ _APPROVED_TRANSCRIPTS = {
         "format_line",
     ),
     # _DispositionJudgment and _RiskJudgment — re-recorded at #485, when risk
-    # became its own call beside the disposition (DR-485). Same archetype, same
-    # models, strict and loose. The disposition request no longer carries the
-    # policy, so strict and loose share one disposition recording per model.
-    # _DispositionJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
+    # became its own call beside the disposition (DR-485). Archetype
+    # #8-risky-adjacent (`ship_order`), plus an in-memory borderline diff
+    # (`find_order`) on which the policy setting moves the risk label.
+    # _DispositionJudgment, ship_order — 3 recording(s), one per model
     "e607eaa2cc3d0178a4ba940855ba5aef860cd16ee2f181b931e5120aa2b35ee4.json": (
         "orders.py",
         "ship_order",
     ),
-    # _DispositionJudgment, anthropic/claude-sonnet-5-5 — 1 recording(s)
     "aa013ddee7608a7746bbbc2a6b39d4363ab2d3cf5d2d32e74787f4de6259d9e3.json": (
         "orders.py",
         "ship_order",
     ),
-    # _DispositionJudgment, openai/gpt-5.4-mini — 1 recording(s)
     "be46203612fce4a5ffd02fe3e75e16e8a4275d236bb826a1407ecf2fe917d2f8.json": (
         "orders.py",
         "ship_order",
     ),
-    # _RiskJudgment, anthropic/claude-sonnet-5 — 1 recording(s)
-    "bfdc2a0dcbf3b0fe7992d3d2fe13292b05ba9a57c00571b796ec185d11f8c3dc.json": (
+    # _RiskJudgment, ship_order — 4 recording(s)
+    "2e37bec705239961ca59296995a1724cc3248a2777fbe1860127608e076a5c9f.json": (
         "orders.py",
         "ship_order",
     ),
-    # _RiskJudgment, anthropic/claude-sonnet-5-5 — 2 recording(s)
-    "168e9d6a1770857ef721cb814df21089d042ec521b320aafb6cb8d9eb5172813.json": (
+    "4538dafb75bfb65d399a876a64e0eedd183b20a1ffd848e2c469a04ec55040bb.json": (
         "orders.py",
         "ship_order",
     ),
-    "bbc021ea2deee1425905478b9d03f80ad5b4473785a0ed52deaebec6f5e303da.json": (
+    "75b4c15bde367b9aee065fe449b0db109f254e6dd0439ee21b34f4e6a7b250ff.json": (
         "orders.py",
         "ship_order",
     ),
-    # _RiskJudgment, openai/gpt-5.4-mini — 2 recording(s)
-    "1c4eb5b29bdf3c00642bf3eec4f38e1259909eeaad63bafce3239ea7e1ea5f92.json": (
+    "ddc321193f1d15c70aa87e48917a0338d796be57c2d5eea5340c2263db2313b9.json": (
         "orders.py",
         "ship_order",
     ),
-    "71a124d81551454069595a8dd0d658e99cab5d41941fe12915014636edf0d59b.json": (
+    # _DispositionJudgment and _RiskJudgment, find_order, anthropic/claude-sonnet-5-5 — 3 recording(s)
+    "349d31598b5e258479b1954742e15ed47ce3cb5e0d052dc5ae6d6a064bf76461.json": (
         "orders.py",
-        "ship_order",
+        "find_order",
+    ),
+    "b967fded18bf05a9e7a5e4ddcf583ed07d5c25556a5eb0e2f9710f25edbbd5ff.json": (
+        "orders.py",
+        "find_order",
+    ),
+    "f634acbb7daade30d80a19951775c46755f36aa18516ccfb67f392f5d49cb1ee.json": (
+        "orders.py",
+        "find_order",
     ),
     # _UnitDecisions, anthropic/claude-sonnet-5-5 — 2 recording(s) (#436).
     # `tests/fixtures/claims/today-then-change.md`.

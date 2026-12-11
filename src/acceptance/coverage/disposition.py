@@ -231,10 +231,15 @@ Not risky — ordinary, visible, low-consequence:
 - a consequence of the requested work that the requester would expect it to
   bring with it.
 
-Policy knob: under a STRICT scope-expansion policy, the user wants to know
-about every edit to existing behavior adjacent to the request, however small:
-treat any such edit as risky. Under a LOOSE policy, apply only the surprise
-test above. A change that is risky under LOOSE is risky under STRICT too.
+Policy knob: the scope-expansion policy sets how surprising a change must be
+before it is risky. The meaning stays the same under both: a level of risk
+that would surprise the user and that they should know about. Under a LOOSE
+policy, flag only a change that would clearly surprise the user and could
+plausibly break something they rely on. Under a STRICT policy the bar is
+lower: also flag a change to existing behavior the user would reasonably want
+to hear about before merging, even when it is unlikely to break anything. The
+ordinary edits listed as not risky above stay not risky under both. A change
+that is risky under LOOSE is risky under STRICT too.
 
 Return `risky` (true or false) and a short `risk_rationale`: when risky, name
 the existing behavior that changed and why the user would want to know; when
@@ -249,6 +254,14 @@ class _DispositionJudgment(StrictResponseModel):
 class _RiskJudgment(StrictResponseModel):
     risky: bool
     risk_rationale: str
+
+    # A risky answer with no reason is malformed: reject it at the call
+    # boundary, as any malformed reply is, rather than deep in the stage.
+    @model_validator(mode="after")
+    def _risky_needs_a_rationale(self) -> _RiskJudgment:
+        if self.risky and not self.risk_rationale.strip():
+            raise ValueError("a risky answer needs a non-blank risk_rationale")
+        return self
 
 
 def _region_key(ref: DiffRef) -> tuple[str, str]:

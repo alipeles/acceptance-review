@@ -71,3 +71,20 @@ take effect. **Decision for the owner**: what strict means once risky means
 `decision-record`: "no plausible defect; test evidence not obtainable". It did
 not block, so there is nothing to record against the queued filing about
 documentation obligations that demand tests.
+
+## Owner's answers, 2026-12-11 (relayed by the coordinator)
+
+- **Override extended.** "The owner's override now also covers the new risky
+  label on the unrequested_finding change (raise instead of skip)." So both
+  risky labels in this run are overridden.
+- **Strict.** Option (a): strict lowers the bar; the "any adjacent edit is
+  risky" clause is dropped. Done in the next commit.
+- **Small fixes.** The legacy read on `GroundTruthUnrequestedChange` and the
+  blank-rationale rejection on `_RiskJudgment` are fixed, each with a test.
+- **`risk-threshold-surprise`** is recorded against the queued follow-up in
+  docs/DEFERRED.md, "[2026-12-11] Decision: the risk judgement may be too
+  eager…": the labelled risk examples are the measurement DR-485 names as
+  the condition for making risky block. Not part of #485.
+- **`risk-label-shown-in-surfaces`** and the viewer claim are a tool defect,
+  added as evidence to the existing #183 draft, "The check that looks for
+  existing defects in delivered code sees only the edited file".

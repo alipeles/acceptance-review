@@ -45,6 +45,7 @@ from acceptance.model_base import PersistableModel
 from acceptance.requirement.registry import build_registry
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import (
+    LEGACY_RISKY_DISPOSITION,
     DefectType,
     EvidenceClassification,
     ObligationType,
@@ -187,6 +188,19 @@ class GroundTruthUnrequestedChange(PersistableModel):
     file: str
     disposition: UnrequestedChangeDisposition
     risky: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_legacy_risky_disposition(cls, data: object) -> object:
+        # A label written before DR-485 says `"disposition": "risky"`. Read it
+        # as separable + risky; a human label carries no risk rationale.
+        if isinstance(data, dict) and data.get("disposition") == LEGACY_RISKY_DISPOSITION:
+            return {
+                **data,
+                "disposition": UnrequestedChangeDisposition.SEPARABLE.value,
+                "risky": True,
+            }
+        return data
 
 
 class GroundTruthOpenQuestion(PersistableModel):

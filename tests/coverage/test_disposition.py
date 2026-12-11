@@ -16,7 +16,11 @@ from pydantic import ValidationError
 
 from acceptance.config import ScopeExpansionPolicy
 from acceptance.coverage.classify import CoverageStatus, DiffRef, ImplementationCoverage
-from acceptance.coverage.disposition import DispositionedChange, classify_dispositions
+from acceptance.coverage.disposition import (
+    DispositionedChange,
+    _RiskJudgment,
+    classify_dispositions,
+)
 from acceptance.coverage.unrequested import UnrequestedChange, UnrequestedChangeKind
 from acceptance.llm import Mode, ModelClient, TranscriptStore
 from acceptance.review_state import (
@@ -1010,3 +1014,13 @@ def test_the_disposition_request_does_not_carry_the_policy():
     assert "_DispositionJudgment" in seen
     assert "Scope-expansion policy" not in seen["_DispositionJudgment"]
     assert "Scope-expansion policy: strict" in seen["_RiskJudgment"]
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_risky_answer_with_a_blank_rationale_is_rejected_at_the_call(blank):
+    """The model's reply is checked at the call boundary, so a risky answer
+    with no reason fails there as a malformed reply, not deep in the stage."""
+    with pytest.raises(ValidationError):
+        _RiskJudgment.model_validate({"risky": True, "risk_rationale": blank})
+    # Only a risky answer needs a reason.
+    assert _RiskJudgment.model_validate({"risky": False, "risk_rationale": ""}).risky is False

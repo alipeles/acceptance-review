@@ -82,14 +82,27 @@ and a change to the disposition prompt never moves the risk call's request
 key.
 
 The strict/loose scope-expansion setting moves to the risk prompt, because
-that is the answer it changes. Under the strict setting the user wants to know
-about every edit to existing behavior adjacent to the request, so any such
-edit is risky. Under the loose setting only the surprise test applies.
-Recorded evidence: archetype `08-unrequested-change-risky-adjacent` (a new
-`shipped_count` key added to `ship_order`'s order) answers risky under the
-strict setting and not risky under the loose one, on `gpt-5.4-mini`,
-`claude-sonnet-5-5`, and (strict only) `claude-sonnet-5`. The disposition is
-`separable` in every case (`tests/prompts/test_disposition_prompt.py`).
+that is the answer it changes. It sets how surprising a change must be before
+it is risky; the meaning above holds under both (owner, 2026-12-11). Under
+loose, only a change that would clearly surprise the user and could plausibly
+break something they rely on. Under strict the bar is lower: also a change to
+existing behavior the user would want to hear about before merging, even when
+it is unlikely to break anything. The ordinary edits stay not risky under
+both. An earlier wording made strict mean "any adjacent edit is risky", which
+overrode the surprise test; it was dropped.
+
+Recorded evidence (`tests/prompts/test_disposition_prompt.py`):
+
+- A reworded error message in an existing function is the borderline case:
+  on the default model, `claude-sonnet-5-5`, it is risky under strict and not
+  risky under loose. `gpt-5.4-mini` answers not risky under both, so the
+  policy test is held to the default model.
+- Archetype `08-unrequested-change-risky-adjacent` (a new `shipped_count` key
+  added to `ship_order`, existing values unchanged) is not risky under either
+  setting on the Claude models, and under loose on `gpt-5.4-mini`, which
+  still answers risky under strict. The archetype's ground-truth label says
+  risky; it predates this meaning and is left for the owner to revisit.
+- The disposition is `separable` in every case.
 
 The cost is one more call per unrequested change.
 
@@ -135,8 +148,11 @@ about this one."
   the disposition tag. `acceptance classify` and the run comparison show the
   same label.
 - Every review with an unrequested change makes one more model call.
-- The disposition stage's recordings were re-recorded: 3 disposition (strict
-  and loose now share one request per model) and 5 risk recordings.
+- The disposition stage's recordings were re-recorded: 4 disposition (strict
+  and loose share one request per model) and 6 risk recordings.
+- A risky answer with a blank rationale is rejected at the model call, like
+  any malformed reply. Benchmark labels still saying `"disposition": "risky"`
+  are read as separable plus risky.
 
 ## Out of scope
 

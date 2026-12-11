@@ -232,3 +232,13 @@ def test_benchmark_case_inputs_round_trips_with_declaration():
         declaration_text="## Mandate as understood\n...",
     )
     assert _round_trip(inputs) == inputs
+
+
+def test_a_label_written_before_dr_485_reads_its_risky_disposition_as_separable_and_risky():
+    stored = {"id": "u1", "description": "edits a rate", "file": "tax.py"}
+
+    legacy = GroundTruthUnrequestedChange.model_validate({**stored, "disposition": "risky"})
+    control = GroundTruthUnrequestedChange.model_validate({**stored, "disposition": "separable"})
+
+    assert (legacy.disposition.value, legacy.risky) == ("separable", True)
+    assert (control.disposition.value, control.risky) == ("separable", False)
