@@ -44,12 +44,16 @@ from acceptance.call_subjects import SubjectKind, subjects_of
 from acceptance.defects.pair_mapping import JEV_STAGE
 from acceptance.runs import read_calls
 from acceptance.runs_graph import (
+    LABEL_LENGTH,
     GraphEdge,
     GraphNode,
     GraphNodeKind,
+    GraphSteps,
     GraphTests,
     ObligationStatus,
     RunGraph,
+    UnitDecisionView,
+    short_label,
 )
 from acceptance.viewer.server import make_server
 from tests.viewer_runs import (
@@ -312,6 +316,110 @@ def test_a_not_addressed_obligation_is_red_and_says_so():
     assert tones["claim:c>obligation:q"] == "undecided"
     a = next(n for n in screen["nodes"] if n["id"] == "obligation:a")
     assert (a["tone"], a["sub"]) == ("missing", "not addressed")
+
+
+def _panel_strings(d: dict) -> list[str]:
+    """Every piece of text the bottom panel shows for one detail."""
+    out = [d["title"], d["body"] or ""]
+    out += [str(m["v"]) for m in d.get("meta", [])]
+    out += [s for t in d["tests"] for s in (t["name"], t.get("reason") or "")]
+    return out
+
+
+def test_the_bottom_panel_shows_each_long_text_whole_and_never_a_shortened_label():
+    # #513: a task sentence, a claim, two defects and a unit-classification
+    # reason, each longer than a box's label, built from the read layer's own
+    # model so the boxes' labels are cut exactly as the API cuts them.
+    sentence = (
+        "The invoice total must equal the sum of its line items after every discount and tax."
+    )
+    claim = "The total shown on an invoice equals the sum of its line items, discounts and taxes."
+    defects = {
+        "total/drops-discount": "The total ignores a line item's discount, so it comes out too high.",
+        "total/double-tax": "The total adds tax to each line item and again to the whole invoice.",
+    }
+    reason = "This sentence states a requirement on the invoice total, so a claim is taken from it."
+    for text in [sentence, claim, *defects.values(), reason]:
+        assert len(text) > LABEL_LENGTH and short_label(text).endswith("…")
+
+    def node(kind: GraphNodeKind, ref: str, text: str) -> GraphNode:
+        return GraphNode(
+            id=f"{kind.value}:{ref}",
+            kind=kind,
+            ref=ref,
+            label=short_label(text),
+            text=text,
+            stage="s",
+            line=1,
+        )
+
+    def edge(source: str, target: str, field: str = "f") -> GraphEdge:
+        return GraphEdge(source=source, target=target, field=field, stage="s")
+
+    graph = RunGraph(
+        run_id="r",
+        command="check",
+        status="completed",
+        nodes=[
+            node(GraphNodeKind.TASK_TEXT, "unit-01", sentence),
+            node(GraphNodeKind.CLAIM, "claim-01", claim),
+            GraphNode(
+                id="obligation:total",
+                kind=GraphNodeKind.OBLIGATION,
+                ref="total",
+                label="total",
+                text="The invoice total is right.",
+                stage="s",
+            ),
+            *(node(GraphNodeKind.DEFECT, ref, text) for ref, text in defects.items()),
+        ],
+        edges=[
+            edge("task_text:unit-01", "claim:claim-01", "Claim.unit_id"),
+            edge("claim:claim-01", "obligation:total"),
+            *(edge("obligation:total", f"defect:{ref}") for ref in defects),
+        ],
+        steps=GraphSteps(
+            task_text_to_claims=[
+                UnitDecisionView(
+                    unit_id="unit-01",
+                    node_id="task_text:unit-01",
+                    decision="requirement",
+                    reason=reason,
+                    decided=True,
+                    line=1,
+                )
+            ]
+        ),
+        tests=GraphTests(),
+    ).model_dump(mode="json")
+
+    def details(unfold) -> dict[str, dict]:
+        out = subprocess.run(
+            [_node(), str(HARNESS), str(FORMAT_JS)],
+            input=json.dumps(
+                {"graph": graph, "pin": None, "open": ["text-claims"], "unfold": unfold}
+            ),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(out.stdout)["details"]
+
+    folded, unfolded = details([]), details("all")
+    for d in [*folded.values(), *unfolded.values()]:
+        for s in _panel_strings(d):
+            assert "…" not in s, (d["id"], s)
+
+    def shown(d: dict) -> str:
+        return "\n".join(_panel_strings(d))
+
+    assert sentence in shown(unfolded["task_text:unit-01"])
+    assert claim in shown(unfolded["claim:claim-01"])
+    assert reason in shown(unfolded["step:unit:unit-01"])
+    for ref, text in defects.items():
+        assert text in shown(unfolded[f"defect:{ref}"])
+        # Folded, the obligation's box lists each defect with its whole text.
+        assert text in shown(folded["fold:total"])
 
 
 def test_one_surviving_defect_has_an_unbroken_amber_path_and_no_other_line_is_amber(graphs, drawn):
