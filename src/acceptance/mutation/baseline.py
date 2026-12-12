@@ -30,7 +30,7 @@ from pydantic import Field, model_validator
 from acceptance.execution.outcome import SandboxRunResult, TestOutcome, TestOutcomeKind
 from acceptance.execution.sandbox import SandboxConfig, collect_tests, run_tests
 from acceptance.model_base import PersistableModel as _Model
-from acceptance.mutation.workspace import copied_project
+from acceptance.mutation.workspace import copied_project, history_left_out
 
 __all__ = ["Baseline", "SetAsideTest", "establish_baseline"]
 
@@ -207,15 +207,12 @@ def _drop_unfaithful(
             ]
         )
 
+    reason = _unfaithful_reason(history_left_out(project_root))
     unfaithful = [
         SetAsideTest(
             test_id=outcome.test_id,
             kind=outcome.kind,
-            reason=(
-                "the test passes in the project but not in an unmodified copy of it, so a "
-                "failure under an injected defect could not be attributed to the defect. "
-                f"In the copy it was: {outcome.kind.value}"
-            ),
+            reason=f"{reason} In the copy it was: {outcome.kind.value}",
             error_type=outcome.error_type,
             detail=outcome.detail,
         )
@@ -231,6 +228,31 @@ def _drop_unfaithful(
             "usable_tests": [t for t in baseline.usable_tests if t not in excluded],
             "set_aside": baseline.set_aside + unfaithful,
         }
+    )
+
+
+def _unfaithful_reason(history: str | None) -> str:
+    """Why a test that passes in the project but not in the copy is set aside.
+
+    When the project has version-control history, the reason says the copy goes
+    without it. The copy leaves history out on purpose — copying it per defect
+    is large, and linking it would let a test write to the original's — so a
+    test that reads commits or revisions fails there for that reason alone. #369
+    found one reported as a plain failure, which reads as a broken test when it
+    is a limit of the copy. The sentence does not claim history is THE cause:
+    the copy leaves out other things too, and the failure detail printed beside
+    it says which.
+    """
+    base = (
+        "the test passes in the project but not in an unmodified copy of it, so a "
+        "failure under an injected defect could not be attributed to the defect."
+    )
+    if history is None:
+        return base
+    return (
+        f"{base} The copy has no version-control history (the project's {history} is "
+        "not copied into it), so a test that reads commits or revisions fails there "
+        "because of a limit of the copy, not because the test is broken."
     )
 
 

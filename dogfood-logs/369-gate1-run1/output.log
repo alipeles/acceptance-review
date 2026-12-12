@@ -1,0 +1,109 @@
+run 1ba74f0949ba0f94
+  obligations: 8 synthesized, 8 after linking
+  continue this run with: --continue 1ba74f0949ba0f94
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,372     529    0.0%   $0.0080   $0.0080           8.7s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,803   1,509    0.0%   $0.0219   $0.0219          10.1s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     383       0       —   $0.0000   $0.0000           0.5s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     684      23    0.0%   $0.0001   $0.0001           1.8s
+  this run spent $0.0300 on 4 live call(s); the evidence cost $0.0300 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0300 this run, $0.0300 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 8 from 7 claim(s); 1 unit(s) set aside as background
+
+  run-candidates-in-project-and-copy  [requested_behavior/explicit, code_and_tests]
+     Before injecting defects, the review runs each candidate test twice: once in the
+     project and once in an unmodified copy of it.
+     look for: Run records or logs showing each candidate test executed in both the
+     project and the unmodified copy before any defect injection begins.
+     < claim-01 (line 3): Before it injects defects, a review runs the candidate tests
+       twice: once in the project and once in an unmodified copy of it.
+
+  set-aside-copy-only-failures  [requested_behavior/explicit, code_and_tests]
+     A candidate test that passes in the project but fails in the copy is set aside
+     rather than kept.
+     look for: Such a test is absent from the retained test set and appears among the
+     set-aside tests.
+     < claim-02 (line 4): A test that passes in the project but not in the copy is set
+       aside.
+
+  vcs-history-failures-kept-or-labelled  [requested_behavior/explicit, code_and_tests]
+     A test that fails in the copy only because the copy lacks version-control history
+     is either run with the history it needs and kept, or set aside with a reason
+     stating that the copy lacks version-control history.
+     look for: For a test like test_scoring_goes_through_the_shared_benchmark_path, the
+     output shows it kept after a run with history, or set aside with a reason that says
+     the copy lacks version-control history, not a generic failure.
+     < claim-04 (line 9): When the work is done, a test that fails in the copy only
+       because the copy has no version-control history is either run with the history it
+       needs and kept, or set aside with a reason that says the copy lacks version-
+       control history, so a reader sees a limit of the copy rather than a broken test.
+     < claim-06 (line 19): Seen on `tests/benchmark/test_rating_regression.py::test_scor
+       ing_goes_through_the_shared_benchmark_path`, which fails in the copy with "names
+       revision '4d13ba1', which this repository no longer resolves", although the
+       revision resolves in the project.
+
+  vcs-history-reason-not-broken-test  [requested_behavior/explicit, code_and_tests]
+     A set-aside reason for a history-dependent test presents it as a limit of the copy
+     rather than as a broken test.
+     look for: The set-aside reason text refers to the copy lacking version-control
+     history and does not describe the test as broken or failing on its own.
+     < claim-04 (line 9): When the work is done, a test that fails in the copy only
+       because the copy has no version-control history is either run with the history it
+       needs and kept, or set aside with a reason that says the copy lacks version-
+       control history, so a reader sees a limit of the copy rather than a broken test.
+
+  hermetic-no-network  [requested_behavior/explicit, code_and_tests]
+     Running tests, including any run with version-control history, uses no network
+     access.
+     look for: No network calls occur during test runs; for example, runs succeed with
+     the network disabled.
+     < claim-05 (line 14): Running tests must stay hermetic: no network access, and
+       nothing a test does in the copy may change the original project or its history.
+
+  hermetic-original-untouched  [requested_behavior/explicit, code_and_tests]
+     The original project's files and version-control history are unchanged by anything
+     tests do in the copy.
+     look for: The original project's working tree and history are identical before and
+     after tests run in the copy, including when history is provided to the copy.
+     < claim-05 (line 14): Running tests must stay hermetic: no network access, and
+       nothing a test does in the copy may change the original project or its history.
+
+  no-copy-of-other-omitted-directories  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter which other directories, such as caches and dependency
+     trees, the copy leaves out.
+     look for: Changes to the copy's directory inclusion or exclusion logic for caches
+     or dependency trees appearing in the diff.
+     < claim-07 (line 25): Other directories the copy leaves out, such as caches and
+       dependency trees.
+
+  no-change-to-project-failure-reporting  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how tests that ran and failed in the project itself are
+     reported.
+     look for: Changes to reporting of project-run test failures appearing in the diff.
+     < claim-08 (line 26): How tests that ran and failed in the project itself are
+       reported.
+
+Units set aside as background (no claim was built from these):
+  - unit-03 (line 5): The copy leaves out the project's version-control history, so a
+    test that resolves an old commit passes in the project and fails in the copy, and
+    the report presents it as a failing test.
+    reason: Describes the current faulty behavior (copy lacks history, report shows
+    failing test), which is the problem to be fixed rather than a requirement itself.
+
+Units marked unsure (claims were built from these anyway):
+  - unit-01 (line 3): Before it injects defects, a review runs the candidate tests
+    twice: once in the project and once in an unmodified copy of it.
+    reason: Describes the review's current process of running tests twice, which may be
+    existing behavior but could also be read as a required procedure the change must
+    keep.
+  - unit-06 (line 19): Seen on `tests/benchmark/test_rating_regression.py::test_scoring_
+    goes_through_the_shared_benchmark_path`, which fails in the copy with "names
+    revision '4d13ba1', which this repository no longer resolves", although the revision
+    resolves in the project.
+    reason: Gives a concrete observed example of the problem, which could serve as an
+    acceptance case but mainly illustrates current behavior; unclear whether it must be
+    verified.
+

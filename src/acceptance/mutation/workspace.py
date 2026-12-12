@@ -20,7 +20,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-__all__ = ["LINKED", "SKIPPED", "copied_project"]
+__all__ = ["HISTORY", "LINKED", "SKIPPED", "copied_project", "history_left_out"]
+
+#: The version-control directories whose absence leaves a copy with no history.
+#:
+#: Every one is in `SKIPPED`. Each can also be a file rather than a directory —
+#: a Git worktree's `.git` is a one-line pointer — and is found either way.
+HISTORY = (".git", ".hg", ".svn")
 
 #: Directory names never copied into a workspace.
 #:
@@ -78,6 +84,28 @@ SKIPPED = frozenset(
 #: `shutil.rmtree` removes the link without following it, so the original is
 #: untouched when the workspace goes.
 LINKED = frozenset({".venv"})
+
+
+def history_left_out(project_root: Path) -> str | None:
+    """The version-control directory a copy of `project_root` goes without, if any.
+
+    Looks in `project_root` and every directory above it, because a project kept
+    in a subdirectory of a repository has its history above it — and the copy,
+    made under a temporary directory, has none either way. Returns the
+    directory's name (`.git`, say), not its path: the name goes into a stored
+    reason, and a machine's own paths would make that reason differ between
+    machines.
+
+    The copy leaves history out on purpose (see `SKIPPED`). This says so, so a
+    test that fails in the copy because it reads commits is reported as a limit
+    of the copy rather than as a broken test (#369).
+    """
+    source = project_root.resolve()
+    for directory in (source, *source.parents):
+        for name in HISTORY:
+            if (directory / name).exists():
+                return name
+    return None
 
 
 @contextmanager
