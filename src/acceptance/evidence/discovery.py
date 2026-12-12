@@ -126,10 +126,18 @@ def _node_id(path: str, item: _TestItem) -> str:
     return f"{path}::{item.name}"
 
 
+def definition_start_line(node: ast.AST) -> int:
+    """The 1-based line a definition's text starts on: its first decorator, or
+    its `def`/`class` line when it has none. A test's text must keep its
+    decorators — `@pytest.mark.parametrize` carries the inputs it runs with
+    (#509). Shared with the pair judgement's context builder (`jev_context`)."""
+    return min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])])
+
+
 def _node_source(source: str, item: _TestItem) -> str:
     lines = source.splitlines()
     end = getattr(item.node, "end_lineno", item.node.lineno)
-    return "\n".join(lines[item.node.lineno - 1 : end])
+    return "\n".join(lines[definition_start_line(item.node) - 1 : end])
 
 
 def _is_test_file(path: Path) -> bool:

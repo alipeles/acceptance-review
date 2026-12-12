@@ -81,6 +81,51 @@ def test_class_based_test_method_gets_a_pytest_style_node_id(tmp_path):
     assert result.tests[0].test_id == "test_new.py::TestThing::test_it"
 
 
+_PARAMETRIZED = (
+    "import pytest\n"
+    "from mod import target\n"
+    "\n"
+    "\n"
+    "@pytest.mark.slow\n"
+    "@pytest.mark.parametrize(\n"
+    '    "x, expected",\n'
+    "    [(1, 2), (5, 10)],\n"
+    ")\n"
+    "def test_doubles(x, expected):\n"
+    "    assert target(x) == expected\n"
+    "\n"
+    "\n"
+    "def test_plain():\n"
+    "    assert target(0) == 0\n"
+)
+
+
+@pytest.mark.parametrize("touched", [True, False], ids=["added", "untouched"])
+def test_a_parametrized_tests_text_starts_at_its_first_decorator(tmp_path, touched):
+    """#509: a test's text started at its `def` line, cutting off
+    `@pytest.mark.parametrize` and the inputs it lists. Both discovery paths —
+    an added test file, and an untouched one found through a changed symbol —
+    keep every decorator; an undecorated test's text is unchanged."""
+    repo = tmp_path
+    _write(repo, "mod.py", "def target(x):\n    return 2 * x\n")
+    _write(repo, "test_mod.py", _PARAMETRIZED)
+    changed = _test_change("test_mod.py") if touched else _source_change("mod.py")
+
+    result = discover_tests(repo, _change_set(changed))
+
+    sources = {t.test_id: t.source for t in result.tests}
+    assert sources["test_mod.py::test_doubles"] == (
+        "@pytest.mark.slow\n"
+        "@pytest.mark.parametrize(\n"
+        '    "x, expected",\n'
+        "    [(1, 2), (5, 10)],\n"
+        ")\n"
+        "def test_doubles(x, expected):\n"
+        "    assert target(x) == expected"
+    )
+    assert sources["test_mod.py::test_plain"] == "def test_plain():\n    assert target(0) == 0"
+
+
 def test_a_fixture_named_test_in_a_conftest_is_not_offered_as_a_test(tmp_path):
     """#405: a changed `tests/conftest.py` defining a fixture `test_db_url` was
     offered as the test `tests/conftest.py::test_db_url`, which pytest never
