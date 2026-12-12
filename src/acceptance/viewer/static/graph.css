@@ -116,6 +116,28 @@
 .graph-node.is-added:hover { box-shadow: inset 5px 0 0 #2F5BD0, 0 0 0 2px var(--accent); }
 .graph-node.is-added.is-pinned { box-shadow: inset 5px 0 0 #2F5BD0, 0 0 0 3px var(--accent); }
 
+/* Task text under a Context heading, and the claims and unit decisions built
+ * from it (#511): a violet bar down the left edge, and "Context" in the words. */
+.graph-node.is-context, .graph-swatch.is-context { box-shadow: inset 5px 0 0 #7B4FB8; }
+.graph-node.is-context { padding-left: 12px; }
+.graph-node.is-context:hover { box-shadow: inset 5px 0 0 #7B4FB8, 0 0 0 2px var(--accent); }
+.graph-node.is-context.is-pinned { box-shadow: inset 5px 0 0 #7B4FB8, 0 0 0 3px var(--accent); }
+
+/* The Task text heading's button that hides or shows the background (#511). */
+.graph-head-toggle {
+  margin-top: 2px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  border-radius: 4px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.graph-head-toggle[aria-pressed="true"] { background: #EEF3FF; border-color: #2F5BD0; color: #1F3F99; }
+
 /* Fixed to the bottom of the window, so a tall graph never pushes it off
  * screen. `.graph-screen` keeps room for it at the foot of the page. */
 .graph-panel {

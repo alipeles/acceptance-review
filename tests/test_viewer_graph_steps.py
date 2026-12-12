@@ -137,8 +137,14 @@ def test_with_every_gap_closed_the_step_outputs_change_nothing_on_the_screen(
     graphs, closed, run_id
 ):
     # The closed screen drawn from the graph as returned, and from the same
-    # graph with every step's output removed, are the same picture.
-    bare = {**graphs[run_id], "steps": {k: None for k in graphs[run_id]["steps"]}}
+    # graph with every step's output removed, are the same picture. Unit
+    # classification's decisions stay: since #511 each task text box says its
+    # decision whether or not the gap is open.
+    steps = graphs[run_id]["steps"]
+    bare = {
+        **graphs[run_id],
+        "steps": {k: (v if k == "task_text_to_claims" else None) for k, v in steps.items()},
+    }
     without = _open(bare)["screen"]
     screen = closed[run_id]["screen"]
     for key in ("width", "height", "nodes", "edges"):
@@ -282,6 +288,7 @@ def test_the_open_gaps_and_the_pin_are_in_the_url_and_a_reload_reads_them_back(g
         "open": ["text-claims", "claims-obligations"],
         "pin": pin,
         "unfold": [],
+        "hidden": False,
     }
     reloaded = _open(
         graphs[GRAPH_RUN], *out["reloaded"]["open"], pin=out["reloaded"]["pin"], unfold=[]
@@ -294,7 +301,10 @@ def test_the_open_gaps_and_the_pin_are_in_the_url_and_a_reload_reads_them_back(g
 def test_the_screen_writes_the_open_gaps_to_the_url_and_reads_them_on_load():
     source = GRAPH_JS.read_text()
     assert "openGaps(graph, query.get('open'))" in source
-    assert "history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold))" in source
+    assert (
+        "history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold, hidden))"
+        in source
+    )
 
 
 # --- what each run offers -------------------------------------------------------------

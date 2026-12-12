@@ -6,7 +6,7 @@
 // or "all" (optional, the obligations whose defects are unfolded)}.
 // stdout: {"screen": screen(graph, pin, open, unfold),
 //          "details": {node id: detail(graph, id, open, unfold)},
-//          "url": the view's URL, "reloaded": {"open", "pin", "unfold"} read back from it,
+//          "url": the view's URL, "reloaded": {"open", "pin", "unfold", "hidden"} read back from it,
 //          "accessed": [...field paths...]}.
 //
 // The graph is wrapped in a Proxy that records every field path the formatting
@@ -44,18 +44,19 @@ const graph = record(input.graph, '');
 const open = input.open ?? [];
 // "all" unfolds every obligation's defects.
 const asked = input.unfold === 'all' ? format.foldKeys(input.graph) : (input.unfold ?? []);
-const screen = format.screen(graph, input.pin ?? null, open, asked);
+const screen = format.screen(graph, input.pin ?? null, open, asked, !!input.hidden);
 const unfold = screen.unfold;
 const details = {};
 for (const node of screen.nodes) details[node.id] = format.detail(graph, node.id, open, unfold);
 for (const gap of screen.gaps) if (gap.offer === 'about') details[gap.id] = format.detail(graph, gap.id, open, unfold);
 // The URL the screen would keep for this view, and the gaps and pin a reload of
 // that URL would open (#488).
-const url = format.graphPath(input.graph.run_id, screen.pin, screen.open, unfold);
+const url = format.graphPath(input.graph.run_id, screen.pin, screen.open, unfold, screen.hidden);
 const query = new URL(url, 'http://viewer').searchParams;
 const reloaded = {
   open: format.openGaps(input.graph, query.get('open')),
   pin: query.get('pin'),
   unfold: format.unfoldKeys(input.graph, query.get('unfold')),
+  hidden: format.backgroundHidden(query.get('background')),
 };
 process.stdout.write(JSON.stringify({ screen, details, url, reloaded, accessed: [...accessed].sort() }));

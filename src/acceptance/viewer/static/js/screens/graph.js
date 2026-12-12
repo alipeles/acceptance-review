@@ -21,7 +21,7 @@ import { clear, h } from '../dom.js';
 import { tabBar } from '../tabs.js';
 import { screen as formatRun } from './run-format.js';
 import { head } from './run.js';
-import { detail, graphPath, openGaps, screen as format, SIZE, unfoldKeys } from './graph-format.js';
+import { backgroundHidden, detail, graphPath, openGaps, screen as format, SIZE, unfoldKeys } from './graph-format.js';
 
 const LEGEND = [
   ['plain', 'supported'],
@@ -31,7 +31,8 @@ const LEGEND = [
 ];
 
 // `steps`: whether any gap is open, which adds the tint of a step's output.
-function legend(check, steps) {
+// `context`: whether any node carries the Context mark (#511).
+function legend(check, steps, context) {
   const items = [
     ...(check ? LEGEND : []),
     ...(steps ? [['step', 'a step’s own output'], ['merge', 'a merge']] : []),
@@ -39,13 +40,18 @@ function legend(check, steps) {
   return h('div', { class: 'graph-legend', 'data-legend': true },
     items.map(([tone, label]) => h('span', { class: 'graph-legend-item' },
       h('span', { class: `graph-swatch tone-${tone}`, 'aria-hidden': 'true' }), label)),
+    context
+      ? h('span', { class: 'graph-legend-item', 'data-legend-context': true },
+        h('span', { class: 'graph-swatch tone-plain is-context', 'aria-hidden': 'true' }), 'from the Context section')
+      : null,
     h('span', { class: 'muted' },
       'Hover or focus a node to read it below. Click it to pin it and trace its line through the run.'));
 }
 
 // The column headings, and the button in each gap between two of the five
-// columns (#488). `onGap(gap)` runs when a button is pressed.
-function heads(view, onGap) {
+// columns (#488). `onGap(gap)` runs when a button is pressed; `onBackground()`
+// when the Task text heading's button hides or shows the background (#511).
+function heads(view, onGap, onBackground) {
   const columns = view.columns.map((c) => h('div', {
     class: ['graph-head', c.applies ? '' : 'is-na', c.step ? 'is-step' : ''].filter(Boolean).join(' '),
     'data-column': c.key,
@@ -54,7 +60,18 @@ function heads(view, onGap) {
   },
   h('div', { class: 'graph-head-title' }, c.title),
   h('div', { class: 'graph-head-sub', 'data-column-sub': c.key }, c.applies ? c.sub : c.note),
-  c.step ? h('a', { href: c.link, 'data-link': true, class: 'graph-head-link', 'data-step-link': c.key }, 'Open the stage screen') : null));
+  c.step ? h('a', { href: c.link, 'data-link': true, class: 'graph-head-link', 'data-step-link': c.key }, 'Open the stage screen') : null,
+  c.background
+    ? h('button', {
+      type: 'button',
+      class: 'graph-head-toggle',
+      'data-background': c.background.hidden ? 'hidden' : 'shown',
+      'aria-pressed': String(c.background.hidden),
+      'aria-label': c.background.aria,
+      title: c.background.aria,
+      onclick: onBackground,
+    }, c.background.label)
+    : null));
   const buttons = view.gaps.filter((g) => g.offer !== 'none').map((g) => h('button', {
     type: 'button',
     class: ['graph-gap', `is-${g.offer}`, g.open || view.pin === g.id ? 'is-on' : ''].filter(Boolean).join(' '),
@@ -121,10 +138,13 @@ export async function renderGraph(screen, params) {
   let open = openGaps(graph, query.get('open'));
   // The obligations whose defects are unfolded, kept in the URL too.
   let unfold = unfoldKeys(graph, query.get('unfold'));
+  // Whether the background task text is hidden (#511), kept in the URL too.
+  let hidden = backgroundHidden(query.get('background'));
   let hover = null;
-  let view = format(graph, pin, open, unfold);
+  let view = format(graph, pin, open, unfold, hidden);
   pin = view.pin;
   unfold = view.unfold;
+  hidden = view.hidden;
 
   const body = h('div', { class: 'graph-screen', 'data-graph': view.kind });
   screen.append(body);
@@ -132,7 +152,7 @@ export async function renderGraph(screen, params) {
     body.append(h('div', { class: 'notice', 'data-empty': true }, view.empty));
     return;
   }
-  let key = legend(view.kind === 'check', open.length > 0);
+  let key = legend(view.kind === 'check', open.length > 0, view.context);
   body.append(key);
 
   const panel = h('aside', { class: 'graph-panel', 'aria-live': 'polite', 'aria-label': 'The node in view', 'data-panel': true });
@@ -147,7 +167,7 @@ export async function renderGraph(screen, params) {
   };
 
   const redraw = () => {
-    view = format(graph, pin, open, unfold);
+    view = format(graph, pin, open, unfold, hidden);
     svg.innerHTML = paths(view.edges);
     for (const n of view.nodes) {
       const b = buttons[n.id];
@@ -165,13 +185,13 @@ export async function renderGraph(screen, params) {
     showPanel();
   };
 
-  const remember = () => history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold));
+  const remember = () => history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold, hidden));
 
   // Pinning a defect, or a test, whose defects are folded unfolds their
   // obligation, which moves nodes, so the graph is drawn afresh.
   const setPin = (next) => {
     pin = next;
-    const wanted = format(graph, pin, open, unfold).unfold;
+    const wanted = format(graph, pin, open, unfold, hidden).unfold;
     if (wanted.join(',') !== unfold.join(',')) {
       unfold = wanted;
       build();
@@ -186,7 +206,7 @@ export async function renderGraph(screen, params) {
     unfold = n.open ? unfold.filter((k) => k !== n.fold) : unfoldKeys(graph, [...unfold, n.fold].join(','));
     // Folding hides a pinned defect, or a pinned test's defect, and the pin
     // would unfold it again, so folding lets go of that pin.
-    if (n.open && pin && format(graph, pin, open, unfold).unfold.includes(n.fold)) pin = null;
+    if (n.open && pin && format(graph, pin, open, unfold, hidden).unfold.includes(n.fold)) pin = null;
     hover = null;
     build();
     remember();
@@ -203,9 +223,9 @@ export async function renderGraph(screen, params) {
   // Draws the headings, the gap buttons and every node for the open gaps.
   // Positions change when a gap opens or a box unfolds, so the nodes are drawn afresh.
   const build = () => {
-    view = format(graph, pin, open, unfold);
+    view = format(graph, pin, open, unfold, hidden);
     pin = view.pin;
-    const fresh = legend(view.kind === 'check', open.length > 0);
+    const fresh = legend(view.kind === 'check', open.length > 0, view.context);
     key.replaceWith(fresh);
     key = fresh;
     clear(box);
@@ -219,7 +239,7 @@ export async function renderGraph(screen, params) {
     for (const n of view.nodes) {
       const b = h('button', {
         type: 'button',
-        class: `graph-node tone-${n.tone} kind-${n.kind}${n.added ? ' is-added' : ''}${n.open ? ' is-open' : ''}`,
+        class: `graph-node tone-${n.tone} kind-${n.kind}${n.added ? ' is-added' : ''}${n.open ? ' is-open' : ''}${n.context ? ' is-context' : ''}`,
         'data-node': n.id,
         'data-tone': n.tone,
         'aria-label': n.aria,
@@ -237,7 +257,7 @@ export async function renderGraph(screen, params) {
       buttons[n.id] = b;
       canvas.append(b);
     }
-    box.append(heads(view, onGap), canvas);
+    box.append(heads(view, onGap, onBackground), canvas);
     redraw();
   };
 
@@ -254,6 +274,17 @@ export async function renderGraph(screen, params) {
     build();
     remember();
     const again = box.querySelector(`[data-gap="${g.key}"]`);
+    if (again) again.focus();
+  }
+
+  // Hides the task text unit classification read as background, or shows it
+  // again (#511). A pin on a piece that is hidden lets go.
+  function onBackground() {
+    hidden = !hidden;
+    hover = null;
+    build();
+    remember();
+    const again = box.querySelector('[data-background]');
     if (again) again.focus();
   }
 

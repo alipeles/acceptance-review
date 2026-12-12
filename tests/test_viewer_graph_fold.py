@@ -321,6 +321,7 @@ def test_the_unfolded_obligations_are_in_the_url_and_a_reload_reads_them_back(gr
         "open": ["defects-tests"],
         "pin": None,
         "unfold": ["equal-payments", "one-per-month"],
+        "hidden": False,
     }
     again = _draw(graph, unfold=out["reloaded"]["unfold"], gaps=out["reloaded"]["open"])
     assert again["screen"]["nodes"] == out["screen"]["nodes"]
@@ -368,11 +369,11 @@ def test_the_screen_toggles_a_box_on_click_and_keeps_the_unfolded_set_in_the_url
         "onclick: () => (n.kind === 'fold' ? toggleFold(n) : setPin(pin === n.id ? null : n.id))"
         in source
     )
-    assert "graphPath(graph.run_id, pin, open, unfold)" in source
+    assert "graphPath(graph.run_id, pin, open, unfold, hidden)" in source
     # Every drawing of the screen carries the unfolded set.
     assert "format(graph, pin, open)" not in source
     # A pin that unfolds an obligation draws the graph afresh.
-    assert "const wanted = format(graph, pin, open, unfold).unfold;" in source
+    assert "const wanted = format(graph, pin, open, unfold, hidden).unfold;" in source
     assert "'aria-expanded': String(n.open)" in source
 
 
