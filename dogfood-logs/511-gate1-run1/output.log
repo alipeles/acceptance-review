@@ -1,0 +1,3 @@
+acceptance: model error: completion call for stage 'unit classification' to anthropic/claude-sonnet-5-5 failed with status none (connection error) after 5 attempts: ConnectionError: Connection error.
+run 6b7f57e97ba1a663 (failed; its record is in .acceptance/runs/6b7f57e97ba1a663)
+Model usage: no model call was made.

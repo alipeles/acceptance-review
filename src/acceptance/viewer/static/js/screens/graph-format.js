@@ -26,13 +26,82 @@ import { stagePath } from './stage-format.js';
 // `open`: the keys of the gaps whose steps are unhidden (#488), kept in the URL
 // beside the pin so an opened view can be linked and reloaded.
 // `unfold`: the obligations whose defects are unfolded, also in the URL.
-export function graphPath(runId, pin = null, open = [], unfold = []) {
+// `hidden`: whether the task text unit classification read as background is
+// hidden (#511), kept as `?background=hidden`.
+export function graphPath(runId, pin = null, open = [], unfold = [], hidden = false) {
   const base = `/runs/${encodeURIComponent(runId)}/graph`;
   const query = [];
   if (open.length) query.push(`open=${open.map(encodeURIComponent).join(',')}`);
   if (unfold.length) query.push(`unfold=${unfold.map(encodeURIComponent).join(',')}`);
+  if (hidden) query.push('background=hidden');
   if (pin) query.push(`pin=${encodeURIComponent(pin)}`);
   return query.length ? `${base}?${query.join('&')}` : base;
+}
+
+// Whether a `?background=` value hides the background task text.
+export function backgroundHidden(value) {
+  return value === 'hidden';
+}
+
+// --- the heading and the decision on each task text box (#511) -----------------
+//
+// Each piece of task text sits under the nearest heading above it
+// (`MandateUnit.heading`), and unit classification decided whether it feeds a
+// claim or is background. Both are on the box, the decision first because its
+// words are short and the heading can be long: "background · Context · line 7".
+//
+// A piece whose heading is Context is marked: a violet bar down its left edge,
+// and "Context" in its words. A claim built from such a piece carries the same
+// bar and starts "from Context", so a Context sentence can be followed into an
+// obligation. Context is the heading the task file parser reads as background
+// (`task_file.py::_CONTEXT`); unit classification reads every piece anyway, so
+// a Context sentence can still feed a claim, which is what the mark shows.
+//
+// The heading saved is the nearest one only, with no level, so a piece under a
+// sub-heading inside Context (`### Measured`) is not marked.
+
+const CONTEXT_HEADINGS = new Set(['context']);
+
+export function underContext(heading) {
+  return typeof heading === 'string' && CONTEXT_HEADINGS.has(heading.trim().toLowerCase());
+}
+
+// Short, so the heading after them still fits on the box.
+const BOX_DECISION_WORDS = { feeds: 'feeds a claim', unsure: 'unsure', background: 'background' };
+
+function boxDecision(u) {
+  if (!u.decided) return 'feeds, by default';
+  return BOX_DECISION_WORDS[u.decision] || u.decision;
+}
+
+// Unit classification's decision on each task text node, by node id.
+function unitsByNode(graph) {
+  return Object.fromEntries((graph.steps.task_text_to_claims || []).map((u) => [u.node_id, u]));
+}
+
+// The ids of the task text nodes under Context, and of the claims built from them.
+export function contextIds(graph) {
+  const ids = new Set(graph.nodes.filter((n) => n.kind === 'task_text' && underContext(n.heading)).map((n) => n.id));
+  for (const e of graph.edges) if (e.field === 'Claim.unit_id' && ids.has(e.source)) ids.add(e.target);
+  return ids;
+}
+
+// The task text nodes unit classification read as background.
+export function backgroundIds(graph) {
+  const units = unitsByNode(graph);
+  return graph.nodes.filter((n) => n.kind === 'task_text' && units[n.id] && units[n.id].decision === 'background')
+    .map((n) => n.id);
+}
+
+// The graph with the background task text left out, and any line to it.
+function withoutBackground(graph) {
+  const gone = new Set(backgroundIds(graph));
+  if (!gone.size) return graph;
+  return {
+    ...graph,
+    nodes: graph.nodes.filter((n) => !gone.has(n.id)),
+    edges: graph.edges.filter((e) => !gone.has(e.source) && !gone.has(e.target)),
+  };
 }
 
 // Node size and spacing, in CSS pixels. GAP leaves room between two columns
@@ -258,14 +327,25 @@ export function edgeTones(graph) {
 
 // --- what each node says ---------------------------------------------------
 
-function nodeText(node, graph) {
+// `info`: `units`, unit classification's decision by node id, and `context`,
+// the ids marked as from Context (#511).
+function nodeText(node, graph, info) {
   const out = graph.edges.filter((e) => e.source === node.id).length;
   const into = graph.edges.filter((e) => e.target === node.id).length;
   switch (node.kind) {
-    case 'task_text':
-      return { sub: node.line ? `line ${node.line}` : 'task text', mono: false };
-    case 'claim':
-      return { sub: node.line ? `${node.ref} · line ${node.line}` : node.ref, mono: false };
+    case 'task_text': {
+      const u = info.units[node.id];
+      const parts = [
+        ...(u ? [boxDecision(u)] : []),
+        node.heading || 'no heading',
+        ...(node.line ? [`line ${node.line}`] : []),
+      ];
+      return { sub: parts.join(' · '), mono: false };
+    }
+    case 'claim': {
+      const sub = node.line ? `${node.ref} · line ${node.line}` : node.ref;
+      return { sub: info.context.has(node.id) ? `from Context · ${sub}` : sub, mono: false };
+    }
     case 'obligation':
       return {
         sub: node.status ? OBLIGATION_WORDS[node.status] || node.status : `cites ${plural(into, 'claim', 'claims')}`,
@@ -348,7 +428,8 @@ function unitStep(graph, nodes, edges, stage) {
       if (e.field === 'Claim.unit_id' && e.source === u.node_id) lines.push(edge(node.id, e.target, 'Claim.unit_id', stage));
     }
   }
-  if (background.length) {
+  // Left out while the background task text is hidden (#511).
+  if (background.some((u) => has.has(u.node_id))) {
     const first = background[0].line;
     const last = background[background.length - 1].line;
     const node = stepNode('unit', 'background', {
@@ -632,7 +713,24 @@ export function fold(graph, unfold = []) {
 
 // --- the layout --------------------------------------------------------------
 
-function columnHeads(graph, perColumn) {
+// The Task text heading's button that hides or shows the background (#511),
+// or null when unit classification read nothing as background.
+function backgroundToggle(graph, hidden) {
+  const n = backgroundIds(graph).length;
+  if (!n) return null;
+  const pieces = plural(n, 'background piece', 'background pieces');
+  return {
+    hidden,
+    label: hidden ? `show ${pieces}` : `hide ${pieces}`,
+    aria: hidden
+      ? `Show the ${pieces} unit classification read as background`
+      : `Hide the ${pieces} unit classification read as background; no claim was taken from them`,
+  };
+}
+
+// `graph` is the whole graph, background included, so the counts do not move
+// when it is hidden.
+function columnHeads(graph, perColumn, hidden = false) {
   const check = graph.command === 'check';
   const count = (key) => perColumn[key].filter((n) => n.kind !== 'group').length;
   const units = graph.nodes.filter((n) => n.kind === 'task_text');
@@ -660,13 +758,15 @@ function columnHeads(graph, perColumn) {
   };
   return COLUMNS.map((c, i) => {
     const applies = check || i < 3;
-    return {
+    const head = {
       key: c.key,
       title: c.title,
       applies,
       sub: applies ? subs[c.key] : '',
       note: applies ? '' : notes[c.key],
     };
+    if (c.key === 'task_text') head.background = backgroundToggle(graph, hidden);
+    return head;
   });
 }
 
@@ -749,8 +849,11 @@ function columnOf(node) {
 }
 
 // `open`: the gaps whose steps are unhidden. `unfold`: the obligations whose
-// defects are unfolded (box keys, see `fold`).
-export function layout(source, open = [], unfold = []) {
+// defects are unfolded (box keys, see `fold`). `hidden`: whether the
+// background task text is hidden (#511).
+export function layout(whole, open = [], unfold = [], hidden = false) {
+  const source = hidden ? withoutBackground(whole) : whole;
+  const info = { units: unitsByNode(whole), context: contextIds(whole) };
   const folded = fold(source, unfold);
   const graph = expand(folded, open);
   const perColumn = Object.fromEntries(graph.columns.map((c) => [c.key, []]));
@@ -806,7 +909,7 @@ export function layout(source, open = [], unfold = []) {
   const tallest = Math.max(1, ...COLUMNS.map((c) => (c.key === 'defect' ? allFolded : perColumn[c.key].length)));
   const baseHeight = spanOf(tallest);
   const height = Math.max(baseHeight, ...graph.columns.map((c) => spanOf(perColumn[c.key].length)));
-  const heads = Object.fromEntries(columnHeads(source, perColumn).map((h) => [h.key, h]));
+  const heads = Object.fromEntries(columnHeads(whole, perColumn, hidden).map((h) => [h.key, h]));
   const columns = graph.columns.map((c, i) => ({
     ...(c.base ? heads[c.key] : stepHead(graph, c, perColumn[c.key])),
     x: i * (SIZE.width + SIZE.gap),
@@ -832,12 +935,18 @@ export function layout(source, open = [], unfold = []) {
         });
         return;
       }
-      const text = nodeText(n, source);
+      const text = nodeText(n, source, info);
       const mono = text.mono;
       let { sub } = text;
       const node = {
         id: n.id, kind: n.kind, column: col.key, x, y, label: n.label, sub, mono, tone: nodeTone(n),
       };
+      // #511: from Context. A unit classification step node is its piece's decision.
+      if (info.context.has(n.id)) node.context = true;
+      if (n.kind === 'step' && n.unit && underContext(n.unit.heading)) {
+        sub = `Context · ${sub}`;
+        Object.assign(node, { sub, context: true });
+      }
       if (added.has(n.id)) {
         // #488 decision 1: open-question judgment added this obligation.
         sub = `added by open questions · ${sub}`;
@@ -881,7 +990,13 @@ export function layout(source, open = [], unfold = []) {
   const width = columns[columns.length - 1].x + SIZE.width;
   const opened = [...new Set(graph.columns.filter((c) => !c.base).map((c) => c.gap))];
   const unfolded = foldKeys(source).filter((key) => unfold.includes(key));
-  return { width, height, columns, gaps, nodes, edges, open: opened, unfold: unfolded };
+  const background = !!heads.task_text.background;
+  // Whether any drawn node carries the Context mark, for the legend.
+  const context = nodes.some((n) => n.context);
+  return {
+    width, height, columns, gaps, nodes, edges, open: opened, unfold: unfolded,
+    hidden: background && hidden, context,
+  };
 }
 
 // --- pinning ---------------------------------------------------------------
@@ -1117,17 +1232,30 @@ export function detail(graph, id, open = [], unfold = []) {
       meta.push({ k: 'Claims', v: joined(refs(targets, 'target'), 'none taken from it') });
       return { ...base, kind: 'Task text', meta, link: { href: stagePath(runId, node.stage), text: `Open the ${node.stage} step, which read it` } };
     }
-    case 'claim':
+    case 'claim': {
+      // #511: the heading of the piece the claim was built from.
+      const piece = sources.map((e) => byId[e.source]).find((n) => n && n.kind === 'task_text');
+      let under = [];
+      if (piece && piece.heading) {
+        under = [{
+          k: 'Under',
+          v: underContext(piece.heading)
+            ? `“${piece.heading}”: built from a sentence in the task’s Context section`
+            : `“${piece.heading}”`,
+        }];
+      }
       return {
         ...base,
         kind: 'Claim',
         meta: [
           { k: 'Id', v: node.ref },
           ...(node.line ? [{ k: 'Where', v: `line ${node.line}` }] : []),
+          ...under,
           { k: 'Cited by', v: joined(refs(targets, 'target'), 'no obligation') },
         ],
         link: { href: stagePath(runId, node.stage), text: `Open the ${node.stage} step, which took this claim` },
       };
+    }
     case 'obligation': {
       const meta = [];
       if (node.status) meta.push({ k: 'Status', v: OBLIGATION_WORDS[node.status] || node.status });
@@ -1183,17 +1311,22 @@ export function detail(graph, id, open = [], unfold = []) {
 // `unfold`: the obligations whose defects are unfolded. Pinning a defect, or a
 // test, whose defects are folded unfolds their obligation, and the returned
 // `unfold` says so, for the URL.
-export function screen(graph, pin = null, open = [], unfold = []) {
+//
+// `hidden`: whether the task text unit classification read as background is
+// hidden (#511). Shown by default, so nothing the run saved is out of sight
+// until someone asks; a pin on a hidden piece lets go.
+export function screen(graph, pin = null, open = [], unfold = [], hidden = false) {
   const opened = GAPS.filter((g) => open.includes(g.key) && gapOffer(graph, g.key) === 'toggle')
     .map((g) => g.key);
   const keys = foldKeys(graph);
   const wanted = new Set([...unfold, ...unfoldFor(graph, pin)]);
   const unfolded = keys.filter((key) => wanted.has(key));
-  const drawn = layout(graph, opened, unfolded);
+  const drawn = layout(graph, opened, unfolded, hidden);
+  const shown = drawn.hidden ? withoutBackground(graph) : graph;
   const kind = graph.nodes.length ? graph.command : 'empty';
   const onGap = !!pin && drawn.gaps.some((g) => g.id === pin && g.offer === 'about');
   const pinned = pin && (onGap || drawn.nodes.some((n) => n.id === pin)) ? pin : null;
-  const near = pinned && !onGap ? related(expand(fold(graph, unfolded), opened), pinned) : null;
+  const near = pinned && !onGap ? related(expand(fold(shown, unfolded), opened), pinned) : null;
   const nodeSet = near ? new Set(near.nodes) : null;
   const edgeSet = near ? new Set(near.edges) : null;
   return {
