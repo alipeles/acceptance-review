@@ -14,6 +14,7 @@ import { h } from '../dom.js';
 import { kind } from '../kinds.js';
 import { choices as formatChoices, screen as format } from './compare-format.js';
 import { rawToggle } from './stage.js';
+import { marked } from '../terms.js';
 
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
@@ -35,8 +36,8 @@ function runCard(card) {
     h('div', { class: 'mono compare-run-sub' }, card.sub, ' · ', link(card.href, 'open the run')),
     h('div', { class: 'compare-figures' },
       h('div', {}, h('span', { class: 'compare-label' }, 'Result'),
-        h('span', { class: `compare-result tone-${card.tone}` }, card.result)),
-      card.figures.map((f) => h('div', {}, h('span', { class: 'compare-label' }, f.label),
+        h('span', { class: `compare-result tone-${card.tone}` }, marked(card.result))),
+      card.figures.map((f) => h('div', {}, h('span', { class: 'compare-label' }, marked(f.label)),
         h('span', { class: 'mono compare-value' }, f.value)))));
 }
 
@@ -59,7 +60,7 @@ function inputsPanel(rows) {
       h('span', { class: 'panel-sub' }, 'What has to match for a difference to count as the tool’s own variance. Mode and the run continued are shown, not counted.')),
     h('div', { class: 'table-frame' }, h('div', { role: 'table', class: 'compare-inputs' },
       h('div', { class: 'compare-input table-head', role: 'row' }, h('span', {}, ''), h('span', {}, 'first'), h('span', {}, 'second'), h('span', {}, '')),
-      rows.map((r) => h('div', { class: `compare-input${r.differs ? ' is-different' : ''}`, role: 'row', 'data-input': r.name, 'data-status': r.status },
+      rows.map((r) => h('div', { class: `compare-input${r.differs ? ' is-different' : ''}`, role: 'row', tabindex: '0', 'data-input': r.name, 'data-status': r.status },
         h('span', { class: 'muted' }, r.name),
         h('span', { class: 'mono', 'data-label': 'first' }, r.first),
         h('span', { class: 'mono', 'data-label': 'second' }, r.second),
@@ -79,7 +80,7 @@ function sideCell(side, changed = []) {
   return h('div', { class: 'compare-side' },
     side.items.length
       ? h('ul', { class: 'plain-list compare-items' }, side.items.map((i) => h('li', { 'data-item': i.key, class: changed.includes(i.key) ? 'is-changed' : null },
-        h('span', { class: 'mono compare-item-label' }, i.label), ' ', h('strong', { class: 'compare-item-value' }, i.value),
+        h('span', { class: 'mono compare-item-label' }, i.label), ' ', h('strong', { class: 'compare-item-value' }, marked(i.value)),
         i.note ? h('span', { class: 'muted block' }, i.note) : null)))
       : h('span', { class: 'muted' }, 'none'),
     side.note ? h('span', { class: 'muted block' }, side.note) : null,
@@ -91,7 +92,7 @@ function chainTable(steps) {
     h('span', {}, '#'), h('span', {}, 'Step'), h('span', {}, 'first'), h('span', {}, 'second'), h('span', {}, ''));
   return h('div', { class: 'table-frame compare-chain', 'data-chain': true },
     h('div', { role: 'table', class: 'compare-chain-inner' }, headRow,
-      steps.map((s) => h('div', { class: `compare-step state-${s.state}`, role: 'row', 'data-step': s.n, 'data-state': s.state },
+      steps.map((s) => h('div', { class: `compare-step state-${s.state}`, role: 'row', tabindex: '0', 'data-step': s.n, 'data-state': s.state },
         h('span', { class: 'mono' }, String(s.n)),
         h('span', { class: 'cell-stack' }, h('span', { class: 'cell-title' }, s.title),
           s.stageHref ? link(s.stageHref, s.stage, { class: 'cell-sub' }) : h('span', { class: 'cell-sub' }, s.stage)),
@@ -101,7 +102,7 @@ function chainTable(steps) {
 }
 
 function rating(r) {
-  return h('span', { class: `rating rating-${r.state}`, 'data-rating': r.label }, r.label);
+  return h('span', { class: `rating rating-${r.state}`, 'data-rating': r.label }, marked(r.label));
 }
 
 function differenceBlocks(d) {
@@ -145,7 +146,7 @@ function resultsPanel(view) {
     h('div', { class: 'panel-head panel-head-split' }, 'Results',
       h('span', { class: 'panel-sub' }, 'Obligations are matched by id, then by text, then by the claims they cite.')),
     h('div', { class: 'compare-tiles' }, view.tiles.map((t) => h('div', { 'data-tile': t.key },
-      h('span', { class: 'compare-label' }, t.label), h('span', { class: `mono compare-value${t.zero ? ' is-zero' : ''}` }, String(t.value))))),
+      h('span', { class: 'compare-label' }, marked(t.label)), h('span', { class: `mono compare-value${t.zero ? ' is-zero' : ''}` }, String(t.value))))),
     ...differenceBlocks(d),
   ];
   for (const v of level.differ) {
@@ -171,7 +172,7 @@ const STAGE_COLUMNS = '26px minmax(170px, 1.2fr) 150px 92px minmax(200px, 1.4fr)
 
 function stagesPanel(stages) {
   const row = (r) => h(r.href ? 'a' : 'div', {
-    class: 'table-row compare-stage', role: 'row', href: r.href || undefined, 'data-link': r.href ? true : undefined,
+    class: 'table-row compare-stage', role: 'row', href: r.href || undefined, tabindex: r.href ? undefined : '0', 'data-link': r.href ? true : undefined,
     'data-stage': r.name, style: { gridTemplateColumns: STAGE_COLUMNS },
   },
   h('span', { class: 'mono cell-sub' }, String(r.n)),
@@ -191,10 +192,10 @@ function stagesPanel(stages) {
     h('div', { class: 'panel-block' }, legend),
     h('div', { class: 'table-frame' }, h('div', { role: 'table', style: { minWidth: '1000px' } },
       h('div', { class: 'table-row table-head', role: 'row', style: { gridTemplateColumns: STAGE_COLUMNS } },
-        h('span', {}, '#'), h('span', {}, 'Step'), h('span', { class: 'align-right' }, 'Wall time'), h('span', { class: 'align-right' }, 'Calls'),
-        h('span', {}, 'Second run’s calls'), h('span', { class: 'align-right' }, 'Spent'), h('span', { class: 'align-right' }, 'Change')),
+        h('span', {}, '#'), h('span', {}, 'Step'), h('span', { class: 'align-right' }, marked('Wall time')), h('span', { class: 'align-right' }, 'Calls'),
+        h('span', {}, 'Second run’s calls'), h('span', { class: 'align-right' }, marked('Spent')), h('span', { class: 'align-right' }, 'Change')),
       stages.rows.map(row),
-      h('div', { class: 'table-row compare-stage compare-whole', role: 'row', 'data-whole': true, style: { gridTemplateColumns: STAGE_COLUMNS } },
+      h('div', { class: 'table-row compare-stage compare-whole', role: 'row', tabindex: '0', 'data-whole': true, style: { gridTemplateColumns: STAGE_COLUMNS } },
         h('span', {}, ''), h('span', { class: 'cell-title' }, 'Whole run'),
         h('span', { class: 'mono align-right' }, stages.whole.wall), h('span', { class: 'mono align-right' }, stages.whole.calls),
         h('span', { class: 'cell-sub' }, stages.whole.text), h('span', { class: 'mono align-right' }, stages.whole.spent),

@@ -174,8 +174,27 @@ export function modelCalls(run, soFar = null) {
     live,
     replayed,
     livePct,
+    liveText: live.toLocaleString('en-US'),
+    replayedText: replayed.toLocaleString('en-US'),
     text: `${live.toLocaleString('en-US')} live · ${replayed.toLocaleString('en-US')} replayed`,
   };
+}
+
+// `1.4 MB`, `812 KB`: decimal units, as `acceptance runs prune` prints them.
+export function bytes(count) {
+  let value = count || 0;
+  for (const unit of ['B', 'KB', 'MB', 'GB']) {
+    if (value < 1000 || unit === 'GB') return unit === 'B' ? `${Math.trunc(value)} B` : `${value.toFixed(1)} ${unit}`;
+    value /= 1000;
+  }
+  return `${value} GB`;
+}
+
+// The line under the Runs screen's title: how much space run records take.
+export function diskSpace(listing) {
+  const n = listing.runs.length + listing.unreadable.length;
+  return `Run records take ${bytes(listing.disk_bytes)} on this machine, in .acceptance/runs/ `
+    + `(${n} ${n === 1 ? 'run' : 'runs'}). Nothing is deleted automatically.`;
 }
 
 export function seconds(value) {

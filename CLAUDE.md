@@ -138,6 +138,11 @@ whether the checker works. GitHub Acceptance Review is Stage 2 — out of scope.
 - `dogfood-logs/` — one directory per dogfood run, holding its inputs, output
   and judgement. Committed; see *Dogfooding* below for the layout and why.
 - `.acceptance/` — local run artifacts. Gitignored, never committed.
+  `.acceptance/runs/<run id>/` is the **run record** each `check` and
+  `decompose` writes: `run.json`, `calls.jsonl`, `stages.jsonl`,
+  `outputs/<step>.json` and, for `check`, `review.json`. It holds task text and
+  source sent to the model; it stays local. `acceptance runs prune` deletes old
+  ones on request, never automatically.
 
 ### `src/acceptance/` — the review pipeline
 
@@ -161,7 +166,15 @@ Supporting: `review_state.py` + `review_store.py` (the persisted structured
 review), `llm.py` + `config.py` (schema-constrained calls, determinism controls,
 transcript record/replay), `serialization.py` (canonical form — byte-identical
 reruns depend on it), `evidence_tier.py`, `source_ref.py`, `run_record.py`
-(each run's record of itself under `.acceptance/runs/`).
+(each run's record of itself under `.acceptance/runs/`; it only writes).
+
+Run records are read back only through `runs.py` (the read layer: list, one
+run, a step, a call, an obligation, the graph, a comparison), and every surface
+goes through it: `acceptance runs` / `acceptance run` in `cli.py`, with their
+text in `runs_text.py` and friends; `runs_prune.py` (`acceptance runs prune`);
+and `viewer/` (`acceptance ui`), a read-only server on 127.0.0.1 whose JSON API
+is the read layer dumped, with a no-build front end in `viewer/static/`. The
+viewer's term explanations live in one place, `viewer/static/js/terms.js`.
 
 `benchmark/` is the measurement harness; it is not part of a review run.
 
@@ -610,7 +623,15 @@ because everything after it is judged against a broken gate.
 .venv/bin/acceptance check --task current-task.md --base <rev> [--head <rev>] --mode record
 ```
 
-Other subcommands: `decompose`, `diff`, `classify`, `recommendation`.
+Other subcommands: `decompose`, `diff`, `classify`, `recommendation`, and for
+run records:
+
+```bash
+.venv/bin/acceptance runs [--command check|decompose] [--outcome X] [--task X] [--json]
+.venv/bin/acceptance run <run id> [--stage S | --call N | --obligation [ID] | --graph | --compare [ID]] [--json]
+.venv/bin/acceptance runs prune --keep N | --older-than DAYS [--dry-run]
+.venv/bin/acceptance ui [--port 8765]   # read-only viewer at http://127.0.0.1:8765/
+```
 
 `check` defaults to replay, so a task file it has never seen aborts on the first
 stage; `--mode record` is required at Gate 2. The error names the prompt tests,

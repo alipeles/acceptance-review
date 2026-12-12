@@ -1,0 +1,207 @@
+Obligations: 24 from 15 claim(s); 2 unit(s) set aside as background
+
+  first-run-page  [requested_behavior/explicit, code_and_tests]
+     When the repository holds no runs, the viewer shows a first-run page that says in
+     three lines how to produce a run.
+     look for: Launching `acceptance ui` on a repository with no runs shows a page with
+     a three-line how-to-produce-a-run explanation.
+     < claim-02 (line 6): When the repository holds no runs, the viewer shows a first-
+       run page that says in three lines how to produce a run, and shows no empty
+       tables.
+
+  first-run-no-empty-tables  [requested_behavior/explicit, code_and_tests]
+     With no runs, the viewer displays no empty tables.
+     look for: No table elements (e.g. empty headers or rows) rendered on the empty-
+     repository view.
+     < claim-02 (line 6): When the repository holds no runs, the viewer shows a first-
+       run page that says in three lines how to produce a run, and shows no empty
+       tables.
+
+  newcomer-usable-viewer  [requested_behavior/explicit, code_and_tests]
+     The run viewer is usable by a newcomer with no prior knowledge of the tool.
+     look for: A first-time user can navigate the viewer and understand its screens
+     without outside help.
+     < claim-01 (line 3): The run viewer, `acceptance ui`, can be used by someone who
+       has never seen the tool.
+
+  term-explanations  [requested_behavior/explicit, code_and_tests]
+     Each of the terms live, replayed, spent, evidence cost, wall time, each evidence
+     tier, each rating and each verdict has a one-sentence explanation reachable from
+     where it appears in the viewer.
+     look for: On every screen showing these terms, an explanation (e.g. tooltip or
+     link) of one sentence is reachable for each.
+     < claim-03 (line 9): Every term a newcomer would not know has a one-sentence
+       explanation reachable from where it appears: live, replayed, spent, evidence
+       cost, wall time, each evidence tier, each rating and each verdict.
+
+  single-explanation-source  [constraint/explicit, code_only]
+     The term explanations are defined in a single source that every screen draws on.
+     look for: One definition location for explanations in the code, with all screens
+     referencing it and no duplicated explanation text.
+     < claim-04 (line 11): The explanations are written once and every screen draws on
+       that one source.
+
+  keyboard-reachable  [requested_behavior/explicit, code_and_tests]
+     Every table row, tab and link in the viewer can be reached using the keyboard
+     alone.
+     look for: Tabbing through each screen focuses every row, tab and link, and each can
+     be activated without a mouse.
+     < claim-05 (line 14): Every table row, tab and link can be reached with the
+       keyboard alone.
+
+  text-contrast  [requested_behavior/explicit, code_and_tests]
+     All text in the viewer meets a contrast ratio of 4.5 to 1 against its background.
+     look for: Measured contrast of text/background pairs is at least 4.5:1 on every
+     screen.
+     < claim-06 (line 14): Text meets a contrast of 4.5 to 1 against its background, and
+       no state is carried by colour alone.
+
+  no-colour-only-state  [requested_behavior/explicit, code_and_tests]
+     Every state shown in the viewer is also conveyed by something other than colour,
+     such as text or an icon.
+     look for: State indicators carry a text label or shape in addition to colour.
+     < claim-06 (line 14): Text meets a contrast of 4.5 to 1 against its background, and
+       no state is carried by colour alone.
+
+  automated-contrast-check  [requested_behavior/explicit, code_and_tests]
+     An automated check verifies the text contrast requirement.
+     look for: A test or check in the repository that computes contrast and fails when
+     it is below 4.5:1.
+     < claim-07 (line 16): An automated check confirms the contrast.
+
+  prune-keep-n  [requested_behavior/explicit, code_and_tests]
+     `acceptance runs prune --keep N` keeps the newest N runs and deletes all others.
+     look for: After running with --keep N, only the N newest run directories remain.
+     < claim-08 (line 18): `acceptance runs prune --keep N` keeps the newest N runs and
+       deletes the rest; `--older-than DAYS` deletes runs that started more than that
+       many days ago.
+
+  prune-older-than  [requested_behavior/explicit, code_and_tests]
+     `acceptance runs prune --older-than DAYS` deletes runs that started more than DAYS
+     days ago.
+     look for: After running, runs started more than DAYS days ago are gone and newer
+     ones remain.
+     < claim-08 (line 18): `acceptance runs prune --keep N` keeps the newest N runs and
+       deletes the rest; `--older-than DAYS` deletes runs that started more than that
+       many days ago.
+
+  prune-exact-selection  [requested_behavior/explicit, code_and_tests]
+     Prune deletes exactly the runs its flags select and no others.
+     look for: Runs not selected by the flags remain intact after pruning.
+     < claim-09 (line 19): It deletes exactly the runs its flags select, never a run
+       still in progress, and prints what it freed.
+
+  prune-skips-in-progress  [requested_behavior/explicit, code_and_tests]
+     Prune never deletes a run that is still in progress, even if the flags would
+     otherwise select it.
+     look for: An in-progress run remains after prune with flags that match it.
+     < claim-09 (line 19): It deletes exactly the runs its flags select, never a run
+       still in progress, and prints what it freed.
+
+  prune-prints-freed  [requested_behavior/explicit, code_and_tests]
+     Prune prints what it freed.
+     look for: Command output reports the runs removed and/or space freed.
+     < claim-09 (line 19): It deletes exactly the runs its flags select, never a run
+       still in progress, and prints what it freed.
+
+  runs-screen-disk-usage  [requested_behavior/explicit, code_and_tests]
+     The Runs screen shows how much disk space run records take.
+     look for: A disk-size figure for run records is visible on the Runs screen.
+     < claim-10 (line 21): The Runs screen shows how much disk space run records take.
+
+  no-auto-prune  [requested_behavior/explicit, code_and_tests]
+     Runs are removed only by an explicit prune command, never automatically.
+     look for: No code path deletes runs other than the prune command; runs persist
+     across run/ui use.
+     < claim-11 (line 22): Nothing is pruned automatically.
+
+  readme-viewer-section  [requested_behavior/explicit, code_and_tests]
+     The README gains a section on the viewer.
+     look for: A viewer section is present in the README.
+     < claim-12 (line 24): The README gains a section on the viewer: what a run record
+       contains, stated plainly (the task text and the source code sent to the model),
+       that run records stay on the machine and that `.acceptance/` is gitignored, the
+       commands that feed each screen, and a screenshot of each screen.
+
+  readme-record-contents  [requested_behavior/explicit, code_and_tests]
+     The README states plainly that a run record contains the task text and the source
+     code sent to the model.
+     look for: README text naming the task text and source code sent to the model as
+     record contents.
+     < claim-12 (line 24): The README gains a section on the viewer: what a run record
+       contains, stated plainly (the task text and the source code sent to the model),
+       that run records stay on the machine and that `.acceptance/` is gitignored, the
+       commands that feed each screen, and a screenshot of each screen.
+
+  readme-local-gitignored  [requested_behavior/explicit, code_and_tests]
+     The README states that run records stay on the machine and that `.acceptance/` is
+     gitignored.
+     look for: README text saying records stay local and `.acceptance/` is gitignored.
+     < claim-12 (line 24): The README gains a section on the viewer: what a run record
+       contains, stated plainly (the task text and the source code sent to the model),
+       that run records stay on the machine and that `.acceptance/` is gitignored, the
+       commands that feed each screen, and a screenshot of each screen.
+
+  readme-commands-per-screen  [requested_behavior/explicit, code_and_tests]
+     The README lists the commands that feed each screen.
+     look for: README maps each viewer screen to the commands producing its data.
+     < claim-12 (line 24): The README gains a section on the viewer: what a run record
+       contains, stated plainly (the task text and the source code sent to the model),
+       that run records stay on the machine and that `.acceptance/` is gitignored, the
+       commands that feed each screen, and a screenshot of each screen.
+
+  readme-screenshots  [requested_behavior/explicit, code_and_tests]
+     The README includes a screenshot of each viewer screen.
+     look for: One image per viewer screen embedded in the README viewer section.
+     < claim-12 (line 24): The README gains a section on the viewer: what a run record
+       contains, stated plainly (the task text and the source code sent to the model),
+       that run records stay on the machine and that `.acceptance/` is gitignored, the
+       commands that feed each screen, and a screenshot of each screen.
+
+  claude-md-updated  [requested_behavior/explicit, code_and_tests]
+     CLAUDE.md's repository layout and command list name the run record, `acceptance
+     runs`, `acceptance run` and `acceptance ui`.
+     look for: CLAUDE.md contains entries for the run record and the three commands in
+     its layout and command list.
+     < claim-13 (line 27): `CLAUDE.md`'s repository layout and command list name the run
+       record, `acceptance runs`, `acceptance run` and `acceptance ui`.
+
+  no-spec-edit  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not edit the product specification.
+     look for: Product specification file changes appearing in the diff.
+     < claim-16 (line 38): Editing the product specification.
+
+  no-prune-other-than-runs  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not prune anything other than run directories, such as cached
+     recordings.
+     look for: Prune code deleting cached recordings or other non-run paths appearing in
+     the diff.
+     < claim-17 (line 39): Pruning anything other than run directories, such as cached
+       recordings.
+
+Units set aside as background (no claim was built from these):
+  - unit-14 (line 33): The viewer was built for its owner, who already knows what a
+    replayed call and an evidence tier are.
+    reason: Describes why the change is wanted and the history of the viewer; states no
+    requirement.
+  - unit-15 (line 34): Its Runs screen today shows an empty table with a short how-to
+    under it when there are no runs.
+    reason: Describes current behavior of the Runs screen; the requirement for the
+    change is in unit-02.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+run 466a7f189c981d2b
+  obligations: 24 synthesized, 24 after linking
+  continue this run with: --continue 466a7f189c981d2b
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,767     842    0.0%   $0.0120   $0.0120           9.3s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,329   3,720    0.0%   $0.0451   $0.0451          22.6s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     808       0       —   $0.0000   $0.0000           0.4s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     945      20    0.0%   $0.0001   $0.0001           1.0s
+  this run spent $0.0572 on 4 live call(s); the evidence cost $0.0572 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0572 this run, $0.0572 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+

@@ -189,6 +189,22 @@ def process_alive(pid: int | None, host: str | None) -> bool | None:
     return True
 
 
+def directory_bytes(directory: Path) -> int:
+    """Bytes the files under `directory` take, symbolic links not followed.
+
+    A file that vanishes while it is being counted (a run still writing)
+    counts as nothing rather than failing the count.
+    """
+    total = 0
+    for path in directory.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def run_status(record: RunRecord) -> tuple[RunStatus, bool | None]:
     """A run's status as it stands now, and whether its process is alive.
 
@@ -469,6 +485,9 @@ class RunList(BaseModel):
     runs: list[RunListEntry] = Field(default_factory=list)
     # Directories under the runs root with no readable `run.json`.
     unreadable: list[UnreadableRun] = Field(default_factory=list)
+    # Bytes every run directory under the runs root takes on disk, filters
+    # ignored, readable or not (#465): what `acceptance runs prune` can free.
+    disk_bytes: int = 0
 
 
 class RunSummary(BaseModel):
@@ -1156,6 +1175,7 @@ class Runs:
         for child in sorted(self.root.iterdir()):
             if not child.is_dir():
                 continue
+            listing.disk_bytes += directory_bytes(child)
             try:
                 record = read_run(child)
             except FileNotFoundError:

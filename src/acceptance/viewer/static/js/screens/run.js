@@ -11,6 +11,7 @@ import { kind, legend } from '../kinds.js';
 import { keepCurrent } from '../poll.js';
 import { tabBar } from '../tabs.js';
 import { EXPLAIN, grouped, screen as format } from './run-format.js';
+import { marked } from '../terms.js';
 
 // Step number, step, given → produced, timeline, wall time, calls, tokens, spend.
 const COLUMNS = '26px 236px 260px minmax(200px, 1fr) 104px 110px 146px 108px';
@@ -22,7 +23,7 @@ function totalsGrid(totals) {
     { class: 'run-totals' },
     totals.map((t) =>
       h('div', { class: 'run-total', 'data-total': t.key },
-        h('span', { class: 'run-total-label' }, t.label),
+        h('span', { class: 'run-total-label' }, marked(t.label)),
         h('span', { class: 'mono run-total-value' }, t.value),
         h('span', { class: 'run-total-sub' }, t.sub))),
   );
@@ -32,7 +33,7 @@ function outcome(result) {
   return h(
     'div',
     { class: `run-outcome tone-${result.tone}` },
-    h('span', { class: 'run-outcome-text', 'data-result': true }, result.text),
+    h('span', { class: 'run-outcome-text', 'data-result': true }, marked(result.text)),
     result.detail ? h('span', { class: 'run-outcome-detail' }, result.detail) : null,
     result.rationale ? h('span', { class: 'run-outcome-detail' }, result.rationale) : null,
   );
@@ -150,13 +151,13 @@ function timedTable(timeline) {
     h('span', {}, 'Step'),
     h('span', {}, 'Given → produced'),
     axisHead(timeline.axis),
-    h('span', { class: 'align-right' }, 'Wall time'),
+    h('span', { class: 'align-right' }, marked('Wall time')),
     h('span', { class: 'align-right' }, 'Calls'),
     h('span', { class: 'align-right' }, 'Tokens in / out'),
-    h('span', { class: 'align-right' }, 'Spent'),
+    h('span', { class: 'align-right' }, marked('Spent')),
   );
   const body = grouped(timeline.rows).map((item) =>
-    item.group ? h('div', { class: 'run-phase', role: 'row' }, item.group) : stageRow(item));
+    item.group ? h('div', { class: 'run-phase', role: 'row', tabindex: '0' }, item.group) : stageRow(item));
   return h('div', { class: 'table-frame' },
     h('div', { role: 'table', style: { minWidth: '1260px' } }, headRow, body));
 }
@@ -170,7 +171,7 @@ function untimedTable(timeline) {
     h('span', { class: 'align-right' }, 'Calls'),
     h('span', { class: 'align-right' }, 'Call time'),
     h('span', { class: 'align-right' }, 'Tokens in / out'),
-    h('span', { class: 'align-right' }, 'Spent'),
+    h('span', { class: 'align-right' }, marked('Spent')),
   );
   const body = timeline.rows.length
     ? timeline.rows.map((row) => h(

@@ -136,7 +136,7 @@ def test_a_repository_with_no_runs_lists_none(running):
     status, headers, body = _request(running, "GET", "/api/runs")
     assert status == 200
     assert headers["Content-Type"] == "application/json"
-    assert json.loads(body) == {"runs": [], "unreadable": []}
+    assert json.loads(body) == {"runs": [], "unreadable": [], "disk_bytes": 0}
 
 
 def test_an_unknown_api_path_is_a_404(running):

@@ -5,18 +5,12 @@
 // test runs are dots, local work is fine vertical ruling.
 
 import { h } from './dom.js';
+import { explanation, isTerm, term } from './terms.js';
 
 export const KINDS = Object.freeze({
-  live: {
-    id: 'live',
-    label: 'live model call',
-    explain: 'answered by the provider in this run, and billed.',
-  },
-  replayed: {
-    id: 'replayed',
-    label: 'replayed from a recording',
-    explain: 'answered from a recording, at no cost to this run.',
-  },
+  // Live and replayed are explained in the shared table (terms.js).
+  live: { id: 'live', label: 'live model call' },
+  replayed: { id: 'replayed', label: 'replayed from a recording' },
   sandboxed: {
     id: 'sandboxed',
     label: 'tests run in the sandbox',
@@ -41,8 +35,20 @@ export function swatch(id) {
   return h('span', { class: `kind-swatch kind-${k.id}`, role: 'img', 'aria-label': k.label });
 }
 
+// What a kind is, in one sentence: from the shared table for live and
+// replayed, from KINDS for the others.
+export function kindExplanation(id) {
+  const k = kind(id);
+  return isTerm(id) ? explanation(id) : `${k.explain[0].toUpperCase()}${k.explain.slice(1)}`;
+}
+
+// A kind's label, marked as a term where the shared table explains it.
+export function kindLabel(id, shown = kind(id).label) {
+  return isTerm(id) ? term(id, shown) : shown;
+}
+
 // A legend naming each kind. `ids` picks which kinds and in what order;
-// `explain` adds the one-line explanation after the label.
+// `explain` adds the one-sentence explanation after the label.
 export function legend(ids = Object.keys(KINDS), { explain = false } = {}) {
   return h(
     'div',
@@ -53,7 +59,8 @@ export function legend(ids = Object.keys(KINDS), { explain = false } = {}) {
         'span',
         { class: 'legend-item' },
         h('span', { class: `kind-swatch kind-${k.id}`, 'aria-hidden': 'true' }),
-        explain ? `${k.label[0].toUpperCase()}${k.label.slice(1)}: ${k.explain}` : k.label,
+        kindLabel(id),
+        explain ? ` — ${kindExplanation(id)}` : null,
       );
     }),
   );

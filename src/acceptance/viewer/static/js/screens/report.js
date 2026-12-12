@@ -14,6 +14,7 @@ import { renderGraph } from './graph.js';
 import { head, renderRun } from './run.js';
 import { TIER_ORDER, screen as format } from './report-format.js';
 import { rawToggle, rich } from './stage.js';
+import { marked } from '../terms.js';
 
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
@@ -27,11 +28,11 @@ function panel(title, sub, ...body) {
 function ladder(l) {
   return h('span', { class: 'tier-ladder', 'data-tier': l.label },
     h('span', { class: 'ladder', 'aria-hidden': 'true' }, l.filled.map((f) => h('i', { class: f ? 'f' : '' }))),
-    h('span', { class: 'mono tier-name' }, l.label));
+    h('span', { class: 'mono tier-name' }, marked(l.label)));
 }
 
 function badge(r, attrs = {}) {
-  return h('span', { class: `rating rating-${r.state}`, 'data-rating': r.label, ...attrs }, r.label);
+  return h('span', { class: `rating rating-${r.state}`, 'data-rating': r.label, ...attrs }, marked(r.label));
 }
 
 function questionItem(q) {
@@ -50,7 +51,7 @@ function verdictPanel(v) {
   const left = h('div', { class: 'report-verdict-main' },
     h('div', { class: 'report-verdict-line' },
       h('span', { class: 'muted' }, 'Task completion:'),
-      h('span', { class: `report-verdict verdict-${v.state}`, 'data-verdict': v.label }, v.label),
+      h('span', { class: `report-verdict verdict-${v.state}`, 'data-verdict': v.label }, marked(v.label)),
       v.lowestTier
         ? h('span', { class: 'report-bound', 'data-bound': true },
           'lowest tier reached: ', ladder(v.lowestTier))
@@ -74,7 +75,7 @@ function verdictPanel(v) {
         h('pre', { class: 'report-pre report-coverage' }, v.coverage.join('\n'))]
       : null,
     h('div', { class: 'field-label' }, 'Evidence tiers, lowest to highest'),
-    h('ol', { class: 'tier-order' }, TIER_ORDER.map((t) => h('li', { class: 'mono' }, t))));
+    h('ol', { class: 'tier-order' }, TIER_ORDER.map((t) => h('li', { class: 'mono' }, marked(t)))));
   return h('section', { class: `panel report-verdict-panel${v.positive ? ' is-positive' : ''}`, 'data-verdict-panel': true },
     left, right);
 }
@@ -139,7 +140,7 @@ function findingItem(f) {
     h('div', { class: 'report-finding-head' },
       h('span', { class: 'mono cell-title' }, f.type),
       h('span', { class: 'tag' }, f.severity),
-      h('span', { class: `tier tier-${f.tier}`, 'data-tier': f.tier }, f.tier),
+      h('span', { class: `tier tier-${f.tier}`, 'data-tier': f.tier }, marked(f.tier)),
       f.disposition ? h('span', { class: 'tag' }, f.disposition) : null,
       f.risky ? h('span', { class: 'tag tag-risky', 'data-risky': 'true' }, 'risky') : null,
       h('span', { class: f.printed ? 'cell-sub' : 'cell-sub unprinted-mark', 'data-printed': String(f.printed) }, f.printedNote)),
