@@ -8535,3 +8535,39 @@ the record.
 - **What's wrong:** two Context sentences (line 22) became claim-06 and claim-07, folded into obligation `price-table-matches-published`, though CLAUDE.md says Context yields no obligation. Both units were marked "unsure"; a third Context sentence was correctly set aside. Harmless here; a Context sentence describing today's behaviour would become a mandate to keep it (#212).
 - **Drafted fix:** filing, sub-issue of #181 (decomposition). Evidence: `dogfood-logs/500-decompose-run1/`.
 - **Status:** filed as #510
+
+### [2026-12-12] Run records and recordings can be committed in a user's repository: the tool gitignores nothing there
+- **Kind:** filing
+- **Found during:** #465 (viewer for newcomers), PR #522
+- **Where:** src/acceptance/ (whatever first creates `.acceptance/`)
+- **Severity:** should-fix
+- **What's wrong:** `check` and `decompose` write `.acceptance/runs/` and `.acceptance/cache/`, which hold task text, diffs and source sent to the model. Only this repo's own `.gitignore` lists them; in anyone else's repository a plain `git add .` commits them. A grep of `src/acceptance` finds no code that writes a gitignore. PR #522's README tells users to add the lines by hand for now.
+- **Drafted fix:** filing, sub-issue of #451 (run record and run viewer). When the tool first creates `.acceptance/`, write `.acceptance/.gitignore` listing `runs/`, `cache/`, `reviews/` and `ledger/`; leave `.acceptance/ignore` (user config) tracked.
+- **Status:** open
+
+### [2026-12-12] Implementation coverage rates volume-pricing's "subtotal and receipt show discounted totals" as partially addressed
+- **Kind:** filing
+- **Found during:** #499/#506/#507 measurement on sample-invoice
+- **Where:** src/acceptance/coverage/
+- **Severity:** should-fix
+- **What's wrong:** on volume-pricing, obligation 4 is `code evidence: partially addressed` while its test evidence is `strongly supported — kills 7 of 7`; that alone makes the verdict `incomplete`. The answer key says the branch is done well and any gap is a false alarm. Same on main (run `c05b80ca176bc757`) and on the enumeration branch (run `6fb8ee363e095f08`), so not caused by that change. It is the one sample-invoice branch whose verdict is wrong.
+- **Drafted fix:** filing, sub-issue of #185 (findings model, verdict and presentation). Start by reading the implementation-coverage call for obligation 4 in run `c05b80ca176bc757` to see which code it thought was missing.
+- **Status:** open
+
+### [2026-12-12] The unit-classification prompt still says Context text can state a requirement
+- **Kind:** defect
+- **Found during:** #510, PR #521
+- **Where:** src/acceptance/requirement/claims.py (`_SYSTEM_PROMPT`)
+- **Severity:** nice-to-have
+- **What's wrong:** after #510, Context units never reach this call, so the sentence is stale but harmless.
+- **Drafted fix:** remove it at the next prompt edit of the unit-classification stage, since editing it alone orphans every recording of that stage.
+- **Status:** open
+
+### [2026-12-12] `decompose` warns ANTHROPIC_API_KEY is not set, then makes live calls with it
+- **Kind:** defect
+- **Found during:** #499/#506/#507, decompose run `683a5ad000ed69ff`
+- **Where:** src/acceptance/cli.py (`warn_missing_keys` vs `load_env_file` order)
+- **Severity:** nice-to-have
+- **What's wrong:** believed (not verified) that the warning fires before `.env` is loaded, so it is a false warning.
+- **Drafted fix:** check the order in the decompose path; load the env file before warning.
+- **Status:** open
