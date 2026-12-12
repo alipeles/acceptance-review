@@ -727,6 +727,12 @@ question), when any of these happen:
   determinism — or the review-state schema would, after later work depends on it.
 - The **spec** would have to change for the issue's Acceptance to be reachable.
 - **Licensing, secrets, money, or dataset redistribution** is implicated.
+  Exception for money, decided by the owner 2026-12-12: live model calls are
+  approved without asking up to **$5 per task and $25 per day**, and never
+  more than **$100 per calendar month** in total without asking first.
+  Re-recording a stage's transcripts counts against these limits. Check the
+  spend so far with `acceptance runs` (each run's record holds its cost)
+  before work that will exceed a limit, and stop and ask when it would.
 - You have **failed the same way twice** and the third attempt would be a
   different approach rather than a fix. Say what you tried, what you observed,
   and what you would try next.
