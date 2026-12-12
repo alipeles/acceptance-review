@@ -111,7 +111,7 @@
   },
   "sandbox": {
     "network": {
-      "allowedDomains": ["api.github.com", "uploads.github.com", "api.typesafe.ai"]
+      "allowedDomains": ["api.github.com", "uploads.github.com", "api.typesafe.ai", "api.anthropic.com", "api.voyageai.com"]
     },
     "excludedCommands": ["gh"]
   },
