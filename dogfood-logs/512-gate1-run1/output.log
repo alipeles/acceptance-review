@@ -1,0 +1,74 @@
+run a6b6ff02cbe5e73e
+  obligations: 4 synthesized, 4 after linking
+  continue this run with: --continue a6b6ff02cbe5e73e
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,237     451    0.0%   $0.0070   $0.0070           8.5s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,554     847    0.0%   $0.0147   $0.0147           6.0s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     198       0       —   $0.0000   $0.0000           0.5s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     591      23    0.0%   $0.0001   $0.0001           1.6s
+  this run spent $0.0218 on 4 live call(s); the evidence cost $0.0218 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0218 this run, $0.0218 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 4 from 4 claim(s); 3 unit(s) set aside as background
+
+  totals-consistent-across-versions  [requested_behavior/explicit, code_and_tests]
+     A run's cost and time totals are identical on every supported Python version,
+     including Python 3.10 and 3.12.
+     look for: Summing the same per-stage cost and time figures on Python 3.10 and 3.12
+     yields exactly equal totals.
+     < claim-01 (line 3): A run's cost and time totals must come out the same on every
+       Python version the project supports.
+     < claim-02 (line 4): Today, summing the per-stage cost figures gives a slightly
+       different last digit on Python 3.10 than on Python 3.12, so totals written into a
+       run record on one version do not equal the same totals recomputed on another, and
+       the test suite fails on Python 3.10.
+
+  recorded-totals-match-recomputed  [requested_behavior/entailed, code_and_tests]
+     Totals written into a run record on one Python version equal the same totals
+     recomputed on another supported version.
+     look for: A run record's totals produced on Python 3.12 equal the recomputed totals
+     on Python 3.10, and vice versa.
+     < claim-01 (line 3): A run's cost and time totals must come out the same on every
+       Python version the project supports.
+     < claim-02 (line 4): Today, summing the per-stage cost figures gives a slightly
+       different last digit on Python 3.10 than on Python 3.12, so totals written into a
+       run record on one version do not equal the same totals recomputed on another, and
+       the test suite fails on Python 3.10.
+
+  full-suite-passes-3-10-and-3-12  [requested_behavior/explicit, code_and_tests]
+     The full test suite passes on both Python 3.10 and Python 3.12.
+     look for: Running the full test suite on Python 3.10 and on Python 3.12 shows zero
+     failures.
+     < claim-02 (line 4): Today, summing the per-stage cost figures gives a slightly
+       different last digit on Python 3.10 than on Python 3.12, so totals written into a
+       run record on one version do not equal the same totals recomputed on another, and
+       the test suite fails on Python 3.10.
+     < claim-03 (line 9): When the work is done, the full test suite passes on Python
+       3.10 and on Python 3.12.
+
+  no-ci-matrix-or-min-version-change  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter the CI Python version matrix or raise the project's
+     minimum supported Python version.
+     look for: CI configuration changes adding or removing Python versions, or changes
+     to the minimum supported Python version declaration, appearing in the diff.
+     < claim-07 (line 19): Whether CI also tests on Python 3.10, or whether the minimum
+       supported Python version is raised, is a separate decision and is not part of
+       this task.
+
+Units set aside as background (no claim was built from these):
+  - unit-04 (line 14): Python 3.12 changed `sum()` over floats to a more exact method.
+    reason: It explains the cause of the discrepancy as a fact about Python 3.12 and
+    imposes no requirement on the change.
+  - unit-05 (line 14): `pyproject.toml` declares `requires-python = ">=3.10"`.
+    reason: It records the current declared minimum Python version, which defines which
+    versions are supported but states no new requirement; it is a fact about the present
+    state.
+  - unit-06 (line 15): CI runs Python 3.12 only.
+    reason: It describes how CI is currently configured and requires nothing of the
+    change.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+
