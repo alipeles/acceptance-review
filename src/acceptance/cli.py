@@ -1186,6 +1186,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Part of the task file's path, its digest, or part of the run's label (any case).",
     )
     listing.add_argument("--json", action="store_true", help="Emit the run list as JSON.")
+    runs_actions = listing.add_subparsers(dest="runs_action", metavar="{prune}")
+    pruner = runs_actions.add_parser(
+        "prune",
+        help="Delete old run directories. Nothing is pruned unless you run this.",
+        description="Delete the run directories under .acceptance/runs/ that the flags select. "
+        "Given both flags, a run is deleted only when both select it. A run still in "
+        "progress is never deleted.",
+    )
+    pruner.add_argument(
+        "--keep", type=int, default=None, metavar="N", help="Keep the newest N runs."
+    )
+    pruner.add_argument(
+        "--older-than",
+        type=float,
+        default=None,
+        metavar="DAYS",
+        help="Delete runs that started more than DAYS days ago.",
+    )
+    pruner.add_argument(
+        "--dry-run", action="store_true", help="Print what would be deleted; delete nothing."
+    )
 
     shown = subparsers.add_parser("run", help="Show one recorded run.")
     shown.add_argument(
@@ -1341,6 +1362,8 @@ def run_runs_command(args: argparse.Namespace, runs: Runs | None = None) -> int:
     viewer shows is reachable here in the same shape.
     """
     runs = runs or Runs()
+    if args.command == "runs" and getattr(args, "runs_action", None) == "prune":
+        return run_prune_command(args, runs)
     try:
         if args.command == "runs":
             model = runs.list_runs(command=args.run_command, outcome=args.outcome, task=args.task)
@@ -1368,6 +1391,24 @@ def run_runs_command(args: argparse.Namespace, runs: Runs | None = None) -> int:
         print(model.model_dump_json(indent=2))
     else:
         print(text(model))
+    return 0
+
+
+def run_prune_command(args: argparse.Namespace, runs: Runs) -> int:
+    """`acceptance runs prune`: delete the runs the flags select (#465)."""
+    from acceptance import runs_prune
+
+    try:
+        result = runs_prune.prune(
+            runs, keep=args.keep, older_than_days=args.older_than, dry_run=args.dry_run
+        )
+    except ValueError as exc:
+        print(f"acceptance: error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(result.model_dump_json(indent=2))
+    else:
+        print(runs_prune.render(result, runs.root))
     return 0
 
 

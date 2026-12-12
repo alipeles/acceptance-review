@@ -112,7 +112,9 @@
 
 .graph-node:hover { box-shadow: 0 0 0 2px var(--accent); }
 .graph-node.is-pinned { box-shadow: 0 0 0 3px var(--accent); }
-.graph-node.is-dim { opacity: 0.3; }
+/* Off the pinned path: drawn quieter with a dashed outline and the page ground,
+ * never faded, so its text keeps its contrast (#465). */
+.graph-node.is-dim { background: var(--ground); border-style: dashed; }
 .graph-node.is-added:hover { box-shadow: inset 5px 0 0 #2F5BD0, 0 0 0 2px var(--accent); }
 .graph-node.is-added.is-pinned { box-shadow: inset 5px 0 0 #2F5BD0, 0 0 0 3px var(--accent); }
 

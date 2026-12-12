@@ -12,6 +12,7 @@ import { h } from '../dom.js';
 import { kind } from '../kinds.js';
 import { screen as format } from './call-format.js';
 import { rawToggle, rich, treeNode } from './stage.js';
+import { marked } from '../terms.js';
 
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
@@ -54,9 +55,9 @@ function head(header) {
     h('div', { class: 'mono stage-figures call-figures' },
       h('span', { class: 'answered', 'data-figure': 'answered' },
         h('span', { class: `kind-swatch kind-${header.live ? 'live' : 'replayed'}`, role: 'img', 'aria-label': kind(header.live ? 'live' : 'replayed').label }),
-        header.answered),
+        marked(header.answered)),
       header.figures.map((f) => h('span', { 'data-figure': f.key, title: f.full || undefined },
-        h('span', { class: 'stage-figure-label' }, `${f.label} `), f.value))),
+        h('span', { class: 'stage-figure-label' }, marked(f.label), ' '), f.value))),
   );
 }
 

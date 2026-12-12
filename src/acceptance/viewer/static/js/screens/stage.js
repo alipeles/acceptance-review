@@ -10,6 +10,7 @@ import { getJSON } from '../api.js';
 import { clear, h } from '../dom.js';
 import { kind } from '../kinds.js';
 import { PAGE, SHOWN, SORTS, callPage, screen as format, spans } from './stage-format.js';
+import { marked } from '../terms.js';
 
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
@@ -44,7 +45,7 @@ function head(header) {
     header.figures.length
       ? h('div', { class: 'mono stage-figures' },
         header.figures.map((f) => h('span', { 'data-figure': f.key },
-          h('span', { class: 'stage-figure-label' }, `${f.label} `), f.value)))
+          h('span', { class: 'stage-figure-label' }, marked(f.label), ' '), f.value)))
       : null,
   );
 }
@@ -294,7 +295,7 @@ function callsPanel(detail, summary) {
   const next = h('button', { type: 'button' }, 'Next →');
 
   const sortHead = (key, text, align) => {
-    const button = h('button', { type: 'button', class: 'sort-button', 'data-sort': key }, text);
+    const button = h('button', { type: 'button', class: 'sort-button', 'data-sort': key }, marked(text));
     button.addEventListener('click', () => {
       state.descending = state.sort === key ? !state.descending : true;
       state.sort = key;
@@ -328,7 +329,7 @@ function callsPanel(detail, summary) {
       summary.labels.length > 1 ? h('span', { class: 'cell-sub' }, r.label) : null),
     h('span', { class: 'answered' },
       h('span', { class: `kind-swatch kind-${r.live ? 'live' : 'replayed'}`, role: 'img', 'aria-label': kind(r.live ? 'live' : 'replayed').label }),
-      r.answered),
+      marked(r.answered)),
     h('span', { class: 'mono align-right' }, r.tokensInText),
     h('span', { class: 'mono align-right' }, r.tokensOutText),
     h('span', { class: 'mono align-right muted' }, r.cachedText),

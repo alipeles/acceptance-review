@@ -11,6 +11,8 @@ import { renderReport, renderRunHome } from './screens/report.js';
 import { renderRun } from './screens/run.js';
 import { renderRuns } from './screens/runs.js';
 import { renderStage } from './screens/stage.js';
+import { renderTerms } from './screens/terms.js';
+import { explainTerms } from './terms.js';
 
 route('/runs', renderRuns, { nav: 'runs' });
 route('/runs/:id', renderRunHome, { nav: 'runs' });
@@ -23,6 +25,7 @@ route('/runs/:id/obligations', renderObligations, { nav: 'runs' });
 route('/runs/:id/obligations/:oid', renderObligation, { nav: 'runs' });
 route('/runs/:id/compare', renderCompareChoices, { nav: 'runs' });
 route('/runs/:id/compare/:other', renderCompare, { nav: 'runs' });
+route('/terms', renderTerms, { nav: 'terms' });
 route('/', () => navigate('/runs', { replace: true }));
 
 function notFound(screen) {
@@ -48,7 +51,8 @@ function markNav(nav) {
 
 let drawing = 0;
 
-async function draw() {
+// Exported only so tests can draw a screen through the shell and await it.
+export async function draw() {
   const ticket = ++drawing;
   const screen = document.getElementById('screen');
   const target = resolve(location.pathname);
@@ -61,6 +65,19 @@ async function draw() {
   } catch (error) {
     if (ticket === drawing) failed(screen, error);
   }
+  if (ticket === drawing) explainTerms(screen);
+}
+
+// A screen that keeps a running run current draws itself again without the
+// shell; the terms it marks are explained again under it each time.
+function keepTermsExplained() {
+  if (typeof MutationObserver === 'undefined') return;
+  const screen = document.getElementById('screen');
+  new MutationObserver(() => {
+    if (screen.querySelector('[data-term]') && !screen.querySelector('[data-terms-here]')) {
+      explainTerms(screen);
+    }
+  }).observe(screen, { childList: true });
 }
 
 async function fillTopBar() {
@@ -74,6 +91,7 @@ async function fillTopBar() {
 }
 
 interceptLinks();
+keepTermsExplained();
 window.addEventListener('popstate', draw);
 window.addEventListener('viewer:navigate', draw);
 fillTopBar();

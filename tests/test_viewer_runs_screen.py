@@ -364,7 +364,7 @@ def test_only_a_run_with_no_task_section_to_read_is_titled_by_its_file_name(cli_
 
 def test_no_runs_at_all(tmp_path):
     listing = Runs(root=tmp_path / "none").list_runs().model_dump(mode="json")
-    assert listing == {"runs": [], "unreadable": []}
+    assert listing == {"runs": [], "unreadable": [], "disk_bytes": 0}
     formatted = _format(listing)
     assert formatted["rows"] == []
     assert formatted["counts"] == {"all": 0, "check": 0, "decompose": 0, "failed": 0}

@@ -8,7 +8,8 @@ import { h } from '../dom.js';
 import { legend } from '../kinds.js';
 import { keepCurrent } from '../poll.js';
 import { table } from '../table.js';
-import { FILTERS, applyFilter, filterCounts, isWatched, row } from './runs-format.js';
+import { term } from '../terms.js';
+import { FILTERS, applyFilter, diskSpace, filterCounts, isWatched, row } from './runs-format.js';
 
 export const RUN_COLUMNS = [
   { key: 'started', label: 'Started', width: '104px' },
@@ -17,9 +18,9 @@ export const RUN_COLUMNS = [
   { key: 'revisions', label: 'Revisions', width: '150px' },
   { key: 'result', label: 'Result', width: '178px' },
   { key: 'model_calls', label: 'Model calls', width: '164px' },
-  { key: 'time', label: 'Time', width: '64px', align: 'right' },
-  { key: 'spent', label: 'Spent', width: '72px', align: 'right' },
-  { key: 'evidence_cost', label: 'Evidence cost', width: '96px', align: 'right' },
+  { key: 'time', label: 'Wall time', term: 'wall_time', width: '80px', align: 'right' },
+  { key: 'spent', label: 'Spent', term: 'spent', width: '72px', align: 'right' },
+  { key: 'evidence_cost', label: 'Evidence cost', term: 'evidence_cost', width: '104px', align: 'right' },
 ];
 
 const RENDER = {
@@ -34,7 +35,8 @@ const RENDER = {
   revisions: (c) => h('span', { class: 'mono cell-rev' }, c.revisions),
   result: (c) =>
     h('span', { class: 'cell-stack cell-result' },
-      h('span', { class: `result-badge tone-${c.result.tone}`, 'data-result': true }, c.result.text),
+      h('span', { class: `result-badge tone-${c.result.tone}`, 'data-result': true },
+        term(c.result.text, c.result.text)),
       c.result.detail ? h('span', { class: 'cell-sub' }, c.result.detail) : null),
   model_calls: (c) => {
     const calls = c.model_calls;
@@ -45,34 +47,38 @@ const RENDER = {
         role: 'img',
         'aria-label': `${calls.live} live calls, ${calls.replayed} replayed calls`,
       }, h('span', { class: 'kind-live', style: { width: `${calls.livePct}%` } })),
-      h('span', { class: 'cell-calls' }, calls.text));
+      h('span', { class: 'cell-calls' },
+        `${calls.liveText} `, term('live'), ` · ${calls.replayedText} `, term('replayed')));
   },
   time: (c) => h('span', { class: 'mono cell-num' }, c.time),
   spent: (c) => h('span', { class: 'mono cell-strong' }, c.spent),
   evidence_cost: (c) => h('span', { class: 'mono cell-muted' }, c.evidence_cost),
 };
 
-const COLUMNS = RUN_COLUMNS.map((column) => ({
+// Built for each drawing: a heading that is a term is a DOM node, never shared.
+const columns = () => RUN_COLUMNS.map((column) => ({
   ...column,
+  label: column.term ? term(column.term, column.label) : column.label,
   render: (entry) => RENDER[column.key](entry.cells),
 }));
 
-function emptyState(filtered) {
-  if (filtered) {
-    return h('div', { class: 'empty' }, h('p', {}, 'No run matches this filter.'));
-  }
-  return h(
-    'div',
-    { class: 'empty' },
-    h('h2', {}, 'No runs yet'),
-    h('p', {}, 'Every check and decompose run in this repository is listed here. '
-      + 'Run one from the repository’s root to see it.'),
-    h('p', {}, 'Break a task file into obligations:'),
-    h('pre', {}, 'acceptance decompose --task current-task.md'),
-    h('p', {}, 'Or review a change against it, calling the model where no recording exists:'),
-    h('pre', {}, 'acceptance check --task current-task.md --base <revision> --mode record'),
-    h('p', { class: 'muted' }, 'Then reload this page.'),
-  );
+// The page a repository with no runs opens on (#465): three lines on how to
+// make one, and nothing else, so a newcomer meets no empty table.
+function firstRun(screen) {
+  const command = (text) => h('code', { class: 'mono' }, text);
+  screen.append(h('div', { class: 'first-run', 'data-first-run': true },
+    h('h1', {}, 'No runs yet'),
+    h('p', {}, 'Each time ', command('acceptance decompose'), ' or ', command('acceptance check'),
+      ' runs in this repository, it is recorded here.'),
+    h('p', {}, 'To break a task file into obligations, run ',
+      command('acceptance decompose --task <task file>'), ' from the repository’s root.'),
+    h('p', {}, 'To review a change against it, run ',
+      command('acceptance check --task <task file> --base <revision> --mode record'),
+      ', then reload this page.')));
+}
+
+function emptyState() {
+  return h('div', { class: 'empty' }, h('p', {}, 'No run matches this filter.'));
 }
 
 function filterBar(entries, active) {
@@ -118,6 +124,10 @@ function draw(screen, listing) {
 
 function build(screen, listing) {
   const entries = listing.runs;
+  if (!entries.length && !listing.unreadable.length) {
+    firstRun(screen);
+    return;
+  }
   const active = new URLSearchParams(location.search).get('filter') || 'all';
   const shown = applyFilter(entries, active);
   const now = new Date();
@@ -131,6 +141,8 @@ function build(screen, listing) {
         { class: 'screen-title' },
         h('h1', {}, 'Runs'),
         h('p', {}, 'Every check and decompose run in this repository, newest first.'),
+        h('p', { class: 'muted', 'data-disk': true }, diskSpace(listing),
+          ' To delete old ones, run ', h('code', { class: 'mono' }, 'acceptance runs prune --keep N'), '.'),
       ),
       entries.length ? filterBar(entries, active) : null,
     ),
@@ -138,13 +150,13 @@ function build(screen, listing) {
 
   screen.append(
     table({
-      columns: COLUMNS,
+      columns: columns(),
       rows: shown.map((entry) => ({ entry, cells: row(entry, now) })),
       rowHref: (r) => `/runs/${encodeURIComponent(r.entry.run.run_id)}`,
-      empty: emptyState(entries.length > 0),
-      // The fixed columns and gaps take about 1,080px, so the Task column
+      empty: emptyState(),
+      // The fixed columns and gaps take about 1,100px, so the Task column
       // keeps at least 200px before the table scrolls sideways in its frame.
-      minWidth: 1280,
+      minWidth: 1300,
     }),
   );
 
@@ -157,8 +169,5 @@ function build(screen, listing) {
     );
   }
 
-  const key = legend(['live', 'replayed'], { explain: true });
-  key.append(h('span', {}, 'Evidence cost is what every answer cost when it was first '
-    + 'recorded, replayed ones included.'));
-  screen.append(key);
+  screen.append(legend(['live', 'replayed'], { explain: true }));
 }

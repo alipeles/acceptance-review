@@ -12,11 +12,12 @@ import { getJSON } from '../api.js';
 import { h } from '../dom.js';
 import { list as formatList, screen as format } from './obligation-format.js';
 import { rawToggle, rich } from './stage.js';
+import { marked } from '../terms.js';
 
 const link = (href, text, attrs = {}) => h('a', { href, 'data-link': true, ...attrs }, text);
 
 function rating(r, attrs = {}) {
-  return h('span', { class: `rating rating-${r.state}`, 'data-rating': r.label, ...attrs }, r.label);
+  return h('span', { class: `rating rating-${r.state}`, 'data-rating': r.label, ...attrs }, marked(r.label));
 }
 
 function head(header) {
@@ -36,7 +37,7 @@ function head(header) {
         h('span', { class: 'mono obligation-id' }, header.id),
         nav.length ? h('div', { class: 'stage-nav obligation-nav' }, nav) : null),
       h('div', { class: `verdict-box rating-box-${v.state}`, 'data-verdict': v.state },
-        h('span', { class: 'verdict-label' }, v.label),
+        h('span', { class: 'verdict-label' }, marked(v.label)),
         h('span', { class: 'verdict-text' }, rich(v.text)))),
   );
 }
@@ -97,7 +98,7 @@ function checkLine(c) {
     c.test ? [' · ', h('span', { class: 'mono' }, c.test)] : null,
     ': ',
     h('span', { class: `check-result${c.kills ? ' verdict-kills' : c.kind === 'verdict' ? ' verdict-passes' : ''}` }, c.result),
-    c.tier ? h('span', { class: `tier tier-${c.tier}`, 'data-tier': c.tier }, c.tier) : null,
+    c.tier ? h('span', { class: `tier tier-${c.tier}`, 'data-tier': c.tier }, marked(c.tier)) : null,
     c.text ? h('span', { class: 'muted block' }, c.text) : null);
 }
 
@@ -124,7 +125,7 @@ function defectsBody(b) {
       h('span', { class: 'muted step-sub' }, d.stateNote),
       d.caughtBy.length ? h('span', { class: 'mono step-sub' }, `caught by ${d.caughtBy.join(', ')}`) : null),
     h('div', { class: 'cell-stack', 'data-label': 'Evidence tier' },
-      h('span', { class: `tier tier-${d.tier || 'none'}`, 'data-tier': d.tier || 'none' }, d.tierText),
+      h('span', { class: `tier tier-${d.tier || 'none'}`, 'data-tier': d.tier || 'none' }, marked(d.tierText)),
       d.tierNote ? h('span', { class: 'muted step-sub' }, d.tierNote) : null)));
   parts.push(h('div', { class: 'table-frame chain-defects' }, h('div', { class: 'chain-defects-inner' }, cols, list)));
   return parts;
@@ -135,7 +136,7 @@ function ratingBody(b) {
   parts.push(h('p', { class: 'rating-line' },
     b.rating ? rating({ state: b.rating.replace(/_/g, '-'), label: b.rating }) : h('span', { class: 'muted' }, 'not rated'),
     b.counts ? h('span', { class: 'mono' }, ` ${b.counts}`) : null,
-    b.tier ? [' · tier ', h('span', { class: `tier tier-${b.tier}`, 'data-tier': b.tier }, b.tier)] : null));
+    b.tier ? [' · tier ', h('span', { class: `tier tier-${b.tier}`, 'data-tier': b.tier }, marked(b.tier))] : null));
   if (b.explanation) parts.push(h('p', { class: 'muted' }, `Stored explanation: ${b.explanation}`));
   if (b.rules.length) {
     parts.push(h('div', { class: 'rules' },
