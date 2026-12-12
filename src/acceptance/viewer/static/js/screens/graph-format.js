@@ -1096,7 +1096,8 @@ function stepDetail(graph, node) {
       { k: 'Claims', v: joined(out(node.id).map(ref), 'none taken from it') },
     ];
     if (!u.decided) meta.push({ k: 'Note', v: 'The model did not decide this piece exactly once, so it feeds claims by default.' });
-    return { id: node.id, kind, title: node.label, mono: false, body: node.text, meta, tests: [], link: stageLink };
+    // The box's label is the reason cut short; the body carries it whole (#513).
+    return { id: node.id, kind, title: u.unit_id, mono: true, body: node.text, meta, tests: [], link: stageLink };
   }
   if (node.step === 'draft') {
     const d = node.draft;
@@ -1157,7 +1158,13 @@ function foldDetail(graph, box) {
       { k: 'Worst', v: DEFECT_WORDS[box.status] || box.status || 'none' },
       { k: 'Defects', v: defectCounts(box.defects) || String(box.defects.length) },
     ],
-    tests: box.defects.map((d) => ({ name: d.label, id: d.ref, reason: DEFECT_WORDS[d.status] || d.status || '' })),
+    // Each defect by its id, then its whole description: its box's label is
+    // the description cut short (#513).
+    tests: box.defects.map((d) => ({
+      name: d.ref,
+      id: d.ref,
+      reason: [DEFECT_WORDS[d.status] || d.status, d.text].filter(Boolean).join(': '),
+    })),
     link,
   };
 }
@@ -1213,7 +1220,10 @@ export function detail(graph, id, open = [], unfold = []) {
   const sources = graph.edges.filter((e) => e.target === id);
   const targets = graph.edges.filter((e) => e.source === id);
   const refs = (list, end) => list.map((e) => byId[e[end]]).filter(Boolean).map((n) => n.ref);
-  const base = { id, title: node.label, mono: false, body: node.text, tests: [] };
+  // Headed by the node's id, never its label: a task sentence's, a claim's
+  // and a defect's label is its text cut short, and the body carries it whole
+  // (#513). A test's label is its name, which the test case keeps.
+  const base = { id, title: node.ref, mono: true, body: node.text, tests: [] };
   switch (node.kind) {
     case 'task_text': {
       const decision = (graph.steps.task_text_to_claims || []).find((u) => u.node_id === id);
@@ -1283,7 +1293,7 @@ export function detail(graph, id, open = [], unfold = []) {
         { k: 'Catches', v: joined(refs(sources, 'source'), 'nothing') },
       ];
       if (node.set_aside_reason) meta.push({ k: 'Set aside', v: node.set_aside_reason });
-      return { ...base, kind: 'Test', mono: true, meta, link: callLink(runId, node, node.stage) };
+      return { ...base, title: node.label, kind: 'Test', mono: true, meta, link: callLink(runId, node, node.stage) };
     }
     default:
       return { ...base, kind: node.kind, meta: [], link: null };
