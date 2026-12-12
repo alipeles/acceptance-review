@@ -154,6 +154,51 @@ def test_a_missing_recording_names_the_stages_own_model(store):
     assert "tests/prompts" in str(error)
 
 
+def test_a_missing_recording_lists_what_the_key_covers_instead_of_guessing_a_prompt_edit(
+    store,
+):
+    """A miss has many causes, so the full text names every part of the request
+    the key hashes and leaves the reader to find which moved (#236). It must
+    not presume a prompt edit, must tell a reader whose inputs moved not to
+    re-record, and must still give the prompt-test re-record command — but only
+    behind confirming that a prompt edit is the cause."""
+    client = ModelClient(
+        model="anthropic/claude-sonnet-5",
+        mode=Mode.REPLAY,
+        store=store,
+        completion_fn=_exploding_completion_fn,
+    )
+
+    with pytest.raises(TranscriptNotFoundError) as caught:
+        client.complete(MESSAGES, Verdict)
+
+    text = str(caught.value)
+    # Every top-level field `build_request` can put into the hash is named.
+    request_fields = {
+        "messages": "system prompt",
+        "model": "the model",
+        "temperature": "temperature",
+        "seed": "seed",
+        "response_schema": "response schema",
+        "partition": "partition",
+        "stage_controls": "stage's own controls",
+        "reasoning_effort": "reasoning effort",
+    }
+    for phrase in request_fields.values():
+        assert phrase in text, phrase
+    assert "inputs the stage was given" in text
+    assert "change set" in text
+    # No presumed cause.
+    assert "most likely" not in text
+    assert "not the presumed one" in text
+    # A moved input is steered away from re-recording.
+    assert "re-recording the corpus will not help" in text
+    # The re-record command survives, and only after the confirmation clause.
+    command = "ACCEPTANCE_RECORD=1 pytest tests/prompts -q"
+    assert command in text
+    assert text.index("If you have confirmed a prompt was edited") < text.index(command)
+
+
 def test_malformed_json_is_rejected_with_a_typed_error(store):
     """On the default model, Claude since #413 — the same typed error an
     OpenAI reply gets (`test_a_reply_from_any_provider_gets_the_same_typed_error`)."""

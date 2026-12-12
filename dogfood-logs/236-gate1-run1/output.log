@@ -1,0 +1,100 @@
+run c471473e9f7253cc
+  obligations: 8 synthesized, 8 after linking
+  continue this run with: --continue c471473e9f7253cc
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,399     559    0.0%   $0.0084   $0.0084           7.4s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,809   1,548    0.0%   $0.0223   $0.0223          11.2s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     403       0       —   $0.0000   $0.0000           0.7s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     671      21    0.0%   $0.0001   $0.0001           1.4s
+  this run spent $0.0308 on 4 live call(s); the evidence cost $0.0308 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0308 this run, $0.0308 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 8 from 8 claim(s); 2 unit(s) set aside as background
+
+  miss-error-no-guessed-cause  [requested_behavior/explicit, code_and_tests]
+     The error raised when a replay-mode model call finds no recorded transcript
+     explains the miss without asserting or presuming a specific cause such as an edited
+     prompt.
+     look for: The error message text for a replay miss does not state or imply that a
+     prompt edit (or any single cause) is the reason; it presents possible causes
+     neutrally.
+     < claim-01 (line 3): When a model call in replay mode finds no recorded transcript,
+       the error it raises must explain the miss without guessing at its cause.
+     < claim-03 (line 9): An edited prompt is one example of such a change, not the
+       conclusion.
+
+  miss-error-states-key-coverage  [requested_behavior/explicit, code_and_tests]
+     The replay-miss error states that the request key covers the prompt and messages,
+     the model, the seed and other determinism controls, the response schema, and the
+     inputs the stage was given.
+     look for: The error message lists all five components of the request key: prompt
+     and messages, model, seed and other determinism controls, response schema, and
+     stage inputs.
+     < claim-02 (line 4): It states what the request key covers — the prompt and
+       messages, the model, the seed and the other determinism controls, the response
+       schema, and the inputs the stage was given — so the reader can work out which of
+       those moved.
+
+  miss-error-prompt-edit-as-example  [requested_behavior/explicit, code_and_tests]
+     The replay-miss error presents an edited prompt as one example of a change that can
+     cause the miss, not as the conclusion.
+     look for: The message mentions a prompt edit only as one possible example among
+     other changes to the key components.
+     < claim-03 (line 9): An edited prompt is one example of such a change, not the
+       conclusion.
+
+  miss-error-keeps-rerecord-command-conditional  [requested_behavior/explicit, code_and_tests]
+     The replay-miss error still includes the command that re-records the prompt-quality
+     tests, framed as the action to take once the reader has confirmed a prompt edit is
+     the cause.
+     look for: The message text contains the re-record command for prompt-quality tests,
+     conditioned on confirming a prompt edit as the cause.
+     < claim-04 (line 9): The command that re-records the prompt-quality tests stays in
+       the message, offered as what to do once the reader has confirmed that a prompt
+       edit is the cause.
+
+  miss-error-no-rerecord-corpus-for-changed-inputs  [requested_behavior/explicit, code_and_tests]
+     The replay-miss error does not direct a reader whose inputs changed (e.g. a
+     different change set between recording and replay) to re-record the recorded
+     corpus; it lets such a reader identify an input change as a cause.
+     look for: The message does not instruct re-recording the corpus for the changed-
+     inputs case, and names changed inputs (such as a differing change set under review)
+     as a possible cause.
+     < claim-05 (line 11): A reader whose inputs changed, for instance because the
+       change set under review differed between the recording and the replay, is not
+       directed to re-record the recorded corpus.
+
+  no-request-key-computation-change  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how request keys are computed.
+     look for: Request key computation code appearing modified in the diff.
+     < claim-08 (line 25): How request keys are computed does not change.
+
+  no-prompt-or-schema-changes  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter any prompt or response schema.
+     look for: Prompt text or response schema definitions appearing modified in the
+     diff.
+     < claim-09 (line 26): No prompt or response schema changes.
+
+  no-cli-or-embedding-error-change  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter the short command-line form of the error or the
+     embedding-request error.
+     look for: Modifications to the short command-line error form or the embedding-
+     request error handling appearing in the diff.
+     < claim-10 (line 27): The short command-line form of the error, and the embedding-
+       request error, are out of scope.
+
+Units set aside as background (no claim was built from these):
+  - unit-06 (line 18): Today the full error text says the most likely cause is that a
+    prompt was edited, and tells the reader to re-record.
+    reason: It describes the current behavior of the error text, which is the state
+    being changed and not a requirement.
+  - unit-07 (line 19): A miss caused by a changed change set was once reported this way,
+    and following the advice would have re-recorded everything for nothing.
+    reason: It recounts a past incident motivating the change and states no requirement
+    on the delivered change.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+
