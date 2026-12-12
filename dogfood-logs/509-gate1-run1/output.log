@@ -1,0 +1,88 @@
+run d1c0b97d34d388c5
+  obligations: 7 synthesized, 7 after linking
+  continue this run with: --continue d1c0b97d34d388c5
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,301     436    0.0%   $0.0070   $0.0070           6.0s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,664   1,334    0.0%   $0.0198   $0.0198           8.3s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     353       0       —   $0.0000   $0.0000           1.8s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     633      19    0.0%   $0.0001   $0.0001           1.5s
+  this run spent $0.0269 on 4 live call(s); the evidence cost $0.0269 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0269 this run, $0.0269 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 7 from 6 claim(s); 2 unit(s) set aside as background
+
+  test-text-starts-at-first-decorator  [requested_behavior/explicit, code_and_tests]
+     The text recorded by test discovery for a decorated test begins at the test's first
+     decorator line rather than its `def` line.
+     look for: Discovered text for a decorated test starts with the first decorator
+     (e.g. `@pytest.mark.parametrize(...)`) and includes the def line and body.
+     < claim-01 (line 3): When test discovery records the text of a test it found, that
+       text must begin at the test's first decorator, not at its `def` line.
+
+  parametrize-inputs-reach-later-stages  [requested_behavior/explicit, code_and_tests]
+     For a test decorated with `@pytest.mark.parametrize`, the recorded test text
+     includes the parametrize decorator and its listed inputs, so later stages see the
+     inputs the test runs with.
+     look for: Text of a parametrized test as read by later stages contains the
+     parametrize decorator with its input list.
+     < claim-02 (line 4): A test written with `@pytest.mark.parametrize` then carries
+       its listed inputs into every later stage that reads the test's text, so those
+       stages can judge the inputs the test actually runs with.
+
+  undecorated-test-text-unchanged  [requested_behavior/explicit, code_and_tests]
+     The recorded text of a test with no decorators is identical to what it is today,
+     beginning at the `def` line.
+     look for: Discovered text for an undecorated test is unchanged compared to current
+     output, starting at the def line.
+     < claim-03 (line 7): A test with no decorators keeps the same text it has today.
+
+  definition-start-rule-shared  [constraint/explicit, code_only]
+     The rule for where a definition starts (first decorator, or `def` line when none)
+     is implemented once and shared by test discovery and the pair-judgement context-
+     assembly code, not duplicated.
+     look for: A single shared helper for the definition start line is called from both
+     test discovery and the pair-judgement context code, with no second copy of the
+     logic.
+     < claim-04 (line 9): The rule for where a definition starts (its first decorator,
+       or its `def` line when it has none) should live in one place, shared by test
+       discovery and by the code that assembles context for the pair judgement, rather
+       than being written twice.
+
+  pair-judgement-context-uses-shared-rule  [requested_behavior/entailed, code_and_tests]
+     The code assembling context for the pair judgement determines where a definition
+     starts using the same rule (first decorator, or `def` line when none).
+     look for: Context assembled for the pair judgement for a decorated definition
+     begins at its first decorator.
+     < claim-04 (line 9): The rule for where a definition starts (its first decorator,
+       or its `def` line when it has none) should live in one place, shared by test
+       discovery and by the code that assembles context for the pair judgement, rather
+       than being written twice.
+
+  no-change-to-test-discovery-selection  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter which tests are discovered or the reasons for their
+     discovery.
+     look for: Changes to test selection or discovery-reason logic appearing in the
+     diff, or a different set of discovered tests and reasons for the same input.
+     < claim-07 (line 23): Which tests are discovered, and why, does not change.
+
+  no-change-to-later-stage-text-use  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how later stages use the test text.
+     look for: Modifications to later-stage code that consumes the test text appearing
+     in the diff.
+     < claim-08 (line 24): No change to how later stages use the test text.
+
+Units set aside as background (no claim was built from these):
+  - unit-05 (line 16): Today discovery slices a test's text from its `def` line to its
+    last line, so `@pytest.mark.parametrize` and the cases it lists are cut off.
+    reason: Describes current behavior of discovery, explaining the defect; no
+    requirement itself.
+  - unit-06 (line 17): The pair judgement's context builder already starts definitions
+    at their first decorator, using its own helper.
+    reason: Describes existing state of the context builder and its helper; it informs
+    the sharing requirement but states nothing the change must do itself.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+

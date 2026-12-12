@@ -34,7 +34,7 @@ import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from acceptance.evidence.discovery import DiscoveredTest
+from acceptance.evidence.discovery import DiscoveredTest, definition_start_line
 from acceptance.mutation.region import Region, regions_for
 from acceptance.review_state import ChangeSet, Defect
 
@@ -100,10 +100,6 @@ def _definitions(tree: ast.AST):
             yield node.name, node, None
 
 
-def _start(node: ast.AST) -> int:
-    return min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])])
-
-
 def _is_project_source(relative: PurePosixPath) -> bool:
     directories = relative.parts[:-1]
     if any(part in _SKIP_DIRS or part.startswith(".") for part in directories):
@@ -133,7 +129,7 @@ class CodeIndex:
                 continue
             seen: set[tuple[str, int]] = set()
             for name, node, cls in _definitions(tree):
-                start = _start(node)
+                start = definition_start_line(node)
                 if (name, start) in seen:
                     continue
                 seen.add((name, start))
@@ -170,14 +166,14 @@ def _enclosing(tree: ast.Module, line: int) -> tuple[int, int, int | None] | Non
     for _, node, cls in _definitions(tree):
         if isinstance(node, ast.ClassDef):
             continue
-        start, end = _start(node), node.end_lineno or node.lineno
+        start, end = definition_start_line(node), node.end_lineno or node.lineno
         if start <= line <= end and (best is None or start >= best[0]):
             best = (start, end, cls.lineno if cls else None)
     if best is not None:
         return best
     for node in tree.body:
         if node.lineno <= line <= (node.end_lineno or node.lineno):
-            return (_start(node), node.end_lineno or node.lineno, None)
+            return (definition_start_line(node), node.end_lineno or node.lineno, None)
     return None
 
 
@@ -317,7 +313,7 @@ def _test_text(test: DiscoveredTest, root: Path, context: TargetedContext) -> li
         if name not in local:
             continue
         relative, lines, node = local.pop(name)
-        start = _start(node)
+        start = definition_start_line(node)
         helpers.append(_span_text(lines, start, node.end_lineno or start, None))
         context.included.append(f"test helper: {relative}:{start} {name}")
 
