@@ -49,7 +49,7 @@ from acceptance.execution.user_command import (
     sandbox_config,
     save_test_command,
 )
-from acceptance.llm import LLMError, Mode, ModelClient
+from acceptance.llm import LLMError, Mode, ModelClient, TranscriptNotFoundError
 from acceptance.model_base import PersistableModel
 from acceptance.mutation.settings import ExecutionSettings
 from acceptance.pipeline import parsed_block_count, run_review
@@ -619,6 +619,18 @@ def _report_usage(runs: RunStore, run_id: str) -> None:
     §16 report and the persisted review never see this (#264).
     """
     print(render_footer(runs.path_for(run_id)), file=sys.stderr)
+
+
+def _model_error_text(exc: LLMError) -> str:
+    """What the CLI prints for a model error.
+
+    A missing recording gets its short form, which names the call and says to
+    re-run with `--mode record` (#501). Its full text advises re-recording the
+    prompt tests, which is the fix in a test run and the wrong one here.
+    """
+    if isinstance(exc, TranscriptNotFoundError):
+        return exc.cli_message
+    return str(exc)
 
 
 def _report_failed_run(runs: RunStore, run_id: str) -> None:
@@ -1427,7 +1439,7 @@ def main(argv: list[str] | None = None) -> int:
             _report_failed_run(runs, run_id)
             return 1
         except LLMError as exc:
-            print(f"acceptance: model error: {exc}", file=sys.stderr)
+            print(f"acceptance: model error: {_model_error_text(exc)}", file=sys.stderr)
             _report_failed_run(runs, run_id)
             return 1
         # The CLI's §16 invocation has no --repo flag and always means "here".
@@ -1494,7 +1506,7 @@ def main(argv: list[str] | None = None) -> int:
             _report_failed_run(runs, run_id)
             return 1
         except LLMError as exc:
-            print(f"acceptance: model error: {exc}", file=sys.stderr)
+            print(f"acceptance: model error: {_model_error_text(exc)}", file=sys.stderr)
             _report_failed_run(runs, run_id)
             return 1
         if args.json:
@@ -1547,7 +1559,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"acceptance: error: {exc}", file=sys.stderr)
             return 1
         except LLMError as exc:
-            print(f"acceptance: model error: {exc}", file=sys.stderr)
+            print(f"acceptance: model error: {_model_error_text(exc)}", file=sys.stderr)
             return 1
         if args.json:
             print(

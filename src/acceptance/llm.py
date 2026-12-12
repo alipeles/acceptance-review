@@ -118,7 +118,17 @@ class SchemaValidationError(LLMError):
 
 
 class TranscriptNotFoundError(LLMError):
-    """REPLAY mode found no recorded transcript for a request."""
+    """REPLAY mode found no recorded transcript for a request.
+
+    `str(error)` is the full explanation, for a test run. `cli_message` is
+    what a person at the command line needs: which call had no recording and
+    that `--mode record` makes it (#501). The advice about prompt tests is
+    only in the full text, because a CLI user is not running one.
+    """
+
+    def __init__(self, message: str, cli_message: str | None = None) -> None:
+        super().__init__(message)
+        self.cli_message = cli_message or message
 
 
 class ControlNotHonouredError(LLMError):
@@ -1108,9 +1118,14 @@ class ModelClient:
 
         if record is None:
             if self.mode is Mode.REPLAY:
+                # The model the request names, which is the stage's own when
+                # it has one (#501). `self.model` is only the run's default.
+                what = (
+                    f"stage={stage or UNKNOWN_STAGE!r}, model={request['model']}, "
+                    f"response_model={response_model.__name__}"
+                )
                 raise TranscriptNotFoundError(
-                    f"no recorded transcript for request {key} "
-                    f"(model={self.model}, response_model={response_model.__name__}); "
+                    f"no recorded transcript for request {key} ({what}); "
                     "REPLAY mode does not fall back to a live call.\n"
                     "\n"
                     "The request key hashes the whole request, INCLUDING the system "
@@ -1120,7 +1135,11 @@ class ModelClient:
                     "assertions still hold:\n"
                     "    ACCEPTANCE_RECORD=1 pytest tests/prompts -q\n"
                     "Recording makes live calls AND runs the assertions, so a prompt "
-                    "that degrades quality fails rather than silently re-recording."
+                    "that degrades quality fails rather than silently re-recording.",
+                    cli_message=(
+                        f"no recording for this call ({what}, request {key}). "
+                        "Re-run with --mode record to make it."
+                    ),
                 )
             started = time.perf_counter()
             record = self._persist_live_call(key, request, parse_as or response_model, stage)
