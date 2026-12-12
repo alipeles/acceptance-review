@@ -11,13 +11,17 @@
 // window. Clicking pins it: the panel keeps it, everything not upstream or
 // downstream of it is dimmed, and the pin is kept in the URL (`?pin=<node>`)
 // so the view can be linked and reloaded. Clicking it again lets go.
+//
+// A button in each gap between two columns unhides the steps there (#488):
+// pressing it inserts one column per step, and pressing it again removes them.
+// The open gaps are kept in the URL too (`?open=<gap>,<gap>`).
 
 import { getJSON } from '../api.js';
 import { clear, h } from '../dom.js';
 import { tabBar } from '../tabs.js';
 import { screen as formatRun } from './run-format.js';
 import { head } from './run.js';
-import { detail, graphPath, screen as format, SIZE } from './graph-format.js';
+import { detail, graphPath, openGaps, screen as format, SIZE, unfoldKeys } from './graph-format.js';
 
 const LEGEND = [
   ['plain', 'supported'],
@@ -26,25 +30,45 @@ const LEGEND = [
   ['undecided', 'needs a person or undecided'],
 ];
 
-function legend(check) {
-  return h('div', { class: 'graph-legend' },
-    check
-      ? LEGEND.map(([tone, label]) => h('span', { class: 'graph-legend-item' },
-        h('span', { class: `graph-swatch tone-${tone}`, 'aria-hidden': 'true' }), label))
-      : null,
+// `steps`: whether any gap is open, which adds the tint of a step's output.
+function legend(check, steps) {
+  const items = [
+    ...(check ? LEGEND : []),
+    ...(steps ? [['step', 'a step’s own output'], ['merge', 'a merge']] : []),
+  ];
+  return h('div', { class: 'graph-legend', 'data-legend': true },
+    items.map(([tone, label]) => h('span', { class: 'graph-legend-item' },
+      h('span', { class: `graph-swatch tone-${tone}`, 'aria-hidden': 'true' }), label)),
     h('span', { class: 'muted' },
       'Hover or focus a node to read it below. Click it to pin it and trace its line through the run.'));
 }
 
-function heads(view) {
-  return h('div', { class: 'graph-heads', style: { width: `${view.width}px` } },
-    view.columns.map((c) => h('div', {
-      class: c.applies ? 'graph-head' : 'graph-head is-na',
-      'data-column': c.key,
-      style: { left: `${c.x}px`, width: `${SIZE.width}px` },
-    },
-    h('div', { class: 'graph-head-title' }, c.title),
-    h('div', { class: 'graph-head-sub', 'data-column-sub': c.key }, c.applies ? c.sub : c.note))));
+// The column headings, and the button in each gap between two of the five
+// columns (#488). `onGap(gap)` runs when a button is pressed.
+function heads(view, onGap) {
+  const columns = view.columns.map((c) => h('div', {
+    class: ['graph-head', c.applies ? '' : 'is-na', c.step ? 'is-step' : ''].filter(Boolean).join(' '),
+    'data-column': c.key,
+    title: c.note || null,
+    style: { left: `${c.x}px`, width: `${SIZE.width}px` },
+  },
+  h('div', { class: 'graph-head-title' }, c.title),
+  h('div', { class: 'graph-head-sub', 'data-column-sub': c.key }, c.applies ? c.sub : c.note),
+  c.step ? h('a', { href: c.link, 'data-link': true, class: 'graph-head-link', 'data-step-link': c.key }, 'Open the stage screen') : null));
+  const buttons = view.gaps.filter((g) => g.offer !== 'none').map((g) => h('button', {
+    type: 'button',
+    class: ['graph-gap', `is-${g.offer}`, g.open || view.pin === g.id ? 'is-on' : ''].filter(Boolean).join(' '),
+    'data-gap': g.key,
+    'data-offer': g.offer,
+    'aria-label': g.aria,
+    'aria-expanded': g.offer === 'toggle' ? String(g.open) : null,
+    'aria-pressed': g.offer === 'about' ? String(view.pin === g.id) : null,
+    title: g.aria,
+    disabled: g.offer === 'missing' ? true : null,
+    style: { left: `${g.x + Math.round((g.width - 68) / 2)}px` },
+    onclick: () => onGap(g),
+  }, g.label));
+  return h('div', { class: 'graph-heads', style: { width: `${view.width}px` } }, columns, buttons);
 }
 
 // An id as an attribute value in SVG markup.
@@ -91,10 +115,16 @@ export async function renderGraph(screen, params) {
   top.append(tabBar(run.summary.run, 'graph'));
   screen.append(top);
 
-  let pin = new URLSearchParams(location.search).get('pin');
+  const query = new URLSearchParams(location.search);
+  let pin = query.get('pin');
+  // The gaps whose steps are unhidden (#488), kept in the URL beside the pin.
+  let open = openGaps(graph, query.get('open'));
+  // The obligations whose defects are unfolded, kept in the URL too.
+  let unfold = unfoldKeys(graph, query.get('unfold'));
   let hover = null;
-  let view = format(graph, pin);
+  let view = format(graph, pin, open, unfold);
   pin = view.pin;
+  unfold = view.unfold;
 
   const body = h('div', { class: 'graph-screen', 'data-graph': view.kind });
   screen.append(body);
@@ -102,26 +132,22 @@ export async function renderGraph(screen, params) {
     body.append(h('div', { class: 'notice', 'data-empty': true }, view.empty));
     return;
   }
-  body.append(legend(view.kind === 'check'));
+  let key = legend(view.kind === 'check', open.length > 0);
+  body.append(key);
 
-  const holder = document.createElement('div');
-  // Parsed from markup, so the SVG namespace comes from the HTML parser and no
-  // URL appears in a shipped file (tests/test_viewer.py checks for any).
-  holder.innerHTML = `<svg class="graph-lines" aria-hidden="true" width="${view.width}" height="${view.height}"></svg>`;
-  const svg = holder.firstChild;
-  const buttons = {};
-  const canvas = h('div', { class: 'graph-canvas', style: { width: `${view.width}px`, height: `${view.height}px` } }, svg);
   const panel = h('aside', { class: 'graph-panel', 'aria-live': 'polite', 'aria-label': 'The node in view', 'data-panel': true });
+  let svg = null;
+  let buttons = {};
 
   const showPanel = () => {
     clear(panel);
-    const d = pin ? view.detail : hover ? detail(graph, hover) : null;
+    const d = pin ? view.detail : hover ? detail(graph, hover, open, unfold) : null;
     panel.append(panelBody(d));
     if (pin) panel.append(h('div', { class: 'graph-panel-state muted' }, 'Pinned. Click it again, or press Escape, to let go.'));
   };
 
   const redraw = () => {
-    view = format(graph, pin);
+    view = format(graph, pin, open, unfold);
     svg.innerHTML = paths(view.edges);
     for (const n of view.nodes) {
       const b = buttons[n.id];
@@ -129,41 +155,108 @@ export async function renderGraph(screen, params) {
       b.classList.toggle('is-pinned', n.pinned);
       b.setAttribute('aria-pressed', n.pinned ? 'true' : 'false');
     }
+    for (const g of view.gaps) {
+      const b = box.querySelector(`[data-gap="${g.key}"]`);
+      if (b && g.offer === 'about') {
+        b.classList.toggle('is-on', view.pin === g.id);
+        b.setAttribute('aria-pressed', String(view.pin === g.id));
+      }
+    }
     showPanel();
   };
 
+  const remember = () => history.replaceState(null, '', graphPath(graph.run_id, pin, open, unfold));
+
+  // Pinning a defect, or a test, whose defects are folded unfolds their
+  // obligation, which moves nodes, so the graph is drawn afresh.
   const setPin = (next) => {
     pin = next;
-    history.replaceState(null, '', graphPath(graph.run_id, pin));
-    redraw();
+    const wanted = format(graph, pin, open, unfold).unfold;
+    if (wanted.join(',') !== unfold.join(',')) {
+      unfold = wanted;
+      build();
+    } else {
+      redraw();
+    }
+    remember();
   };
 
-  for (const n of view.nodes) {
-    const b = h('button', {
-      type: 'button',
-      class: `graph-node tone-${n.tone} kind-${n.kind}`,
-      'data-node': n.id,
-      'data-tone': n.tone,
-      'aria-label': n.aria,
-      'aria-pressed': 'false',
-      style: { left: `${n.x}px`, top: `${n.y}px`, width: `${SIZE.width}px`, height: `${SIZE.height}px` },
-      onclick: () => setPin(pin === n.id ? null : n.id),
-      onmouseenter: () => { hover = n.id; showPanel(); },
-      onmouseleave: () => { hover = null; showPanel(); },
-      onfocus: () => { hover = n.id; showPanel(); },
-      onblur: () => { hover = null; showPanel(); },
-    },
-    h('span', { class: n.mono ? 'graph-node-label mono' : 'graph-node-label' }, n.label),
-    h('span', { class: 'graph-node-sub' }, n.sub));
-    buttons[n.id] = b;
-    canvas.append(b);
-  }
+  // Clicking an obligation's box of defects unfolds them, or folds them again.
+  const toggleFold = (n) => {
+    unfold = n.open ? unfold.filter((k) => k !== n.fold) : unfoldKeys(graph, [...unfold, n.fold].join(','));
+    // Folding hides a pinned defect, or a pinned test's defect, and the pin
+    // would unfold it again, so folding lets go of that pin.
+    if (n.open && pin && format(graph, pin, open, unfold).unfold.includes(n.fold)) pin = null;
+    hover = null;
+    build();
+    remember();
+    const again = box.querySelector(`[data-node="${CSS.escape(n.id)}"]`);
+    if (again) again.focus();
+  };
 
   const box = h('div', {
     class: 'graph-box',
     'data-graph-box': true,
     onkeydown: (event) => { if (event.key === 'Escape' && pin) setPin(null); },
-  }, heads(view), canvas);
+  });
+
+  // Draws the headings, the gap buttons and every node for the open gaps.
+  // Positions change when a gap opens or a box unfolds, so the nodes are drawn afresh.
+  const build = () => {
+    view = format(graph, pin, open, unfold);
+    pin = view.pin;
+    const fresh = legend(view.kind === 'check', open.length > 0);
+    key.replaceWith(fresh);
+    key = fresh;
+    clear(box);
+    const holder = document.createElement('div');
+    // Parsed from markup, so the SVG namespace comes from the HTML parser and no
+    // URL appears in a shipped file (tests/test_viewer.py checks for any).
+    holder.innerHTML = `<svg class="graph-lines" aria-hidden="true" width="${view.width}" height="${view.height}"></svg>`;
+    svg = holder.firstChild;
+    buttons = {};
+    const canvas = h('div', { class: 'graph-canvas', style: { width: `${view.width}px`, height: `${view.height}px` } }, svg);
+    for (const n of view.nodes) {
+      const b = h('button', {
+        type: 'button',
+        class: `graph-node tone-${n.tone} kind-${n.kind}${n.added ? ' is-added' : ''}${n.open ? ' is-open' : ''}`,
+        'data-node': n.id,
+        'data-tone': n.tone,
+        'aria-label': n.aria,
+        'aria-pressed': 'false',
+        ...(n.kind === 'fold' ? { 'aria-expanded': String(n.open), 'data-fold': n.fold } : {}),
+        style: { left: `${n.x}px`, top: `${n.y}px`, width: `${SIZE.width}px`, height: `${SIZE.height}px` },
+        onclick: () => (n.kind === 'fold' ? toggleFold(n) : setPin(pin === n.id ? null : n.id)),
+        onmouseenter: () => { hover = n.id; showPanel(); },
+        onmouseleave: () => { hover = null; showPanel(); },
+        onfocus: () => { hover = n.id; showPanel(); },
+        onblur: () => { hover = null; showPanel(); },
+      },
+      h('span', { class: n.mono ? 'graph-node-label mono' : 'graph-node-label' }, n.label),
+      h('span', { class: 'graph-node-sub' }, n.sub));
+      buttons[n.id] = b;
+      canvas.append(b);
+    }
+    box.append(heads(view, onGap), canvas);
+    redraw();
+  };
+
+  // A gap with steps opens or closes them; the one with nothing to unhide
+  // pins its note in the panel instead.
+  function onGap(g) {
+    if (g.offer === 'about') {
+      setPin(pin === g.id ? null : g.id);
+      return;
+    }
+    if (g.offer !== 'toggle') return;
+    open = g.open ? open.filter((k) => k !== g.key) : openGaps(graph, [...open, g.key].join(','));
+    hover = null;
+    build();
+    remember();
+    const again = box.querySelector(`[data-gap="${g.key}"]`);
+    if (again) again.focus();
+  }
+
   body.append(box, panel);
-  redraw();
+  build();
 }

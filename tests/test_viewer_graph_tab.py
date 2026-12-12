@@ -128,10 +128,13 @@ def _node() -> str:
     return node
 
 
-def _harness(graph: dict, pin: str | None = None) -> dict:
+def _harness(graph: dict, pin: str | None = None, unfold: list[str] | str = "all") -> dict:
+    """The Graph tab's formatting for `graph`, run under Node. Every obligation's
+    defects are unfolded unless `unfold` says otherwise; tests/test_viewer_graph_fold.py
+    covers the folded view."""
     out = subprocess.run(
         [_node(), str(HARNESS), str(FORMAT_JS)],
-        input=json.dumps({"graph": graph, "pin": pin}),
+        input=json.dumps({"graph": graph, "pin": pin, "unfold": unfold}),
         capture_output=True,
         text=True,
         check=True,
@@ -164,10 +167,12 @@ def _groups(graph: dict) -> set[str]:
 @pytest.mark.parametrize("run_id", RUNS)
 def test_every_node_and_line_comes_from_the_graph_the_api_returns(graphs, drawn, run_id):
     graph, screen = graphs[run_id], drawn[run_id]["screen"]
-    assert {n["id"] for n in screen["nodes"]} == {n["id"] for n in graph["nodes"]} | _groups(graph)
+    # Unfolded, each obligation's box of defects stays above them as a heading.
+    drawn_ids = {n["id"] for n in screen["nodes"] if n["kind"] != "fold"}
+    assert drawn_ids == {n["id"] for n in graph["nodes"]} | _groups(graph)
     assert {e["id"] for e in screen["edges"]} == {_edge_id(e) for e in graph["edges"]}
     for node in screen["nodes"]:
-        if node["kind"] != "group":
+        if node["kind"] not in ("group", "fold"):
             source = next(n for n in graph["nodes"] if n["id"] == node["id"])
             assert node["label"] == source["label"]
 
@@ -373,7 +378,16 @@ def test_every_node_can_be_reached_and_read_with_the_keyboard(drawn, run_id):
     assert "'aria-label': n.aria" in source
     for node in drawn[run_id]["screen"]["nodes"]:
         assert node["aria"].startswith(
-            ("task text: ", "claim: ", "obligation: ", "defect: ", "test: ", "tests, grouped: ")
+            (
+                "task text: ",
+                "claim: ",
+                "obligation: ",
+                "defect: ",
+                "defects, folded: ",
+                "defects, unfolded: ",
+                "test: ",
+                "tests, grouped: ",
+            )
         )
         d = drawn[run_id]["details"][node["id"]]
         assert d and d["title"] and d["link"]
@@ -406,6 +420,19 @@ def test_each_click_through_link_opens_the_screen_it_names_for_its_node(
         if node_id.startswith("group:"):
             group = next(g for g in graph["tests"]["groups"] if f"group:{g['kind']}" == node_id)
             assert rest == f"stages/{quote(group['stage'])}"
+        elif node_id.startswith("fold:"):
+            # A box of defects links to their obligation, or, with none saved,
+            # to the step that listed them.
+            key = node_id[len("fold:") :]
+            expected = (
+                f"stages/{quote('defect enumeration')}"
+                if key == "~unsaved"
+                else (f"obligations/{quote(key, safe='')}")
+            )
+            assert rest == expected
+        elif node_id.startswith("gap:"):
+            # The gap with nothing to unhide (#488) links to its one step.
+            assert rest == f"stages/{quote('defect enumeration')}"
         elif node["kind"] == "obligation":
             assert rest == f"obligations/{quote(node['ref'], safe='')}"
         elif node["kind"] in ("task_text", "claim"):
@@ -515,7 +542,7 @@ CHROME = (
 
 @pytest.mark.parametrize("run_id", [GRAPH_RUN, D466_RUN])
 def test_the_screen_draws_every_node_in_a_browser_with_no_page_error(
-    server, drawn, tmp_path, run_id
+    server, graphs, drawn, tmp_path, run_id
 ):
     """Load the page in headless Chrome and read the DOM it drew.
 
@@ -549,5 +576,7 @@ def test_the_screen_draws_every_node_in_a_browser_with_no_page_error(
     dom = out.stdout
     assert "could not be drawn" not in dom
     assert "Uncaught" not in out.stderr
-    assert dom.count("data-node=") == len(drawn[run_id]["screen"]["nodes"])
+    # The bare URL draws every obligation folded.
+    folded = _harness(graphs[run_id], unfold=[])["screen"]
+    assert dom.count("data-node=") == len(folded["nodes"])
     assert 'data-panel=""' in dom

@@ -1,0 +1,162 @@
+Obligations: 17 from 17 claim(s); 2 unit(s) set aside as background
+
+  unhide-steps  [requested_behavior/explicit, code_and_tests]
+     The owner can unhide the hidden pipeline steps in the graph screen.
+     look for: The owner can reveal the hidden step columns through the screen's
+     controls.
+     < claim-03 (line 5): Let the owner unhide them.
+
+  gap-button-with-count  [requested_behavior/explicit, code_and_tests]
+     Each gap between two adjacent columns shows a button labelled with the number of
+     steps hidden in that gap.
+     look for: A button in each column gap whose label shows the hidden-step count for
+     that gap.
+     < claim-04 (line 7): Each gap between two columns gets a button saying how many
+       steps are hidden there.
+
+  gap-toggle-inserts-removes-columns  [requested_behavior/explicit, code_and_tests]
+     Pressing a gap button inserts one column per hidden step between the two columns,
+     and pressing it again removes those columns.
+     look for: Clicking a gap button adds N step columns in that gap; clicking again
+     removes them.
+     < claim-05 (line 8): Pressing it inserts one column per step between the two
+       columns, and pressing it again removes them.
+
+  step-unit-classification  [requested_behavior/explicit, code_and_tests]
+     The gap between task text and claims holds the unit classification step, showing
+     one node per piece of task text with its decision and reason, and the background
+     pieces grouped into a single node.
+     look for: Opening that gap shows a column with a node per task-text piece showing
+     decision and reason, plus one grouped background node.
+     < claim-06 (line 9): The steps are:
+     < claim-07 (line 11): between task text and claims, unit classification: one node
+       per piece of task text with its decision and reason, with the background pieces
+       grouped into one node;
+
+  step-synthesis-and-linking  [requested_behavior/explicit, code_and_tests]
+     The gap between claims and obligations holds a synthesis column (one node per draft
+     obligation joined to the claims it cites) and an obligation linking column (one
+     node per kept obligation joined to the drafts it came from), where a merge is two
+     lines meeting at one node marked as a merge.
+     look for: Opening that gap shows draft nodes linked to claims, and linking nodes
+     linked to drafts, with merges drawn as two lines meeting at a node marked as merge.
+     < claim-06 (line 9): The steps are:
+     < claim-08 (line 14): between claims and obligations, synthesis (one node per draft
+       obligation, joined to the claims it cites) and obligation linking (one node per
+       obligation it kept, joined to the drafts it came from, so that a merge is two
+       lines meeting at one node, marked as a merge);
+
+  step-defect-enumeration-no-column  [requested_behavior/explicit, code_and_tests]
+     For the gap between obligations and defects, which holds only defect enumeration,
+     no column is inserted and the detail panel states that the step's output is the
+     defects column itself.
+     look for: Pressing that gap's button inserts no column and the detail panel shows a
+     message that the output is the defects column.
+     < claim-06 (line 9): The steps are:
+     < claim-09 (line 18): between obligations and defects, only defect enumeration,
+       whose output is the defects column itself, so there is nothing to insert and the
+       detail panel says so;
+
+  step-test-discovery-runs-judgement  [requested_behavior/explicit, code_and_tests]
+     The gap between defects and tests holds columns for test discovery, the sandboxed
+     test runs, and the judgement of each test against each defect.
+     look for: Opening that gap shows test discovery, sandboxed test run, and test-
+     against-defect judgement columns.
+     < claim-06 (line 9): The steps are:
+     < claim-10 (line 21): between defects and tests, test discovery, the sandboxed test
+       runs and the judgement of each test against each defect.
+
+  step-nodes-tinted  [requested_behavior/explicit, code_and_tests]
+     Nodes in step columns are tinted so they read as intermediate, distinct from the
+     main columns.
+     look for: Step-column nodes rendered with a distinct tint compared with main-column
+     nodes.
+     < claim-11 (line 24): A step's nodes are tinted so they read as intermediate, and a
+       step column's heading links to that step's Stage screen.
+
+  step-heading-links-stage  [requested_behavior/explicit, code_and_tests]
+     A step column's heading is a link to that step's Stage screen.
+     look for: Clicking a step column heading navigates to the corresponding Stage
+     screen.
+     < claim-11 (line 24): A step's nodes are tinted so they read as intermediate, and a
+       step column's heading links to that step's Stage screen.
+
+  interaction-carries-through-steps  [requested_behavior/explicit, code_and_tests]
+     Hover, pin and the coloured path back to the task text work across inserted step
+     columns.
+     look for: Hovering or pinning a node in or beyond a step column colours the path
+     back to the task text passing through the inserted columns.
+     < claim-12 (line 25): Hover, pin and the coloured path back to the task text carry
+       through the inserted columns.
+
+  step-nodes-from-graph-api  [requested_behavior/explicit, code_and_tests]
+     Each step column's nodes are built from that step's saved output for the run,
+     obtained through the run's graph API.
+     look for: Step column nodes match the step's saved output and are fetched via the
+     run's graph API.
+     < claim-13 (line 26): Each step column's nodes come from that step's saved output
+       for the run, through the run's graph API.
+
+  closed-gaps-unchanged  [requested_behavior/explicit, code_and_tests]
+     With every gap closed, the screen is unchanged from its prior behaviour and
+     appearance.
+     look for: The screen with all gaps closed matches the screen before this change.
+     < claim-14 (line 30): With every gap closed the screen is unchanged.
+
+  left-columns-stable  [requested_behavior/explicit, code_and_tests]
+     Opening or closing a gap leaves the positions of the columns to its left unchanged.
+     look for: Columns left of a toggled gap stay at the same position.
+     < claim-15 (line 30): Opening or closing a gap does not move the columns to its
+       left.
+
+  gap-state-in-url  [requested_behavior/explicit, code_and_tests]
+     Each gap's open or closed state is stored in the URL, so loading a URL or reloading
+     restores the same opened gaps.
+     look for: Toggling a gap changes the URL; loading that URL shows the same gaps
+     open.
+     < claim-16 (line 31): A gap's open or closed state is kept in the URL, so an opened
+       view can be linked and reloaded.
+
+  decompose-first-two-gaps  [requested_behavior/explicit, code_and_tests]
+     For a decompose run, only the first two gaps offer buttons.
+     look for: A decompose run's graph shows gap buttons only for the first two gaps.
+     < claim-17 (line 32): A `decompose` run offers the first two gaps only.
+
+  plain-svg-dom-no-external  [constraint/explicit, code_only]
+     The feature is implemented with plain SVG and DOM, with no graph library, and
+     fetches nothing from another host.
+     look for: No graph library dependency and no requests to external hosts in the
+     change.
+     < claim-18 (line 37): Plain SVG and DOM, with no graph library and nothing fetched
+       from another host.
+
+  no-unrequested-changes-drawn  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not draw unrequested changes.
+     look for: Drawing of unrequested changes appearing in the diff or rendered screen.
+     < claim-19 (line 42): Unrequested changes are not drawn.
+
+Units set aside as background (no claim was built from these):
+  - unit-01 (line 3): The run viewer's Graph tab draws one run in five columns: task
+    text, claims, obligations, defects and tests.
+    reason: Describes the current state of the Graph tab, which is context for the
+    change.
+  - unit-02 (line 4): The steps that turned each column into the next are hidden.
+    reason: States the present situation that the change addresses, not a requirement
+    itself.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+run 9544ce229e535d42
+  obligations: 17 synthesized, 17 after linking
+  continue this run with: --continue 9544ce229e535d42
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,787     996    0.0%   $0.0135   $0.0135          13.8s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   3,396   3,025    0.0%   $0.0383   $0.0383          17.9s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     704       0       —   $0.0000   $0.0000           1.9s
+  this run spent $0.0519 on 3 live call(s); the evidence cost $0.0519 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0519 this run, $0.0519 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+
+exit 0

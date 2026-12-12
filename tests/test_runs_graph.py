@@ -33,7 +33,7 @@ import pytest
 from acceptance.call_subjects import SubjectKind, subjects_of
 from acceptance.defects.pair_mapping import JEV_STAGE
 from acceptance.report import render_report
-from acceptance.runs import Runs, read_calls, read_review
+from acceptance.runs import Runs, read_calls, read_review, read_stage_output
 from acceptance.runs_graph import (
     DefectStatus,
     GraphNodeKind,
@@ -45,6 +45,7 @@ from acceptance.viewer.api import ApiContext, dispatch
 from acceptance.viewer.server import make_server
 from tests.viewer_runs import (
     ABSORBED,
+    ADDED,
     ASIDE_CATCHING_TEST,
     ASIDE_REASON,
     ASIDE_TEST,
@@ -52,6 +53,7 @@ from tests.viewer_runs import (
     EXCLUSION,
     FINAL,
     FIXTURE_CHECK,
+    GRAPH_ADDED_RUN,
     GRAPH_NO_DEFECT_RUN,
     GRAPH_NO_PAIRS_RUN,
     GRAPH_ONE_SURVIVOR_RUN,
@@ -412,3 +414,51 @@ def test_reading_the_graph_writes_nothing(repo, runs):
         _cli(repo, "run", run_id, "--graph", "--json")
     assert digest() == before
     assert reports() == rendered
+
+
+# --- the steps between defects and tests (#488) -------------------------------------
+
+
+@pytest.mark.parametrize("run_id", CHECKS)
+def test_the_pair_steps_catches_are_the_stored_verdicts_that_catch(repo, runs, run_id):
+    directory = _root(repo) / run_id
+    step = runs.graph(run_id).steps.defects_to_tests
+    executed = read_stage_output(directory, "execution tier")
+    judged = read_stage_output(directory, "defect-to-test pair mapping")
+    if executed is None and judged is None:
+        assert step is None
+        return
+    verdicts = [*(executed.verdicts if executed else []), *(judged.verdicts if judged else [])]
+    assert step.judged == len(verdicts)
+    assert step.catching == sum(1 for v in verdicts if v.kills)
+    assert step.unjudged == len(judged.unjudged if judged else [])
+    catching = list(dict.fromkeys((v.defect_id, v.test_id) for v in verdicts if v.kills))
+    assert [(c.defect_id, c.test_id) for c in step.catches] == catching
+    stored = {(v.defect_id, v.test_id): v for v in reversed(verdicts) if v.kills}
+    for c in step.catches:
+        assert c.reason == stored[(c.defect_id, c.test_id)].reason
+        assert c.tier in ("static", "defect-killed")
+
+
+def test_the_pair_steps_catches_name_the_call_that_judged_the_pair(repo, runs):
+    calls = read_calls(_root(repo) / FIXTURE_CHECK)
+    step = runs.graph(FIXTURE_CHECK).steps.defects_to_tests
+    assert step.catches
+    for c in step.catches:
+        assert c.calls
+        call = calls[c.calls[0] - 1]
+        assert call["stage"] in (JEV_STAGE, "defect-to-test pair mapping")
+        subjects = subjects_of(call)
+        assert c.defect_id in subjects.ids(SubjectKind.DEFECT)
+        assert c.test_id in subjects.ids(SubjectKind.TEST)
+
+
+def test_a_decompose_run_and_a_run_without_pair_output_have_no_pair_step(runs):
+    assert runs.graph(D466_RUN).steps.defects_to_tests is None
+    assert runs.graph(GRAPH_NO_PAIRS_RUN).steps.defects_to_tests is None
+
+
+def test_an_obligation_open_question_judgment_added_is_listed_as_such(runs):
+    step = runs.graph(GRAPH_ADDED_RUN).steps.claims_to_obligations
+    assert step.from_open_questions == [ADDED]
+    assert ADDED not in {d.id for d in step.drafts} | {o.id for o in step.linked}

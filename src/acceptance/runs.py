@@ -1689,7 +1689,8 @@ class Runs:
     def graph(self, run_id: str) -> Any:
         """One run's whole graph (#486): task text, claims, obligations,
         defects and tests, the links between them, each step's own output
-        between task text and obligations, and every test discovery found.
+        between task text and obligations and between defects and tests
+        (#488), and every test discovery found.
         Returns `runs_graph.RunGraph`."""
         from acceptance import runs_graph
 
