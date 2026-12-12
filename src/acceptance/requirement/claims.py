@@ -9,9 +9,17 @@ claim, word for word. No model call writes a claim.
 **Every block is split, whatever heading it sits under.** The parser files text
 it cannot place — a bullet list under `## Task` (#373), a section under a heading
 it does not know — as `unclaimed`, and the requirement registry gives that text
-no id. Claims are built from all of it, `## Context` included: the heading is
-shown to the model as a hint and is never the decision. That is what ends
-#373's loss without teaching the parser more headings.
+no id. Claims are built from all of it: the heading is shown to the model as a
+hint and is never the decision. That is what ends #373's loss without teaching
+the parser more headings.
+
+**`## Context` is the one exception, and the parse decides it, not the model.**
+The task-file format defines that section as background that is never a
+requirement (#212), and §5 step 1 uses an explicit heading when there is one.
+Its sentences are still units, so a run shows them set aside, but each comes
+out of `split_units` already decided `background`, is never offered to the
+model, and so never becomes a claim (#510: offered to the model, two Context
+sentences came back `unsure` and became claims).
 
 **An undecided unit feeds claims.** A unit the answer leaves out, or decides more
 than once, is treated as `feeds` and recorded as an unusable answer. Building a
@@ -37,7 +45,7 @@ from acceptance.requirement.task_file import ParsedTaskFile
 from acceptance.review_state import Claim, ClaimSet, MandateUnit, UnitDecision
 from acceptance.supplied_ids import UnusableAnswer, UnusableAnswerLog, constrain, scan
 
-__all__ = ["UNIT_STAGE", "build_claims", "split_units"]
+__all__ = ["CONTEXT_REASON", "UNIT_STAGE", "build_claims", "split_units"]
 
 UNIT_STAGE = "unit classification"
 
@@ -78,24 +86,34 @@ class _UnitDecisions(StrictResponseModel):
     decisions: list[_UnitAnswer]
 
 
+#: The reason recorded on a unit the parse placed under `## Context`.
+CONTEXT_REASON = (
+    "Under the task file's Context section, which is background and never a requirement."
+)
+
+
 def split_units(parsed: ParsedTaskFile) -> list[MandateUnit]:
     """Every sentence of every block the parser produced, in document order.
 
-    Returned undecided — `decision` is `feeds` and `decided` False — so that a
-    unit nothing has ruled on reads as one that feeds claims.
+    A unit from `## Context` comes back decided `background`, with
+    `CONTEXT_REASON`: the format settles it, so no answer is asked for. Every
+    other unit is returned undecided — `decision` is `feeds` and `decided`
+    False — so that a unit nothing has ruled on reads as one that feeds claims.
     """
     blocks = sorted(
         [
-            *parsed.behavior,
-            *parsed.constraints,
-            *parsed.scope_exclusions,
-            *parsed.completion_expectations,
-            *parsed.context,
-            *parsed.unclaimed,
+            *((span, False) for span in parsed.behavior),
+            *((span, False) for span in parsed.constraints),
+            *((span, False) for span in parsed.scope_exclusions),
+            *((span, False) for span in parsed.completion_expectations),
+            *((span, True) for span in parsed.context),
+            *((span, False) for span in parsed.unclaimed),
         ],
-        key=lambda span: (span.start, span.end),
+        key=lambda entry: (entry[0].start, entry[0].end),
     )
-    pieces = [piece for block in blocks for piece in sentence_spans(block)]
+    pieces = [
+        (piece, is_context) for block, is_context in blocks for piece in sentence_spans(block)
+    ]
     headings = _headings(parsed.source)
     width = max(2, len(str(len(pieces))))
     return [
@@ -104,10 +122,13 @@ def split_units(parsed: ParsedTaskFile) -> list[MandateUnit]:
             heading=_heading_before(headings, _line_of(parsed.source, piece.start)),
             line=_line_of(parsed.source, piece.start),
             span=piece,
-            decision=UnitDecision.FEEDS,
-            decided=False,
+            **(
+                {"decision": UnitDecision.BACKGROUND, "reason": CONTEXT_REASON, "decided": True}
+                if is_context
+                else {"decision": UnitDecision.FEEDS, "decided": False}
+            ),
         )
-        for ordinal, piece in enumerate(pieces, start=1)
+        for ordinal, (piece, is_context) in enumerate(pieces, start=1)
     ]
 
 
@@ -119,31 +140,37 @@ def build_claims(
     """Decide each unit of the mandate, and build a claim from every one that feeds.
 
     One call for the whole mandate, so each unit is judged with the rest in
-    view. A mandate with no units makes no call.
+    view. Only the units the parse left undecided are offered: a `## Context`
+    unit is neither shown nor decidable. A mandate with no such unit makes no
+    call.
     """
     units = split_units(parsed)
     if not units:
         return ClaimSet()
 
-    unit_ids = [unit.id for unit in units]
-    messages = assemble(
-        [
-            Block(BlockKind.INSTRUCTIONS, _SYSTEM_PROMPT),
-            Block(BlockKind.SUBJECT, _user_prompt(units)),
-        ]
-    )
-    allowed = {"unit_id": unit_ids}
-    result = client.complete(
-        messages,
-        constrain(_UnitDecisions, allowed),
-        parse_as=_UnitDecisions,
-        stage=UNIT_STAGE,
-        subjects=CallSubjects.mandate(),
-    )
-    if unusable_answers is not None:
-        unusable_answers.record(scan(result, allowed, UNIT_STAGE))
+    open_units = [unit for unit in units if not unit.decided]
+    answered: dict[str, MandateUnit] = {}
+    if open_units:
+        unit_ids = [unit.id for unit in open_units]
+        messages = assemble(
+            [
+                Block(BlockKind.INSTRUCTIONS, _SYSTEM_PROMPT),
+                Block(BlockKind.SUBJECT, _user_prompt(open_units)),
+            ]
+        )
+        allowed = {"unit_id": unit_ids}
+        result = client.complete(
+            messages,
+            constrain(_UnitDecisions, allowed),
+            parse_as=_UnitDecisions,
+            stage=UNIT_STAGE,
+            subjects=CallSubjects.mandate(),
+        )
+        if unusable_answers is not None:
+            unusable_answers.record(scan(result, allowed, UNIT_STAGE))
+        answered = {unit.id: unit for unit in _apply(open_units, result, unusable_answers)}
 
-    decided = _apply(units, result, unusable_answers)
+    decided = [answered.get(unit.id, unit) for unit in units]
     claims = [
         Claim(
             id="claim-" + unit.id.removeprefix("unit-"),

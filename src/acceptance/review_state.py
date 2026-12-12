@@ -819,8 +819,10 @@ class MandateUnit(_Model):
 
     Built by the code from the parse, never by the model, in document order.
     Every block the parser produces is split into units, including text it could
-    not place under a known heading and text under `## Context` — the heading is
-    recorded as a hint for the decision and is never the decision itself.
+    not place under a known heading — the heading is recorded as a hint for the
+    decision and is never the decision itself. Text under `## Context` is the
+    exception (#510): the format defines it as background, so its units are
+    built already decided `background` and never offered to the model.
 
     `line` is the 1-based line the unit starts on. `decision` and `reason` are
     the model's answer about this unit; `decided` is False when the answer did

@@ -1,0 +1,105 @@
+run 5f3727bfca88adff
+  obligations: 7 synthesized, 7 after linking
+  continue this run with: --continue 5f3727bfca88adff
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,292     394    0.0%   $0.0065   $0.0065           6.4s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,795   1,501    0.0%   $0.0218   $0.0218          10.2s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     375       0       —   $0.0000   $0.0000           0.3s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     678      21    0.0%   $0.0001   $0.0001           1.2s
+  this run spent $0.0284 on 4 live call(s); the evidence cost $0.0284 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0284 this run, $0.0284 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 7 from 7 claim(s); 3 unit(s) set aside as background
+
+  price-table-matches-published  [requested_behavior/explicit, code_and_tests]
+     The price table in src/acceptance/providers.py holds Anthropic's published prices
+     for Claude Sonnet 5.5 and Claude Haiku 5.5, including cache read and cache write
+     prices, so run cost is computed from them.
+     look for: Price entries for Sonnet 5.5 and Haiku 5.5 in src/acceptance/providers.py
+     (input, output, cache read, cache write) equal Anthropic's published values.
+     < claim-01 (line 3): Correct the Claude model prices the tool uses to work out what
+       a run cost, and make the error for a missing recording useful to the person who
+       sees it.
+     < claim-02 (line 6): The price table in `src/acceptance/providers.py` must match
+       Anthropic's published prices for Claude Sonnet 5.5 and Claude Haiku 5.5,
+       including their cache read and cache write prices, and say in a comment the date
+       the prices were checked.
+
+  price-table-check-date-comment  [requested_behavior/explicit, code_and_tests]
+     A comment in the price table states the date on which the prices were checked.
+     look for: A comment next to the price table in src/acceptance/providers.py giving
+     the date of the price check.
+     < claim-02 (line 6): The price table in `src/acceptance/providers.py` must match
+       Anthropic's published prices for Claude Sonnet 5.5 and Claude Haiku 5.5,
+       including their cache read and cache write prices, and say in a comment the date
+       the prices were checked.
+
+  missing-recording-error-names-stage-model  [requested_behavior/explicit, code_and_tests]
+     When ModelClient.complete finds no recording in replay mode, the raised error names
+     the model used by the calling stage, even when it differs from the run's default
+     model.
+     look for: A replay-mode call with no recording from a stage using a non-default
+     model raises an error whose message contains that stage's model name, not the
+     default model's.
+     < claim-01 (line 3): Correct the Claude model prices the tool uses to work out what
+       a run cost, and make the error for a missing recording useful to the person who
+       sees it.
+     < claim-03 (line 11): When `ModelClient.complete` in `src/acceptance/llm.py` finds
+       no recording in replay mode, the error must name the model of the stage that made
+       the call, which may differ from the run's default model.
+
+  cli-error-suggests-record-mode  [requested_behavior/explicit, code_and_tests]
+     When the missing-recording error reaches a command-line user, the message briefly
+     tells them to re-run with `--mode record`.
+     look for: CLI output for a missing recording in replay mode includes a short
+     instruction to re-run with `--mode record`.
+     < claim-01 (line 3): Correct the Claude model prices the tool uses to work out what
+       a run cost, and make the error for a missing recording useful to the person who
+       sees it.
+     < claim-04 (line 13): When the error reaches a user of the command line, it must
+       say briefly to re-run with `--mode record`.
+
+  request-key-unchanged  [requested_behavior/explicit, code_and_tests]
+     The request key computed for every model call is unchanged by this change, so
+     existing recordings still match.
+     look for: Request keys for the same model calls are identical before and after the
+     change.
+     < claim-05 (line 18): The request key of every model call stays the same.
+
+  no-other-model-prices  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not add or alter prices for models other than Sonnet 5.5, Haiku 5.5
+     and Opus 5.5.
+     look for: Price table entries for any other model appearing added or modified in
+     the diff.
+     < claim-09 (line 29): Prices for models other than Sonnet 5.5, Haiku 5.5 and Opus
+       5.5.
+
+  no-haiku-long-prompt-pricing  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not introduce higher prices for Haiku 5.5 prompts over 100,000
+     tokens.
+     look for: Token-threshold or long-prompt tiered pricing logic for Haiku 5.5
+     appearing in the diff.
+     < claim-10 (line 30): Higher prices for Haiku 5.5 prompts over 100,000 tokens.
+
+Units set aside as background (no claim was built from these):
+  - unit-06 (line 22): The table prices Sonnet 5.5 cache reads at $0.20 per million
+    tokens.
+    reason: Under the task file's Context section, which is background and never a
+    requirement.
+  - unit-07 (line 22): The Haiku 5.5 cache prices were worked out from the usual
+    multipliers rather than read from the price page.
+    reason: Under the task file's Context section, which is background and never a
+    requirement.
+  - unit-08 (line 24): Today the missing-recording error names the client's default
+    model and gives long advice about re-recording prompt tests.
+    reason: Under the task file's Context section, which is background and never a
+    requirement.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+
+
+Unusable answer (synthesis): listed as uncited but an obligation cites it, so the citation stands
+  affected: claim-01

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from acceptance.change.diff import extract_change_set
 from acceptance.pipeline import run_review
-from acceptance.requirement.claims import UNIT_STAGE, build_claims, split_units
+from acceptance.requirement.claims import CONTEXT_REASON, UNIT_STAGE, build_claims, split_units
 from acceptance.requirement.task_file import parse_task_file
 from acceptance.review_state import ObligationType, Reference, UnitDecision
 from acceptance.serialization import canonical_json
@@ -132,7 +132,7 @@ def test_a_unit_marked_background_yields_no_claim_and_unsure_yields_one():
         text = next(unit.span.text for unit in units if unit.id == unit_id)
         if "local time today" in text:
             return "background"
-        if "added last year" in text:
+        if "ends in Z" in text:
             return "unsure"
         return "feeds"
 
@@ -141,15 +141,74 @@ def test_a_unit_marked_background_yields_no_claim_and_unsure_yields_one():
 
     assert "The export writes dates in local time today." not in claimed
     assert "Make it write them in UTC." in claimed
-    assert "The clock module was added last year." in claimed
+    assert "Every exported date ends in Z." in claimed
     assert _unit_with(claim_set.units, "local time").decision is UnitDecision.BACKGROUND
-    assert _unit_with(claim_set.units, "added last year").decision is UnitDecision.UNSURE
+    assert _unit_with(claim_set.units, "ends in Z").decision is UnitDecision.UNSURE
+
+
+# --- ## Context (#510) -------------------------------------------------------
+
+
+def test_a_context_unit_is_built_already_decided_background():
+    units = split_units(parse_task_file(_MANDATE))
+
+    context = _unit_with(units, "added last year")
+    assert context.decision is UnitDecision.BACKGROUND
+    assert context.decided is True
+    assert context.reason == CONTEXT_REASON
+    assert all(not unit.decided for unit in units if unit is not context)
+
+
+@pytest.mark.parametrize("answer", ["feeds", "unsure"])
+def test_a_context_sentence_yields_no_claim_whatever_the_model_would_answer(answer):
+    """#510: two Context sentences came back `unsure` and became claims. The
+    model answering `feeds` or `unsure` for every unit offered must not reach
+    a Context sentence."""
+    claim_set = build_claims(parse_task_file(_MANDATE), _all(answer))
+
+    assert "The clock module was added last year." not in [c.text for c in claim_set.claims]
+    assert _unit_with(claim_set.units, "added last year").decision is UnitDecision.BACKGROUND
+
+
+def test_a_context_unit_is_neither_shown_to_nor_decidable_by_the_model():
+    calls: list = []
+    build_claims(parse_task_file(_MANDATE), _client(lambda u, p: "feeds", calls))
+
+    (call,) = calls
+    context_id = _unit_with(split_units(parse_task_file(_MANDATE)), "added last year").id
+    assert context_id not in _supplied_enum("unit_id", **call)
+    prompt = "\n".join(m["content"] for m in call["messages"] if isinstance(m["content"], str))
+    assert "added last year" not in prompt
+
+
+def test_a_context_sentence_under_a_sub_heading_yields_no_claim():
+    mandate = _MANDATE.replace(
+        "The clock module was added last year.\n",
+        "The clock module was added last year.\n\n### Measured\nNine dates were wrong.\n",
+    )
+    claim_set = build_claims(parse_task_file(mandate), _all("feeds"))
+
+    claimed = [claim.text for claim in claim_set.claims]
+    assert "Nine dates were wrong." not in claimed
+    assert "The clock module was added last year." not in claimed
+
+
+def test_a_mandate_whose_only_text_is_context_makes_no_call():
+    calls: list = []
+    claim_set = build_claims(
+        parse_task_file("## Context\nThe clock module was added last year.\n"),
+        _client(lambda u, p: "feeds", calls),
+    )
+
+    assert calls == []
+    assert claim_set.claims == []
+    assert [unit.decision for unit in claim_set.units] == [UnitDecision.BACKGROUND]
 
 
 def test_a_claim_is_its_units_span_word_for_word_and_shares_its_number():
     claim_set = build_claims(parse_task_file(_MANDATE), _all("feeds"))
 
-    assert len(claim_set.claims) == len(claim_set.units)
+    assert len(claim_set.claims) == len([unit for unit in claim_set.units if unit.feeds])
     by_unit = {unit.id: unit for unit in claim_set.units}
     for claim in claim_set.claims:
         unit = by_unit[claim.unit_id]
@@ -204,13 +263,13 @@ def test_a_unit_decided_twice_is_background_only_if_both_answers_say_so():
     assert {a.returned_id for a in log.answers} == {first.id, second.id}
 
 
-def test_the_call_offers_only_the_mandates_unit_ids():
+def test_the_call_offers_only_the_mandates_undecided_unit_ids():
     calls: list = []
     build_claims(parse_task_file(_MANDATE), _client(lambda u, p: "feeds", calls))
 
     assert len(calls) == 1
     units = split_units(parse_task_file(_MANDATE))
-    assert _supplied_enum("unit_id", **calls[0]) == [unit.id for unit in units]
+    assert _supplied_enum("unit_id", **calls[0]) == [unit.id for unit in units if not unit.decided]
 
 
 def test_a_mandate_with_no_units_makes_no_call():
@@ -282,6 +341,27 @@ def test_the_pipeline_builds_claims_and_records_them_in_review_state(tmp_path):
     assert [unit.id for unit in review.claim_set.units] == [
         unit.id for unit in split_units(parse_task_file(_MANDATE))
     ]
-    assert len(review.claim_set.claims) == len(review.claim_set.units)
+    assert len(review.claim_set.claims) == len(review.claim_set.units) - 1
     restored = type(review).model_validate(review.to_dict())
     assert restored.claim_set == review.claim_set
+
+
+def test_the_pipeline_builds_no_claim_from_a_context_sentence(tmp_path):
+    """#510, through `run_review`: the default double marks every unit it is
+    offered `feeds`, so a Context sentence reaching the model would come back a
+    claim. Fails if the pipeline stops routing through the Context exclusion."""
+    repo, base, head = _repo(tmp_path)
+    review = run_review(
+        task_text=_MANDATE,
+        change_set=extract_change_set(repo, base, head),
+        repo=repo,
+        client=client_dispatching({}),
+        reviewed_revision=head,
+    )
+
+    claimed = [claim.text for claim in review.claim_set.claims]
+    assert "Make it write them in UTC." in claimed
+    assert "The clock module was added last year." not in claimed
+    context = _unit_with(review.claim_set.units, "added last year")
+    assert context.decision is UnitDecision.BACKGROUND
+    assert context.reason == CONTEXT_REASON

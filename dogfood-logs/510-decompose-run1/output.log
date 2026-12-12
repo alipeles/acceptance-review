@@ -1,0 +1,77 @@
+run 1123a4daac5b8b31
+  obligations: 6 synthesized, 6 after linking
+  continue this run with: --continue 1123a4daac5b8b31
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,097     322    0.0%   $0.0054   $0.0054           5.8s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,560   1,048    0.0%   $0.0168   $0.0168           8.0s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     260       0       —   $0.0000   $0.0000           0.4s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     554      21    0.0%   $0.0001   $0.0001           1.5s
+  this run spent $0.0222 on 4 live call(s); the evidence cost $0.0222 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0222 this run, $0.0222 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 6 from 5 claim(s); 2 unit(s) set aside as background
+
+  context-text-never-claim  [requested_behavior/explicit, code_and_tests]
+     No sentence under a task file's `## Context` heading, including under sub-headings
+     within it, ever becomes a claim.
+     look for: Running the task-file reader on a file with a `## Context` section yields
+     no claims from that section's text.
+     < claim-01 (line 3): Text under a task file's `## Context` heading must never
+       become a claim.
+
+  context-set-aside-by-code  [requested_behavior/explicit, code_and_tests]
+     Sentences under `## Context`, including those under sub-headings inside it, are set
+     aside as background deterministically by the task-file reading code, with no model
+     call to decide them.
+     look for: No model request is made for Context sentences, and they are classified
+     as background by the parsing code.
+     < claim-02 (line 3): Its sentences, including those under a sub-heading inside
+       Context, are set aside as background by the code that reads the task file,
+       without asking the model to decide them, and a run still lists them among the
+       units set aside as background.
+
+  context-listed-as-background-units  [requested_behavior/explicit, code_and_tests]
+     A run's output still lists the Context sentences among the units set aside as
+     background.
+     look for: The run's list of background-set-aside units includes each sentence from
+     the Context section, including sub-heading ones.
+     < claim-02 (line 3): Its sentences, including those under a sub-heading inside
+       Context, are set aside as background by the code that reads the task file,
+       without asking the model to decide them, and a run still lists them among the
+       units set aside as background.
+
+  other-parts-decided-unchanged  [requested_behavior/explicit, code_and_tests]
+     Parts of the task file outside `## Context` are decided exactly as they are today.
+     look for: Outputs for non-Context content are identical to pre-change behavior.
+     < claim-03 (line 8): Every other part of the task file is decided as it is today.
+
+  no-change-other-headings  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how text under headings other than `## Context`,
+     including `## Background`, is handled.
+     look for: Handling logic for `## Background` or other non-Context headings
+     appearing in the diff.
+     < claim-06 (line 18): Text under headings other than `## Context`, including `##
+       Background`.
+
+  no-change-task-sentence-decisions  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how a sentence under `# Task` that describes today's
+     behaviour is decided.
+     look for: Changes to the decision logic for `# Task` sentences describing current
+     behaviour appearing in the diff.
+     < claim-07 (line 19): How a sentence under `# Task` that describes today's
+       behaviour is decided.
+
+Units set aside as background (no claim was built from these):
+  - unit-04 (line 12): A recent decompose run turned two Context sentences into claims
+    after the model marked them "unsure", and both were folded into an obligation.
+    reason: Under the task file's Context section, which is background and never a
+    requirement.
+  - unit-05 (line 13): A third Context sentence in the same run was set aside correctly.
+    reason: Under the task file's Context section, which is background and never a
+    requirement.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+
