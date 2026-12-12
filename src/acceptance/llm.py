@@ -122,8 +122,10 @@ class TranscriptNotFoundError(LLMError):
 
     `str(error)` is the full explanation, for a test run. `cli_message` is
     what a person at the command line needs: which call had no recording and
-    that `--mode record` makes it (#501). The advice about prompt tests is
-    only in the full text, because a CLI user is not running one.
+    that `--mode record` makes it (#501). The full text lists what the request
+    key covers and leaves the reader to find which part moved, rather than
+    guessing a prompt edit (#236); the prompt-test re-record advice is only
+    there, because a CLI user is not running one.
     """
 
     def __init__(self, message: str, cli_message: str | None = None) -> None:
@@ -1128,11 +1130,27 @@ class ModelClient:
                     f"no recorded transcript for request {key} ({what}); "
                     "REPLAY mode does not fall back to a live call.\n"
                     "\n"
-                    "The request key hashes the whole request, INCLUDING the system "
-                    "prompt — so if this is a prompt-quality test, the most likely "
-                    "cause is that a prompt was edited and has not been re-verified "
-                    "against a real model (#146). Re-record and confirm the "
-                    "assertions still hold:\n"
+                    "The request key hashes the whole request, so a change to any "
+                    "part of it misses the recording:\n"
+                    "  - the messages: the stage's system prompt AND the inputs the "
+                    "stage was given (task text, obligations, the change set under "
+                    "review, source and tests);\n"
+                    "  - the model;\n"
+                    "  - the temperature and seed;\n"
+                    "  - the response schema;\n"
+                    "  - when set, the partition, the stage's own controls and its "
+                    "reasoning effort.\n"
+                    "Work out which of these moved before acting. An edited prompt "
+                    "is one possible cause, not the presumed one.\n"
+                    "\n"
+                    "If the inputs moved — for example the change set differs from "
+                    "the one recorded — re-recording the corpus will not help: it "
+                    "hides the cause and makes benchmark figures non-comparable. "
+                    "Find why the input changed instead.\n"
+                    "\n"
+                    "If you have confirmed a prompt was edited and not yet "
+                    "re-verified against a real model (#146), re-record the "
+                    "prompt-quality tests and confirm the assertions still hold:\n"
                     "    ACCEPTANCE_RECORD=1 pytest tests/prompts -q\n"
                     "Recording makes live calls AND runs the assertions, so a prompt "
                     "that degrades quality fails rather than silently re-recording.",

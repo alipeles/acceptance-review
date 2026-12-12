@@ -39,10 +39,11 @@ def test_editing_a_prompt_fails_with_guidance_naming_the_unverified_change(tmp_p
 
     `request_key` hashes the whole request including the system prompt, so
     editing a prompt is a cache miss. Simulate exactly that -- append a line to
-    the disposition prompt -- and assert the resulting failure identifies
-    itself as an unverified prompt change and gives the re-record command. A
+    the disposition prompt -- and assert the resulting failure names the
+    prompt as part of what the key covers and gives the re-record command. A
     cryptic hash-not-found error would leave a developer with no idea why a
-    prompt edit broke an unrelated-looking test."""
+    prompt edit broke an unrelated-looking test. The message does not presume
+    the prompt is the cause (#236): that is pinned in test_llm.py."""
     change, obligations, change_set = _adjacent_edit_case(tmp_path)
     monkeypatch.setattr(
         disposition_module,
@@ -61,7 +62,8 @@ def test_editing_a_prompt_fails_with_guidance_naming_the_unverified_change(tmp_p
         )
 
     message = str(excinfo.value)
-    assert "prompt was edited and has not been re-verified" in message
+    assert "system prompt" in message
+    assert "confirmed a prompt was edited" in message
     assert "ACCEPTANCE_RECORD=1 pytest tests/prompts" in message
 
 
