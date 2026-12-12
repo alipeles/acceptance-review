@@ -244,3 +244,72 @@ def test_existing_untouched_test_covering_a_changed_function_is_discovered(repo)
 
     test_ids = {t.test_id for t in result.tests}
     assert "test_mod.py::test_f" in test_ids
+
+
+# --- #377: files the repo ignores are never candidates ---
+
+_COVERING_TEST = "from mod import f\n\n\ndef test_f():\n    assert f() == 1\n"
+
+
+def _repo_with_change_to_f(repo: Path) -> ChangeSet:
+    (repo / "mod.py").write_text("def f():\n    return 1\n")
+    base = _commit(repo, "base")
+    (repo / "mod.py").write_text("def f():\n    return 2\n")
+    head = _commit(repo, "head")
+    return extract_change_set(repo, base, head)
+
+
+def test_test_file_under_a_gitignored_directory_is_never_a_candidate(repo):
+    (repo / ".gitignore").write_text("scratch/\n")
+    (repo / "test_mod.py").write_text(_COVERING_TEST)
+    change_set = _repo_with_change_to_f(repo)
+    # Written after the commits, as a stray checkout would be: untracked and ignored.
+    (repo / "scratch" / "other-project" / "tests").mkdir(parents=True)
+    (repo / "scratch" / "other-project" / "tests" / "test_foreign.py").write_text(_COVERING_TEST)
+
+    result = discover_tests(repo, change_set)
+
+    test_ids = {t.test_id for t in result.tests}
+    assert "test_mod.py::test_f" in test_ids
+    assert not any(t.file.startswith("scratch/") for t in result.tests)
+    assert result.files_scanned == 1
+
+
+def test_test_file_matched_by_acceptance_ignore_is_never_a_candidate(repo):
+    (repo / ".acceptance").mkdir()
+    (repo / ".acceptance" / "ignore").write_text("vendored/\n")
+    (repo / "test_mod.py").write_text(_COVERING_TEST)
+    (repo / "vendored").mkdir()
+    (repo / "vendored" / "test_vendored.py").write_text(_COVERING_TEST)
+    change_set = _repo_with_change_to_f(repo)
+
+    result = discover_tests(repo, change_set)
+
+    test_ids = {t.test_id for t in result.tests}
+    assert "test_mod.py::test_f" in test_ids
+    assert not any(t.file.startswith("vendored/") for t in result.tests)
+
+
+def test_untracked_test_file_git_does_not_ignore_is_still_a_candidate(repo):
+    change_set = _repo_with_change_to_f(repo)
+    (repo / "test_new_untracked.py").write_text(_COVERING_TEST)
+
+    result = discover_tests(repo, change_set)
+
+    assert "test_new_untracked.py::test_f" in {t.test_id for t in result.tests}
+
+
+def test_outside_git_acceptance_ignore_and_fixed_exclusions_still_apply(tmp_path):
+    repo = tmp_path
+    _write(repo, "mod.py", "def f():\n    return 2\n")
+    _write(repo, "test_mod.py", _COVERING_TEST)
+    for folder in ("build", "vendored"):
+        (repo / folder).mkdir()
+        _write(repo, f"{folder}/test_skip.py", _COVERING_TEST)
+    (repo / ".acceptance").mkdir()
+    _write(repo, ".acceptance/ignore", "vendored/\n")
+    change_set = _change_set(_source_change("mod.py", new_start=1, new_lines=2))
+
+    result = discover_tests(repo, change_set)
+
+    assert {t.file for t in result.tests} == {"test_mod.py"}

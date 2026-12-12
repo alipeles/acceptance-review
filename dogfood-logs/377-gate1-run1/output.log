@@ -1,0 +1,89 @@
+run fb028aa4bafaf374
+  obligations: 7 synthesized, 7 after linking
+  continue this run with: --continue fb028aa4bafaf374
+Model usage by stage:
+  stage                model                                          calls  prompt  output  cached  this run  recorded  time this run
+  -------------------  ---------------------------  -----------------------  ------  ------  ------  --------  --------  -------------
+  unit classification  anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   1,336     424    0.0%   $0.0069   $0.0069           5.7s
+  synthesis            anthropic/claude-sonnet-5-5  1 (1 live / 0 replayed)   2,666   1,293    0.0%   $0.0194   $0.0194           8.4s
+  obligation linking   voyage/voyage-3.5-lite       1 (1 live / 0 replayed)     290       0       —   $0.0000   $0.0000           1.2s
+  run labelling        anthropic/claude-haiku-5-5   1 (1 live / 0 replayed)     628      25    0.0%   $0.0001   $0.0001           1.3s
+  this run spent $0.0264 on 4 live call(s); the evidence cost $0.0264 to record (0 call(s) replayed at no cost to this run)
+  of which Anthropic credits: $0.0264 this run, $0.0264 recorded
+  other providers: $0.0000 this run, $0.0000 recorded
+Obligations: 7 from 6 claim(s); 2 unit(s) set aside as background
+
+  exclude-gitignored-test-files  [requested_behavior/explicit, code_and_tests]
+     Test discovery never offers as a candidate a test file located in a directory
+     excluded by the repository's .gitignore rules.
+     look for: Running discovery in a Git repository with a test file inside a
+     .gitignore-excluded directory does not list that file as a candidate.
+     < claim-01 (line 3): Test discovery must stop offering tests from files the
+       repository has chosen to ignore.
+     < claim-02 (line 4): When discovery looks for existing test files to consider as
+       candidates, a test file inside a directory excluded by the repository's
+       `.gitignore` rules, or matched by a pattern in the repository's
+       `.acceptance/ignore` file, is never a candidate.
+
+  exclude-acceptance-ignore-matches  [requested_behavior/explicit, code_and_tests]
+     Test discovery never offers as a candidate a test file matched by a pattern in the
+     repository's .acceptance/ignore file.
+     look for: Running discovery with an .acceptance/ignore pattern matching a test file
+     does not list that file as a candidate.
+     < claim-01 (line 3): Test discovery must stop offering tests from files the
+       repository has chosen to ignore.
+     < claim-02 (line 4): When discovery looks for existing test files to consider as
+       candidates, a test file inside a directory excluded by the repository's
+       `.gitignore` rules, or matched by a pattern in the repository's
+       `.acceptance/ignore` file, is never a candidate.
+
+  acceptance-ignore-read-like-diff-code  [constraint/explicit, code_only]
+     Discovery reads .acceptance/ignore patterns the same way the existing diff code
+     reads them, reusing that reading approach.
+     look for: Discovery code reuses or matches the diff code's .acceptance/ignore
+     pattern-reading logic rather than a separate parsing implementation.
+     < claim-03 (line 7): The `.acceptance/ignore` patterns are read the same way the
+       diff code already reads them.
+
+  discovery-works-outside-git  [requested_behavior/explicit, code_and_tests]
+     Discovery continues to work, returning candidates without error, on a directory
+     that is not a Git repository.
+     look for: Running discovery on a non-Git directory completes successfully and lists
+     test files.
+     < claim-04 (line 10): Discovery must keep working on a directory that is not a Git
+       repository; there the existing fixed list of excluded folder names still applies.
+
+  fixed-excluded-folders-outside-git  [requested_behavior/explicit, code_and_tests]
+     In a directory that is not a Git repository, the existing fixed list of excluded
+     folder names continues to be applied to discovery.
+     look for: In a non-Git directory, test files inside folders from the fixed
+     exclusion list are not offered as candidates.
+     < claim-04 (line 10): Discovery must keep working on a directory that is not a Git
+       repository; there the existing fixed list of excluded folder names still applies.
+
+  no-change-to-source-text-extraction  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter how a test's source text is extracted.
+     look for: Changes to test source-text extraction logic appearing in the diff.
+     < claim-07 (line 23): How a test's source text is extracted is unchanged.
+
+  no-change-to-changed-test-file-selection  [scope_exclusion/explicit, code_only, satisfied by absence]
+     The change does not alter which changed files count as added or modified tests.
+     look for: Changes to the logic classifying changed files as added or modified tests
+     appearing in the diff.
+     < claim-08 (line 24): Which changed files count as added or modified tests is
+       unchanged.
+
+Units set aside as background (no claim was built from these):
+  - unit-05 (line 15): Discovery currently walks the whole working tree and skips only a
+    fixed list of folder names such as `.venv`, `.git` and `build`.
+    reason: Describes current behavior of discovery, not something the change must
+    satisfy.
+  - unit-06 (line 16): In one review, a gitignored folder holding 87 checkouts of other
+    projects supplied hundreds of foreign tests as candidates, and almost every unjudged
+    test-to-requirement pair in that run named one of them.
+    reason: Anecdote describing the motivating incident, explaining why the change is
+    wanted.
+
+Units marked unsure (claims were built from these anyway):
+  (none)
+
