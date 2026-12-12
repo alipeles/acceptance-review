@@ -33,6 +33,7 @@ stderr for exactly the reason the run id goes there.
 
 from __future__ import annotations
 
+import math
 import sys
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -69,6 +70,18 @@ _TOKEN_FIELDS = (
     "cache_write_tokens",
     "reasoning_tokens",
 )
+
+
+def _float_sum(values: Iterable[float]) -> float:
+    """The correctly rounded sum of `values`, the same on every Python version.
+
+    Plain `sum()` over floats changed in Python 3.12 to a compensated method,
+    so the same costs added on 3.10 and on 3.12 could differ in the last digit
+    (0.12649999999999997 against 0.1265), and a run's totals written on one
+    version would not equal the same totals recomputed on the other (#512).
+    `math.fsum` is exact on both.
+    """
+    return math.fsum(values)
 
 
 class StageUsage(BaseModel):
@@ -137,27 +150,27 @@ class RunUsage(BaseModel):
 
     @property
     def run_spend_usd(self) -> float:
-        return sum(stage.run_spend_usd for stage in self.stages)
+        return _float_sum(stage.run_spend_usd for stage in self.stages)
 
     @property
     def evidence_cost_usd(self) -> float:
-        return sum(stage.evidence_cost_usd for stage in self.stages)
+        return _float_sum(stage.evidence_cost_usd for stage in self.stages)
 
     @property
     def anthropic_run_spend_usd(self) -> float:
-        return sum(stage.anthropic_run_spend_usd for stage in self.stages)
+        return _float_sum(stage.anthropic_run_spend_usd for stage in self.stages)
 
     @property
     def anthropic_evidence_cost_usd(self) -> float:
-        return sum(stage.anthropic_evidence_cost_usd for stage in self.stages)
+        return _float_sum(stage.anthropic_evidence_cost_usd for stage in self.stages)
 
     @property
     def other_run_spend_usd(self) -> float:
-        return sum(stage.other_run_spend_usd for stage in self.stages)
+        return _float_sum(stage.other_run_spend_usd for stage in self.stages)
 
     @property
     def other_evidence_cost_usd(self) -> float:
-        return sum(stage.other_evidence_cost_usd for stage in self.stages)
+        return _float_sum(stage.other_evidence_cost_usd for stage in self.stages)
 
     @property
     def provider_calls(self) -> int:
@@ -183,7 +196,7 @@ class RunUsage(BaseModel):
             anthropic_evidence_cost_usd=self.anthropic_evidence_cost_usd,
             other_run_spend_usd=self.other_run_spend_usd,
             other_evidence_cost_usd=self.other_evidence_cost_usd,
-            call_seconds=sum(live_seconds) if live_seconds else None,
+            call_seconds=_float_sum(live_seconds) if live_seconds else None,
         )
 
 

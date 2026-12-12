@@ -27,7 +27,7 @@ from acceptance.llm import (
     provider_of,
 )
 from acceptance.run_label import LABEL_STAGE
-from acceptance.usage import _PIPELINE_ORDER, render, report, summarize
+from acceptance.usage import _PIPELINE_ORDER, RunUsage, StageUsage, render, report, summarize
 from tests.support import constant_embedding_fn
 
 
@@ -333,6 +333,38 @@ def test_the_footer_reads_the_recorded_provider_not_the_model_name():
     call = {**_priced("anthropic/claude-sonnet-5-5", SERVED_FROM_PROVIDER, 0.10), "provider": None}
 
     assert summarize([call]).anthropic_run_spend_usd == 0.0
+
+
+def test_a_runs_money_totals_are_the_same_on_every_python_version():
+    """Ten stages of $0.10 total exactly $1.00. Plain `sum()` gives
+    0.9999999999999999 on Python 3.10 and 1.0 on 3.12, so totals written on one
+    version would not equal the same totals recomputed on the other (#512)."""
+    usage = RunUsage(stages=[_ten_cent_stage(i) for i in range(10)])
+
+    totals = usage.totals()
+    for figure in (
+        totals.run_spend_usd,
+        totals.evidence_cost_usd,
+        totals.anthropic_run_spend_usd,
+        totals.anthropic_evidence_cost_usd,
+        totals.other_run_spend_usd,
+        totals.other_evidence_cost_usd,
+        totals.call_seconds,
+    ):
+        assert figure == 1.0
+
+
+def _ten_cent_stage(index: int) -> StageUsage:
+    return StageUsage(
+        stage=f"stage {index}",
+        run_spend_usd=0.1,
+        evidence_cost_usd=0.1,
+        anthropic_run_spend_usd=0.1,
+        anthropic_evidence_cost_usd=0.1,
+        other_run_spend_usd=0.1,
+        other_evidence_cost_usd=0.1,
+        call_seconds=0.1,
+    )
 
 
 def test_report_prints_the_same_footer_on_stderr_even_for_no_call(capsys):
