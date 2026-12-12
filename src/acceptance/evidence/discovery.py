@@ -22,6 +22,7 @@ Changed-symbol names come from `change/context.py`'s `changed_definitions` —
 the same enclosing-definition extraction M2.2 uses for surrounding-code
 retrieval, reused here rather than recomputed. Existing-test-file discovery
 scans the repo by pytest's own naming convention (`test_*.py`/`*_test.py`),
+skipping anything git ignores or `.acceptance/ignore` matches (#377), and
 excluding vendored/generated directories (the same denylist as
 change/context.py's caller scan — kept local here rather than imported, since
 these are small, stable utilities and the two scans walk the tree for
@@ -31,12 +32,15 @@ different purposes).
 from __future__ import annotations
 
 import ast
+import subprocess
 from enum import Enum
 from pathlib import Path
 
+import pathspec
 from pydantic import Field
 
 from acceptance.change.context import changed_definitions
+from acceptance.change.diff import read_ignore_patterns
 from acceptance.model_base import PersistableModel
 from acceptance.review_state import ChangeSet
 
@@ -206,11 +210,45 @@ def _added_or_modified_tests(repo: Path, change_set: ChangeSet) -> dict[str, Dis
     return discovered
 
 
+def _git_listed_files(repo: Path) -> list[str] | None:
+    """Every file git would show under `repo` — tracked, plus untracked files
+    git's own ignore rules (`.gitignore`, `.git/info/exclude`, the global
+    excludes file) do not exclude — as paths relative to `repo`. None when
+    `repo` is not inside a Git work tree, or git is unavailable."""
+    try:
+        output = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return [path for path in output.split("\0") if path]
+
+
 def _existing_test_files(repo: Path, budget: TestDiscoveryBudget) -> tuple[list[Path], bool]:
+    """Existing test files the repo has not chosen to ignore (#377).
+
+    In a Git work tree the list comes from git itself, so a gitignored
+    directory — a scratch checkout of another project, say — never supplies
+    candidates. Outside Git it falls back to walking the tree. Either way the
+    repo's own `.acceptance/ignore` applies, read exactly as the diff reads it,
+    and so does the fixed `_EXCLUDED_DIRS` list."""
+    listed = _git_listed_files(repo)
+    if listed is None:
+        candidates = {path.relative_to(repo).as_posix() for path in repo.rglob("*.py")}
+    else:
+        candidates = {path for path in listed if path.endswith(".py")}
+    ignore_spec = pathspec.PathSpec.from_lines("gitignore", read_ignore_patterns(repo))
     files = sorted(
-        path
-        for path in repo.rglob("*.py")
-        if _is_test_file(path) and not (_EXCLUDED_DIRS & set(path.relative_to(repo).parts[:-1]))
+        repo / rel
+        for rel in candidates
+        if _is_test_file(Path(rel))
+        and not (_EXCLUDED_DIRS & set(Path(rel).parts[:-1]))
+        and not ignore_spec.match_file(rel)
+        and (repo / rel).is_file()
     )
     return files[: budget.max_files_scanned], len(files) > budget.max_files_scanned
 
