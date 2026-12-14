@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Independent acceptance review for AI-assisted software changes."
 requires-python = ">=3.10"
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "Proprietary" }
 # litellm is bounded on both sides because an unbounded resolve broke every
 # recording run while replay, the suite and CI all stayed green (#278).
 #   floor 1.106: the default model is Claude since #413, and Claude refuses any
