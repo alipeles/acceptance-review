@@ -419,7 +419,7 @@ a.table-row:hover { background: var(--hover); color: var(--ink); }
 .unit-group-background .unit { border-left-style: dotted; border-left-color: var(--ink-4); }
 .defect-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 70px 70px 76px 86px;
+  grid-template-columns: minmax(0, 1fr) 70px 70px 76px 86px 86px;
   gap: 12px;
   padding: 10px 18px;
   align-items: center;
@@ -440,6 +440,9 @@ a.table-row:hover { background: var(--hover); color: var(--ink); }
 .outcome-survived { color: #8A3B06; font-weight: 600; }
 .outcome-survived::before { content: '! '; }
 .outcome-not-judged { color: var(--ink-3); font-style: italic; }
+.outcome-already-in-the-code { color: #8A1414; font-weight: 600; }
+.outcome-already-in-the-code::before { content: '✖ '; }
+.is-in-code { color: #8A1414; font-weight: 600; }
 .is-survived { color: #8A3B06; font-weight: 600; }
 .defect.is-survived-defect { border-left-color: #C2570C; border-left-style: double; border-left-width: 4px; }
 .inline-code { font-family: var(--mono); font-size: 0.92em; background: var(--ground); padding: 0 3px; border-radius: 2px; overflow-wrap: anywhere; }
@@ -587,6 +590,10 @@ a.table-row:hover { background: var(--hover); color: var(--ink); }
 .defect-state-survived::before { content: '! '; }
 .defect-state-unknown { color: var(--ink-2); font-style: italic; }
 .defect-state-unknown::before { content: '? '; }
+.chain-defect.state-in_code { background: #FDF2F2; box-shadow: inset 4px 0 0 #A61B1B, inset 8px 0 0 #FDF2F2, inset 10px 0 0 #A61B1B; }
+.defect-state-in_code { color: #8A1414; }
+.defect-state-in_code::before { content: '✖ '; }
+.in-code li { padding: 4px 0; }
 .checks { gap: 6px; }
 .check-how { color: var(--ink-2); }
 .tier { display: inline-block; font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; margin-left: 6px; border-radius: 3px; border: 1px solid #9AA1AE; color: var(--ink); white-space: nowrap; }

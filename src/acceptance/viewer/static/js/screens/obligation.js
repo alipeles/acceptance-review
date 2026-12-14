@@ -97,7 +97,7 @@ function checkLine(c) {
     h('span', { class: 'check-how' }, c.how),
     c.test ? [' · ', h('span', { class: 'mono' }, c.test)] : null,
     ': ',
-    h('span', { class: `check-result${c.kills ? ' verdict-kills' : c.kind === 'verdict' ? ' verdict-passes' : ''}` }, c.result),
+    h('span', { class: `check-result${c.kills ? ' verdict-kills' : c.kind === 'verdict' ? ' verdict-passes' : ''}` }, marked(c.result)),
     c.tier ? h('span', { class: `tier tier-${c.tier}`, 'data-tier': c.tier }, marked(c.tier)) : null,
     c.text ? h('span', { class: 'muted block' }, c.text) : null);
 }
@@ -121,7 +121,7 @@ function defectsBody(b) {
           link(g.stageHref, g.stage), ': ', g.links.map((l, i) => [i ? ', ' : '', link(l.href, l.text, { 'data-call': l.number })]))))
         : null),
     h('div', { class: 'cell-stack', 'data-label': 'Result' },
-      h('span', { class: `defect-state defect-state-${d.state}` }, d.stateLabel),
+      h('span', { class: `defect-state defect-state-${d.state}` }, marked(d.stateLabel)),
       h('span', { class: 'muted step-sub' }, d.stateNote),
       d.caughtBy.length ? h('span', { class: 'mono step-sub' }, `caught by ${d.caughtBy.join(', ')}`) : null),
     h('div', { class: 'cell-stack', 'data-label': 'Evidence tier' },
@@ -152,7 +152,15 @@ function ratingBody(b) {
 }
 
 function coverageBody(b) {
-  return [rows(b.rows)];
+  const parts = [rows(b.rows)];
+  if (b.inCode.length) {
+    parts.push(h('div', { class: 'also-from in-code', 'data-in-code': true },
+      h('span', { class: 'field-label' }, b.inCodeTitle),
+      h('ul', { class: 'plain-list' }, b.inCode.map((p) => h('li', { 'data-defect': p.id },
+        h('span', { class: 'mono', title: p.id }, p.short), ': ', rich(p.reason),
+        p.where ? h('span', { class: 'block mono step-sub' }, `at ${p.where}: ${p.quote}`) : null)))));
+  }
+  return parts;
 }
 
 function neededBody(b) {

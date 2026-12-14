@@ -98,6 +98,9 @@ class DefectStatus(str, Enum):
 _DEFECT_STATUS = {
     DefectState.KILLED: DefectStatus.CAUGHT,
     DefectState.SURVIVED: DefectStatus.SURVIVES,
+    # The graph reads no mutation attempts, so it never meets this state; mapped
+    # so a trace that does carry one cannot fail here (#524).
+    DefectState.IN_CODE: DefectStatus.SURVIVES,
     DefectState.UNKNOWN: DefectStatus.NOT_JUDGED,
 }
 

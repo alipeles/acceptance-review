@@ -61,6 +61,46 @@ function unknowns(detail) {
   return detail.defects.filter((d) => d.state === 'unknown');
 }
 
+function inCodeCount(detail) {
+  return detail.defects.filter((d) => d.state === 'in_code').length;
+}
+
+// `1 killed · 4 already in the code`: killed always, survived unless a defect
+// is in the code and none survived, the rest only when present.
+export function tally(states) {
+  const n = (s) => states.filter((x) => x === s).length;
+  const parts = [`${count(n('killed'))} killed`];
+  if (n('in_code')) parts.push(`${count(n('in_code'))} already in the code`);
+  if (n('survived') || !n('in_code')) parts.push(`${count(n('survived'))} survived`);
+  if (n('unknown')) parts.push(`${count(n('unknown'))} unknown`);
+  return parts.join(' · ');
+}
+
+// Where the mutation stage's repair edit would change the code, and the lines
+// it would change; empty when it gave no repair.
+function presentAt(a) {
+  const r = a.repair;
+  if (!r) return { reason: a.reason || '', where: '', quote: '' };
+  const lines = r.start_line === r.end_line ? `line ${r.start_line}` : `lines ${r.start_line}-${r.end_line}`;
+  const quote = r.original.split('\n').map((l) => l.trim()).filter(Boolean).join(' / ');
+  return { reason: a.reason || '', where: `${r.path} ${lines}`, quote };
+}
+
+// The obligation's defects the delivered code already has (#524), each with
+// the reason the mutation stage stored and the lines it rests on.
+export function inCode(detail) {
+  const traces = new Map(detail.trace.defects.map((t) => [t.defect.id, t]));
+  const found = [];
+  for (const d of detail.defects) {
+    if (d.state !== 'in_code') continue;
+    for (const a of traces.get(d.defect_id).attempts) {
+      if (a.outcome !== 'already_present') continue;
+      found.push({ id: d.defect_id, short: shortId(d.defect_id, detail.obligation_id), ...presentAt(a) });
+    }
+  }
+  return found;
+}
+
 // The rating in one box: its stored value, and one sentence saying what it
 // rests on. `state` picks the box's pattern; each state has its own.
 export function verdict(detail) {
@@ -81,12 +121,14 @@ export function verdict(detail) {
   const c = detail.rating.covered_defects;
   const s = survivors(detail).length;
   const u = unknowns(detail).length;
+  const i = inCodeCount(detail);
   const recommended = detail.recommendations.length;
   let text;
   if (rating === 'strongly_supported') {
     text = `Tests catch all ${count(n)} of the defects listed for it.`;
   } else if (rating === 'partially_supported') {
     const rest = [];
+    if (i) rest.push(`${count(i)} ${plural(i, 'is', 'are')} already in the code`);
     if (s) rest.push(`${count(s)} ${plural(s, 'survives', 'survive')}`);
     if (u) rest.push(`${count(u)} ${plural(u, 'is', 'are')} unknown`);
     text = `Tests catch ${count(c)} of the ${count(n)} defects listed for it. ${rest.join(' and ')}`;
@@ -201,12 +243,18 @@ export function question(q) {
 
 const STATE_LABELS = {
   killed: 'killed',
+  in_code: 'already in the code',
   survived: 'survived',
   unknown: 'unknown',
 };
 
+export function stateLabel(state) {
+  return STATE_LABELS[state] || state;
+}
+
 const STATE_NOTES = {
   killed: 'a test fails on it',
+  in_code: 'the delivered code has this defect; no test could kill it',
   survived: 'no test fails on it',
   unknown: 'a pair was offered to the judge and never answered, so it is neither caught nor missed',
 };
@@ -223,6 +271,15 @@ function attemptLine(a) {
       how: 'An edit was built and the tests run against it',
       result: a.outcome,
       text: `${ran}${failing}; ${verified}.`,
+    };
+  }
+  if (a.outcome === 'already_present') {
+    const at = presentAt(a);
+    return {
+      kind: 'in-code',
+      how: 'The code was read and found to have it already',
+      result: 'already in the code',
+      text: [at.reason, at.where ? `At ${at.where}: ${at.quote}` : ''].filter(Boolean).join(' '),
     };
   }
   return {
@@ -278,7 +335,7 @@ function defectsStep(detail) {
       type: defect.type,
       description: defect.description,
       state: d.state,
-      stateLabel: STATE_LABELS[d.state] || d.state,
+      stateLabel: stateLabel(d.state),
       stateNote: STATE_NOTES[d.state] || '',
       tier: d.tier,
       tierText: d.tier || 'no tier: no verdict was stored',
@@ -293,12 +350,10 @@ function defectsStep(detail) {
       })),
     };
   });
-  const tally = (s) => detail.defects.filter((d) => d.state === s).length;
   const set = detail.trace.defect_set;
-  const parts = [`${count(tally('killed'))} killed`, `${count(tally('survived'))} survived`];
-  if (tally('unknown')) parts.push(`${count(tally('unknown'))} unknown`);
+  const states = detail.defects.map((d) => d.state);
   return {
-    summary: `${count(rows.length)} ${plural(rows.length, 'defect', 'defects')} listed: ${parts.join(' · ')}`,
+    summary: `${count(rows.length)} ${plural(rows.length, 'defect', 'defects')} listed: ${tally(states)}`,
     empty: set && !set.defects.length ? `None listed. The reason stored: ${set.reason}` : '',
     carried: set && set.carried_from ? `Reused from an earlier review, established against ${set.carried_from}.` : '',
     execution: detail.execution
@@ -334,7 +389,7 @@ function ratingStep(detail) {
   }
   const open = detail.defects.filter((d) => d.state !== 'killed');
   if (rating && rating !== 'strongly_supported' && open.length) {
-    const names = open.map((d) => `${shortId(d.defect_id, detail.obligation_id)} (${d.state})`);
+    const names = open.map((d) => `${shortId(d.defect_id, detail.obligation_id)} (${stateLabel(d.state)})`);
     out.gap = `strongly_supported needs every listed defect killed. Not killed: ${names.join(', ')}.`;
   }
   if (s && o && o.evidence_class && s.evidence_class !== o.evidence_class) {
@@ -366,7 +421,11 @@ function coverageStep(detail) {
     rows.push(['scope examined', c.scope_examined.map((r) => `${r.file} ${r.hunk_header}`).join('\n'), true]);
   }
   rows.push(['reason', c.rationale, false]);
-  return { rows };
+  return {
+    rows,
+    inCodeTitle: 'Defects the delivered code already has (step 3)',
+    inCode: inCode(detail),
+  };
 }
 
 function neededStep(detail) {

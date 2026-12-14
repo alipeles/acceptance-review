@@ -18,6 +18,7 @@ const GROUPS = Object.freeze([
   { id: 'verdict', title: 'Verdicts: the review’s overall result' },
   { id: 'rating', title: 'Ratings: how well the tests support one obligation' },
   { id: 'tier', title: 'Evidence tiers: how the evidence was produced, weakest first' },
+  { id: 'defect', title: 'Defects: what became of one way the change could go wrong' },
 ]);
 
 export const TERMS = Object.freeze({
@@ -149,6 +150,14 @@ export const TERMS = Object.freeze({
     label: 'ci-confirmed',
     text: 'The strongest tier: the result was confirmed by the project’s own continuous '
       + 'integration run.',
+  },
+
+  in_code: {
+    group: 'defect',
+    label: 'already in the code',
+    text: 'A model reading the delivered code found that it already has this defect, so it is '
+      + 'a fault in the code itself rather than only a missing test, and no test could be shown '
+      + 'to catch it being added.',
   },
 });
 

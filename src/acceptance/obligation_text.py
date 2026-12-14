@@ -39,12 +39,68 @@ KIND_LABELS = {
     "sandboxed tests": "tests run in the sandbox",
 }
 
+STATE_LABELS = {
+    "killed": "killed",
+    "in_code": "already in the code",
+    "survived": "survived",
+    "unknown": "unknown",
+}
+
 STATE_NOTES = {
     "killed": "a test fails on it",
+    "in_code": "the delivered code has this defect; no test could kill it",
     "survived": "no test fails on it",
     "unknown": "a pair was offered to the judge and never answered, so it is neither caught "
     "nor missed",
 }
+
+
+def state_label(state: str) -> str:
+    return STATE_LABELS.get(state, state)
+
+
+def tally(states: list[str]) -> str:
+    """`1 killed · 4 already in the code`: killed always, survived unless a
+    defect is in the code and none survived, the rest only when present."""
+    parts = [f"{count(states.count('killed'))} killed"]
+    if states.count("in_code"):
+        parts.append(f"{count(states.count('in_code'))} already in the code")
+    if states.count("survived") or not states.count("in_code"):
+        parts.append(f"{count(states.count('survived'))} survived")
+    if states.count("unknown"):
+        parts.append(f"{count(states.count('unknown'))} unknown")
+    return " · ".join(parts)
+
+
+def in_code(d: dict[str, Any]) -> list[dict[str, str]]:
+    """The obligation's defects the delivered code already has, each with the
+    reason the mutation stage stored and the lines its repair edit would change
+    (`where` and `quote` empty when it gave no repair)."""
+    traces = {t["defect"]["id"]: t for t in d["trace"]["defects"]}
+    found = []
+    for x in d["defects"]:
+        if x["state"] != "in_code":
+            continue
+        for a in traces[x["defect_id"]]["attempts"]:
+            if a["outcome"] != "already_present":
+                continue
+            found.append({"id": x["defect_id"], **_present_at(a)})
+    return found
+
+
+def _present_at(a: dict[str, Any]) -> dict[str, str]:
+    repair = a.get("repair")
+    where = quote = ""
+    if repair:
+        lines = (
+            f"line {repair['start_line']}"
+            if repair["start_line"] == repair["end_line"]
+            else f"lines {repair['start_line']}-{repair['end_line']}"
+        )
+        where = f"{repair['path']} {lines}"
+        quote = " / ".join(line.strip() for line in repair["original"].splitlines() if line.strip())
+    return {"reason": a.get("reason") or "", "where": where, "quote": quote}
+
 
 NO_EVIDENCE_OWED = ("code_only", "neither")
 
@@ -82,11 +138,14 @@ def verdict(d: dict[str, Any]) -> tuple[str, str]:
     n, c = d["rating"]["enumerated_defects"], d["rating"]["covered_defects"]
     s = sum(1 for x in d["defects"] if x["state"] == "survived")
     u = sum(1 for x in d["defects"] if x["state"] == "unknown")
+    i = sum(1 for x in d["defects"] if x["state"] == "in_code")
     recommended = len(d["recommendations"])
     if rating == "strongly_supported":
         text = f"Tests catch all {count(n)} of the defects listed for it."
     elif rating == "partially_supported":
         rest = []
+        if i:
+            rest.append(f"{count(i)} {_plural(i, 'is', 'are')} already in the code")
         if s:
             rest.append(f"{count(s)} {_plural(s, 'survives', 'survive')}")
         if u:
@@ -136,6 +195,13 @@ def _attempt(a: dict[str, Any]) -> str:
         return (
             f"An edit was built and the tests run against it: {a['outcome']}. "
             f"{ran}{failing}; {verified}."
+        )
+    if a["outcome"] == "already_present":
+        at = _present_at(a)
+        where = f" At {at['where']}: {at['quote']}" if at["where"] else ""
+        reason = f" {at['reason']}" if at["reason"] else ""
+        return (
+            f"The code was read and found to have it already: already in the code.{reason}{where}"
         )
     reason = f" {a['reason']}" if a.get("reason") else ""
     return f"No edit was run against it: {a['outcome']}.{reason}"
@@ -220,14 +286,8 @@ def _question(out: _Out, q: dict[str, Any], indent: str) -> None:
 
 def _defects(out: _Out, d: dict[str, Any]) -> None:
     states = [x["state"] for x in d["defects"]]
-    parts = [
-        f"{count(states.count('killed'))} killed",
-        f"{count(states.count('survived'))} survived",
-    ]
-    if states.count("unknown"):
-        parts.append(f"{count(states.count('unknown'))} unknown")
     n = len(states)
-    out.add(f"{count(n)} {_plural(n, 'defect', 'defects')} listed: {' · '.join(parts)}", "     ")
+    out.add(f"{count(n)} {_plural(n, 'defect', 'defects')} listed: {tally(states)}", "     ")
     if d.get("execution"):
         e = d["execution"]
         ran = "tests run" if e["run"] else "tests not run"
@@ -243,7 +303,7 @@ def _defects(out: _Out, d: dict[str, Any]) -> None:
         tier = f"tier {x['tier']}" if x["tier"] else "no tier: no verdict was stored"
         out.add(
             f"{short_id(x['defect_id'], d['obligation_id'])} · {defect['type']}: "
-            f"{x['state'].upper()} ({tier})",
+            f"{state_label(x['state']).upper()} ({tier})",
             "     ",
         )
         out.add(defect["description"], "       ")
@@ -291,7 +351,8 @@ def _rating(out: _Out, d: dict[str, Any]) -> None:
     still = [x for x in d["defects"] if x["state"] != "killed"]
     if rating and rating != "strongly_supported" and still:
         names = ", ".join(
-            f"{short_id(x['defect_id'], d['obligation_id'])} ({x['state']})" for x in still
+            f"{short_id(x['defect_id'], d['obligation_id'])} ({state_label(x['state'])})"
+            for x in still
         )
         out.add(
             f"strongly_supported needs every listed defect killed. Not killed: {names}.",
@@ -334,6 +395,15 @@ def _coverage(out: _Out, d: dict[str, Any]) -> None:
     for r in c["scope_examined"]:
         out.add(f"scope examined: {r['file']} {r['hunk_header']}", "     ")
     out.add(f"reason: {c['rationale']}", "     ", "       ")
+    present = in_code(d)
+    if present:
+        out.add("Defects the delivered code already has (step 3):", "     ")
+        for p in present:
+            out.add(
+                f"- {short_id(p['id'], d['obligation_id'])}: {p['reason']}", "       ", "         "
+            )
+            if p["where"]:
+                out.add(f"at {p['where']}: {p['quote']}", "         ", "           ")
 
 
 def _needed(out: _Out, d: dict[str, Any]) -> None:
