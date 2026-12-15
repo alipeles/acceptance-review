@@ -17,7 +17,7 @@ Status is stated in words, not symbols, and every evidence line carries its
 from __future__ import annotations
 
 from acceptance.evidence_tier import EvidenceTier
-from acceptance.mutation.attempt import MutationOutcomeKind, RepairCorroboration
+from acceptance.mutation.attempt import MutationAttempt, MutationOutcomeKind, RepairCorroboration
 from acceptance.review_state import (
     UNREQUESTED_CHANGE,
     ClaimSet,
@@ -83,6 +83,8 @@ def render_report(review: Review) -> str:
     if review.obligation_map:
         by_obligation = {rec.obligation_id: rec for rec in review.recommendations}
         unobtained = {rec.obligation_id: rec for rec in review.unobtained_recommendations}
+        reasons = _coverage_reasons(review)
+        present = _present_by_obligation(review)
         for index, obligation in enumerate(review.obligation_map, start=1):
             lines.append("")
             lines.extend(
@@ -92,6 +94,8 @@ def render_report(review: Review) -> str:
                     review.claim_set,
                     by_obligation.get(obligation.id),
                     unobtained.get(obligation.id),
+                    coverage_reason=reasons.get(obligation.description),
+                    already_present=present.get(obligation.id, []),
                 )
             )
     else:
@@ -722,12 +726,63 @@ def _mandate_coverage_block(
     return lines
 
 
+def _coverage_reasons(review: Review) -> dict[str, str]:
+    """The coverage classification's reason for each obligation it found a gap
+    in, keyed by obligation text as the finding links it (#524). The stored
+    review keeps the reason only on a gap's finding, so an addressed obligation
+    has none here."""
+    reasons: dict[str, str] = {}
+    for finding in review.findings:
+        if finding.type == "coverage_gap" and finding.related_obligation is not None:
+            reasons.setdefault(finding.related_obligation, finding.description)
+    return reasons
+
+
+def _present_by_obligation(review: Review) -> dict[str, list[MutationAttempt]]:
+    """Each obligation's `already_present` attempts, in the stored order: the
+    defects the mutation stage found the delivered code already has (#524)."""
+    owner = {
+        defect.id: defect.obligation_id
+        for defect_set in review.defect_sets
+        for defect in defect_set.defects
+    }
+    found: dict[str, list[MutationAttempt]] = {}
+    for attempt in review.mutation_attempts:
+        if attempt.outcome is MutationOutcomeKind.ALREADY_PRESENT and attempt.defect_id in owner:
+            found.setdefault(owner[attempt.defect_id], []).append(attempt)
+    return found
+
+
+def _present_lines(attempts: list[MutationAttempt]) -> list[str]:
+    """One line per defect the code already has, and the lines its repair edit
+    would change. The model's claim at the static tier, as the block at the foot
+    of the report says; it moves no rating."""
+    lines = []
+    for attempt in attempts:
+        reason = " ".join(attempt.reason.split())
+        lines.append(f"         already in the code: {attempt.defect_id} — {reason}")
+        repair = attempt.repair
+        if repair is not None:
+            span = (
+                f"line {repair.start_line}"
+                if repair.start_line == repair.end_line
+                else f"lines {repair.start_line}-{repair.end_line}"
+            )
+            quoted = " / ".join(
+                line.strip() for line in repair.original.splitlines() if line.strip()
+            )
+            lines.append(f"           at {repair.path} {span}: {quoted}")
+    return lines
+
+
 def _obligation_block(
     index: int,
     obligation: Obligation,
     claim_set: ClaimSet | None = None,
     recommendation: TestRecommendation | None = None,
     unobtained: UnobtainedRecommendation | None = None,
+    coverage_reason: str | None = None,
+    already_present: list[MutationAttempt] | None = None,
 ) -> list[str]:
     """One numbered obligation with both evidence axes nested beneath it, and
     the test recommendation that explains a weak one.
@@ -760,6 +815,8 @@ def _obligation_block(
     if obligation.required_evidence.requires_code:
         coverage = (obligation.coverage_status or "unclassified").replace("_", " ")
         lines.append(f"       code evidence: {coverage}")
+        if coverage_reason:
+            lines.append(f"         reason: {' '.join(coverage_reason.split())}")
         if obligation.coverage_refs:
             for ref in obligation.coverage_refs:
                 item += 1
@@ -774,6 +831,7 @@ def _obligation_block(
             lines.append(f"         {_examined_claim(obligation.scope_examined)}")
         else:
             lines.append(f"         {_NO_CODE}")
+        lines.extend(_present_lines(already_present or []))
     else:
         lines.append(f"       code evidence: {_not_required(obligation)}")
 

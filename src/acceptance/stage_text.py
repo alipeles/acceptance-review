@@ -144,6 +144,9 @@ def figures(detail: dict[str, Any]) -> list[tuple[str, str]]:
 def outcome(trace: dict[str, Any]) -> str:
     if any(v["kills"] for v in trace["verdicts"]):
         return "killed"
+    # The mutation stage found the delivered code already has it (#524).
+    if any(a["outcome"] == "already_present" for a in trace.get("attempts") or []):
+        return "already in the code"
     return "survived" if trace["verdicts"] else "not judged"
 
 
@@ -288,8 +291,13 @@ def _defects(out: _Out, output: dict[str, Any], traces: list[dict[str, Any]]) ->
         out.add()
         out.add(
             f"{s['obligation_id']}: {len(s['defects'])} defects · "
-            f"{outcomes.count('killed')} killed · {outcomes.count('survived')} survived · "
-            f"{outcomes.count('not judged')} not judged",
+            f"{outcomes.count('killed')} killed · "
+            + (
+                f"{outcomes.count('already in the code')} already in the code · "
+                if outcomes.count("already in the code")
+                else ""
+            )
+            + f"{outcomes.count('survived')} survived · {outcomes.count('not judged')} not judged",
             "  ",
         )
         if s.get("reason"):

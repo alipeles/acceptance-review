@@ -625,6 +625,57 @@ class TestAnAlreadyPresentDefect:
         report = render_report(review)
         assert "so this does not confirm the claim" in report
 
+    def test_the_obligation_names_it_under_its_code_evidence(self, tmp_path):
+        """#524: the claim sits under the obligation it is about, between its
+        code evidence and its test evidence, with the line it rests on — not
+        only in the block at the foot of the report."""
+        review = _review(
+            tmp_path,
+            execution=ExecutionSettings(verify_edits=True),
+            judgments=_ALREADY_PRESENT_WITH_REPAIR,
+        )
+        report = render_report(review)
+        block = report.split("1. Every monthly payment is the same amount", 1)[1]
+        block = block.split("test evidence:", 1)[0]
+        (attempt,) = review.mutation_attempts
+        assert (
+            f"already in the code: {attempt.defect_id} — line 2 already divides without interest"
+            in block
+        )
+        assert "at loan.py line 2: payment = principal / months\n" in block
+        assert render_report(review) == report
+
+    def test_the_coverage_reason_is_printed_under_the_code_evidence(self, tmp_path):
+        """#524: the coverage classification's reason, stored on its gap finding,
+        is shown under `code evidence:` rather than only the status."""
+        judgments = {
+            **_ALREADY_PRESENT_WITH_REPAIR,
+            "_Coverage": {
+                "classifications": [
+                    {
+                        "obligation_id": "equal-payments",
+                        "status": "not_addressed",
+                        "rationale": "the payment ignores the interest rate.",
+                        "diff_refs": [],
+                    }
+                ]
+            },
+        }
+        review = _review(
+            tmp_path, execution=ExecutionSettings(verify_edits=True), judgments=judgments
+        )
+        report = render_report(review)
+        assert (
+            "       code evidence: not addressed\n"
+            "         reason: the payment ignores the interest rate.\n"
+        ) in report
+
+    def test_an_addressed_obligation_has_no_reason_line(self, tmp_path):
+        report = render_report(_review(tmp_path, execution=None))
+        assert "code evidence: addressed" in report
+        assert "         reason:" not in report
+        assert "already in the code:" not in report
+
     def test_a_claim_is_never_counted_as_a_kill(self, tmp_path):
         """The repair's failing test is not a kill: it caught a repair, not the
         defect. Nothing about the claim reaches the rating."""

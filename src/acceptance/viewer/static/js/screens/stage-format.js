@@ -286,6 +286,8 @@ export function obligations(output, claims) {
 // `kills` decides it: a test that fails on the defect killed it.
 export function outcome(trace) {
   if (trace.verdicts.some((v) => v.kills)) return 'killed';
+  // The mutation stage found the delivered code already has it (#524).
+  if ((trace.attempts || []).some((a) => a.outcome === 'already_present')) return 'already in the code';
   if (trace.verdicts.length) return 'survived';
   return 'not judged';
 }
@@ -330,6 +332,7 @@ export function defects(output, traces) {
       carried: set.carried_from || '',
       defects: items.length,
       killed: tally('killed'),
+      inCode: tally('already in the code'),
       survived: tally('survived'),
       notJudged: tally('not judged'),
       open: false,

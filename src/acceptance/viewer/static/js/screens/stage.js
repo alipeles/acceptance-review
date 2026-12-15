@@ -168,7 +168,8 @@ function verdictList(verdicts, unjudged) {
 function defectsView(d) {
   const columns = h('div', { class: 'defect-row table-head' },
     h('span', {}, 'Obligation'), h('span', { class: 'align-right' }, 'Defects'),
-    h('span', { class: 'align-right' }, 'Killed'), h('span', { class: 'align-right' }, 'Survived'),
+    h('span', { class: 'align-right' }, 'Killed'), h('span', { class: 'align-right' }, 'In the code'),
+    h('span', { class: 'align-right' }, 'Survived'),
     h('span', { class: 'align-right' }, 'Not judged'));
   const rows = d.rows.map((row) => h(
     'details',
@@ -177,6 +178,7 @@ function defectsView(d) {
       h('span', { class: 'mono cell-title' }, row.obligation),
       h('span', { class: 'mono align-right' }, String(row.defects)),
       h('span', { class: 'mono align-right' }, String(row.killed)),
+      h('span', { class: `mono align-right${row.inCode ? ' is-in-code' : ''}` }, String(row.inCode)),
       h('span', { class: `mono align-right${row.survived ? ' is-survived' : ''}` }, String(row.survived)),
       h('span', { class: 'mono align-right' }, String(row.notJudged))),
     row.reason ? h('p', { class: 'muted defect-note' }, row.reason) : null,
@@ -184,16 +186,17 @@ function defectsView(d) {
     h('ul', { class: 'plain-list defects' }, row.items.map((item) => h('li', { class: 'defect', 'data-defect': item.id },
       h('div', { class: 'defect-head' },
         h('span', { class: 'mono claim-id', title: item.id }, `${item.short} · ${item.type}`),
-        h('span', { class: `outcome outcome-${item.outcome.replace(' ', '-')}` }, item.outcome)),
+        h('span', { class: `outcome outcome-${item.outcome.replace(/ /g, '-')}` }, marked(item.outcome))),
       h('span', {}, rich(item.description)),
       item.mutation.length ? h('span', { class: 'muted block' }, `mutation: ${item.mutation.join(', ')}`) : null,
       item.recommended ? h('span', { class: 'muted block' }, `${item.recommended} test recommendation(s)`) : null,
       item.verdicts.length || item.unjudged.length ? verdictList(item.verdicts, item.unjudged) : null))),
   ));
   return [h('p', { class: 'muted view-summary' },
-    'Killed: a test was found or judged to fail on the defect. Survived: tests were judged and none '
-      + 'fails on it. Not judged: no test was judged against it.'),
-  h('div', { class: 'table-frame' }, h('div', { style: { minWidth: '560px' } }, columns, rows))];
+    'Killed: a test was found or judged to fail on the defect. In the code: the delivered code '
+      + 'already has the defect, so no test could fail on its being added. Survived: tests were '
+      + 'judged and none fails on it. Not judged: no test was judged against it.'),
+  h('div', { class: 'table-frame' }, h('div', { style: { minWidth: '660px' } }, columns, rows))];
 }
 
 function pairsView(p) {

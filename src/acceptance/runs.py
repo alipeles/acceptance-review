@@ -64,7 +64,7 @@ from acceptance.defects.support import DerivedSupport
 from acceptance.evidence_tier import EvidenceTier
 from acceptance.llm import DEFAULT_TRANSCRIPT_ROOT, SERVED_FROM_PROVIDER, TranscriptStore
 from acceptance.mutation.agent import AGENT_STAGE
-from acceptance.mutation.attempt import SETTLING_KINDS
+from acceptance.mutation.attempt import SETTLING_KINDS, MutationOutcomeKind
 from acceptance.mutation.descriptor import STAGE as DESCRIPTOR_STAGE
 from acceptance.review_state import (
     Claim,
@@ -835,14 +835,22 @@ class SharedClaim(BaseModel):
 class DefectState(str, Enum):
     """What the run concluded about one defect, in `defects/support.py`'s terms.
 
-    A defect is `killed` when some verdict says a test fails on it; `unknown`
-    when it is not killed and a pair about it was offered to a judge and never
-    answered (or passed under an unverified edit), which is what that module
-    counts as unknown; `survived` otherwise — every verdict passes, or the
-    prefilter proved no test reaches it, or no test was paired with it.
+    A defect is `killed` when some verdict says a test fails on it; `in_code`
+    when it is not killed and the mutation stage found the delivered code
+    already has it (`already_present`), so no edit could add it and no test
+    could fail on its being added; `unknown` when it is neither and a pair about
+    it was offered to a judge and never answered (or passed under an unverified
+    edit), which is what that module counts as unknown; `survived` otherwise —
+    every verdict passes, or the prefilter proved no test reaches it, or no test
+    was paired with it.
+
+    `in_code` is a presentation state only (#524). The rating counts such a
+    defect exactly as before — not killed, and unknown or survived by its pairs
+    — and the stored review is not changed.
     """
 
     KILLED = "killed"
+    IN_CODE = "in_code"
     SURVIVED = "survived"
     UNKNOWN = "unknown"
 
@@ -2358,6 +2366,8 @@ def defect_state(trace: DefectTrace) -> DefectState:
     unjudged pairs, in `defects/support.py`'s terms (`DefectState`)."""
     if any(v.kills for v in trace.verdicts):
         return DefectState.KILLED
+    if any(a.outcome is MutationOutcomeKind.ALREADY_PRESENT for a in trace.attempts):
+        return DefectState.IN_CODE
     return DefectState.UNKNOWN if _unanswered(trace) else DefectState.SURVIVED
 
 
